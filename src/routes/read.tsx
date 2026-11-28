@@ -38,9 +38,10 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
   const reload = useCallback(async () => {
     revalidateReader(category);
     await queryClient.invalidateQueries({ queryKey: listKey(category), refetchType: "none" });
-    await query.refetch();
+    const result = await query.refetch();
+    if (result.isError) throw result.error;
   }, [category, queryClient, query.refetch]);
-  const { surfaceRef, indicatorHeight, label, refreshing, refresh } = usePullToRefresh(reload);
+  const { surfaceRef, state, label, error: refreshError, refreshing, refresh } = usePullToRefresh(reload);
   const { gutter, mainRef } = useReaderScroll(undefined, Boolean(data));
   const list = useRef<HTMLElement | null>(null);
   const sentinel = useRef<HTMLDivElement | null>(null);
@@ -87,11 +88,16 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
   const search = readerSearch(category, currentPage);
 
   return (
-    <div className="reader-surface" ref={surfaceRef} {...gutter}>
+    <div className="reader-surface" ref={surfaceRef} data-pull-state={state} {...gutter}>
       <main className="read-list" ref={setMain}>
         <h1 className="visually-hidden">Reader</h1>
-        <div className="pull-refresh" role="status" style={{ height: indicatorHeight }}>
-          {indicatorHeight >= 22 ? label : ""}
+        <div className="pull-refresh" role="status">
+          <span className="visually-hidden">{label}</span>
+          <span className="pull-refresh-dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
         </div>
         <nav className="categories" aria-label="阅读分类">
           {READ_CATEGORIES.map(item => (
@@ -101,73 +107,83 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
           ))}
         </nav>
         {query.isPending && <LoadingStatus />}
-        {query.isError && !data && (
-          <p role="alert">
-            {query.error.message}{" "}
-            <button type="button" className="other-link" disabled={refreshing} onClick={() => void refresh()}>
-              重试
-            </button>
-          </p>
-        )}
-        {data && !data.items.length && <p>{data.kind === "highlights" && !data.available ? "划线数据库未配置" : "暂无条目"}</p>}
-        {data?.kind === "articles" && data.items.length > 0 && (
-          <ul>
-            {data.items.map(item => (
-              <li key={item.code} lang={item.titleLang}>
-                <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={search} state={{ readerListPage: page }} data-code={item.code}>
-                  {item.title}
-                  {(item.source || item.author) && (
-                    <p className="meta" lang="zh-CN">
-                      {item.source && <span className="source">{item.source}</span>}
-                      {item.source && item.author && " · "}
-                      {item.author}
-                    </p>
-                  )}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-        {data?.kind === "highlights" && data.items.length > 0 && (
-          <ul>
-            {data.items.map(item => {
-              const itemPageIndex = pages?.findIndex(result => result.kind === "highlights" && result.items.some(entry => entry.id === item.id)) ?? -1;
-              const itemSearch = readerSearch(category, query.data?.pageParams[itemPageIndex] ?? page);
-              const article = item.article;
-              const meta = <p className="meta">{article ? [article.title, article.source, item.located ? "" : "正文已变动，未能定位"].filter(Boolean).join(" · ") : "文章不可用"}</p>;
-              return (
-                <li key={item.id}>
-                  {article && item.located ? (
-                    <Link className="item-link" to="/r/$code" params={{ code: article.code }} search={itemSearch} state={{ readerListPage: page }} hash={`hl-${item.id}`} hashScrollIntoView={{ block: "center", behavior: "instant" }} data-code={article.code} data-page={query.data?.pageParams[itemPageIndex]}>
-                      {item.quote}
-                      {meta}
-                    </Link>
-                  ) : (
-                    <>
-                      {item.quote}
-                      {meta}
-                    </>
-                  )}
+        <div className="read-list-content">
+          {refreshError && (
+            <p role="alert">
+              刷新失败，请稍后重试。{" "}
+              <button type="button" className="other-link" onClick={() => void refresh()}>
+                重试
+              </button>
+            </p>
+          )}
+          {query.isError && !data && (
+            <p role="alert">
+              {query.error.message}{" "}
+              <button type="button" className="other-link" disabled={refreshing} onClick={() => void refresh()}>
+                重试
+              </button>
+            </p>
+          )}
+          {data && !data.items.length && <p>{data.kind === "highlights" && !data.available ? "划线数据库未配置" : "暂无条目"}</p>}
+          {data?.kind === "articles" && data.items.length > 0 && (
+            <ul>
+              {data.items.map(item => (
+                <li key={item.code} lang={item.titleLang}>
+                  <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={search} state={{ readerListPage: page }} data-code={item.code}>
+                    {item.title}
+                    {(item.source || item.author) && (
+                      <p className="meta" lang="zh-CN">
+                        {item.source && <span className="source">{item.source}</span>}
+                        {item.source && item.author && " · "}
+                        {item.author}
+                      </p>
+                    )}
+                  </Link>
                 </li>
-              );
-            })}
-          </ul>
-        )}
-        {data && query.hasNextPage && (
-          <div className="list-actions" ref={sentinel} aria-live="polite" aria-busy={query.isFetchingNextPage}>
-            {query.isFetchingNextPage ? (
-              "加载中"
-            ) : query.isFetchNextPageError ? (
-              <button className="btn" type="button" onClick={() => void query.fetchNextPage()}>
-                加载失败，重试
-              </button>
-            ) : typeof IntersectionObserver === "undefined" ? (
-              <button className="btn" type="button" onClick={() => void query.fetchNextPage()}>
-                加载更多
-              </button>
-            ) : null}
-          </div>
-        )}
+              ))}
+            </ul>
+          )}
+          {data?.kind === "highlights" && data.items.length > 0 && (
+            <ul>
+              {data.items.map(item => {
+                const itemPageIndex = pages?.findIndex(result => result.kind === "highlights" && result.items.some(entry => entry.id === item.id)) ?? -1;
+                const itemSearch = readerSearch(category, query.data?.pageParams[itemPageIndex] ?? page);
+                const article = item.article;
+                const meta = <p className="meta">{article ? [article.title, article.source, item.located ? "" : "正文已变动，未能定位"].filter(Boolean).join(" · ") : "文章不可用"}</p>;
+                return (
+                  <li key={item.id}>
+                    {article && item.located ? (
+                      <Link className="item-link" to="/r/$code" params={{ code: article.code }} search={itemSearch} state={{ readerListPage: page }} hash={`hl-${item.id}`} hashScrollIntoView={{ block: "center", behavior: "instant" }} data-code={article.code} data-page={query.data?.pageParams[itemPageIndex]}>
+                        {item.quote}
+                        {meta}
+                      </Link>
+                    ) : (
+                      <>
+                        {item.quote}
+                        {meta}
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {data && query.hasNextPage && (
+            <div className="list-actions" ref={sentinel} aria-live="polite" aria-busy={query.isFetchingNextPage}>
+              {query.isFetchingNextPage ? (
+                "加载中"
+              ) : query.isFetchNextPageError ? (
+                <button className="btn" type="button" onClick={() => void query.fetchNextPage()}>
+                  加载失败，重试
+                </button>
+              ) : typeof IntersectionObserver === "undefined" ? (
+                <button className="btn" type="button" onClick={() => void query.fetchNextPage()}>
+                  加载更多
+                </button>
+              ) : null}
+            </div>
+          )}
+        </div>
       </main>
     </div>
   );
