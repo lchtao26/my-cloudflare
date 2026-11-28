@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseRssFeed } from "feedsmith";
 import { formatText } from "../src/format-text.ts";
-import worker, { bookFromPage, excerptFromPage, renderExcerptFeed, renderFeed, shareCode, shareCodeId, viewQueryFilter, type NotionPage } from "../src/index.ts";
+import worker, { bookFromPage, excerptFromPage, excerptSearchFilter, normalizeSearchQuery, renderExcerptFeed, renderFeed, shareCode, shareCodeId, viewQueryFilter, type NotionPage } from "../src/index.ts";
 
 const page: NotionPage = {
   id: "book-1",
@@ -1081,4 +1081,122 @@ test("excerpt image proxy serves images referenced by the displayed body fields"
   correctParent = false;
   assert.equal((await worker.fetch(new Request(url), env)).status, 404);
   assert.equal((await worker.fetch(new Request("https://example.com/read/p/invalid/invalid"), env)).status, 404);
+});
+
+test("excerpt search filter normalizes terms and keeps compound filter within two levels", () => {
+  assert.equal(normalizeSearchQuery("  AI  "), "AI");
+  assert.equal(normalizeSearchQuery("x".repeat(250)).length, 200);
+  assert.equal(excerptSearchFilter("   "), null);
+  const filter = excerptSearchFilter("  AI   RSS AI  a b c d ") as { and: Array<{ or: Array<Record<string, unknown>> }> };
+  assert.ok(filter && Array.isArray(filter.and));
+  // 1 readable clause + 5 deduplicated term clauses
+  assert.equal(filter.and.length, 6);
+  assert.deepEqual(filter.and[0], {
+    or: [
+      { property: "正文翻译", rich_text: { is_not_empty: true } },
+      { property: "原文语言", select: { equals: "中文" } },
+    ],
+  });
+  assert.ok(filter.and[1]?.or.some(clause => clause.property === "标题" && (clause.title as { contains?: string })?.contains === "AI"));
+  assert.ok(filter.and[1]?.or.some(clause => clause.property === "正文翻译" && (clause.rich_text as { contains?: string })?.contains === "AI"));
+  assert.ok(filter.and[2]?.or.some(clause => clause.property === "作者" && (clause.rich_text as { contains?: string })?.contains === "RSS"));
+});
+
+test("global search API queries the excerpts data source directly, paginates with cursor, and handles errors", async context => {
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const makePage = (id: number, title: string, body = "正文") => ({
+    id: `407e75a1-639c-81ca-8919-${String(id).padStart(12, "0")}`,
+    url: `https://www.notion.so/excerpt-${id}`,
+    properties: {
+      ...idProperty(id),
+      标题翻译: { type: "rich_text", rich_text: [{ plain_text: title }] },
+      正文翻译: { type: "rich_text", rich_text: [{ plain_text: body }] },
+      出处: { type: "rich_text", rich_text: [{ plain_text: "周刊文春" }] },
+      作者: { type: "rich_text", rich_text: [{ plain_text: "张三" }] },
+    },
+  });
+  let mode: "ok" | "fail" = "ok";
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const href = String(url);
+    assert.equal(href.includes("/views/"), false, "global search should not depend on a saved view");
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    requests.push({ url: href, body });
+    if (mode === "fail") return Response.json({ message: "upstream failure" }, { status: 500 });
+    if (body.start_cursor === "cursor_1") {
+      return Response.json({ results: [makePage(2, "第二页AI文章")], has_more: false, next_cursor: null });
+    }
+    return Response.json({
+      results: [
+        makePage(1, "第一页AI文章"),
+        // Unreadable entry with empty body should be skipped without breaking pagination.
+        makePage(99, "草稿", "  "),
+      ],
+      has_more: true,
+      next_cursor: "cursor_1",
+    });
+  }) as typeof fetch;
+  console.error = (() => {}) as typeof console.error;
+  context.after(() => {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
+  });
+
+  const env = { NOTION_TOKEN: "test", NOTION_EXCERPTS_DATA_SOURCE_ID: "excerpt-source" };
+
+  // Empty query returns empty without calling Notion
+  const empty = await worker.fetch(new Request("https://example.com/api/read/search?q=%20%20"), env);
+  assert.equal(empty.status, 200);
+  assert.equal(empty.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await empty.json(), { query: "", items: [], hasMore: false, nextCursor: null });
+  assert.equal(requests.length, 0);
+
+  // Invalid cursor with control/whitespace chars returns 400
+  const badCursor = await worker.fetch(new Request("https://example.com/api/read/search?q=AI&cursor=bad%20cursor"), env);
+  assert.equal(badCursor.status, 400);
+  assert.equal(requests.length, 0);
+
+  // Realistic opaque Notion 2026-03-11 cursor (containing ':', '.', base64url, and UUID >200 chars) is accepted
+  const notionCursor = `s:qcb1.${"A".repeat(160)}:425e75a1-639c-81a8-9fb4-eed5d3f1bcf1`;
+  const opaqueCursorRes = await worker.fetch(new Request(`https://example.com/api/read/search?q=AI&cursor=${encodeURIComponent(notionCursor)}`), env);
+  assert.equal(opaqueCursorRes.status, 200);
+  assert.equal(requests[0]?.body.start_cursor, notionCursor);
+  requests.length = 0;
+
+  // Valid search queries data source and collects across batches until reaching page size or end
+  const first = await worker.fetch(new Request("https://example.com/api/read/search?q=AI"), env);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("Cache-Control"), "no-store");
+  const firstData = await first.json<import("../src/reader/data.ts").ReaderSearchResult>();
+  assert.equal(firstData.query, "AI");
+  assert.deepEqual(
+    firstData.items.map(item => item.title),
+    ["第一页 AI 文章", "第二页 AI 文章"],
+  );
+  assert.equal(firstData.hasMore, false);
+  assert.equal(firstData.nextCursor, null);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0]?.url, "https://api.notion.com/v1/data_sources/excerpt-source/query");
+  assert.deepEqual(requests[0]?.body.sorts, [{ timestamp: "created_time", direction: "descending" }]);
+  assert.equal(requests[1]?.body.start_cursor, "cursor_1");
+
+  // Explicit cursor forwards start_cursor
+  const paged = await worker.fetch(new Request("https://example.com/api/read/search?q=AI&cursor=cursor_1"), env);
+  assert.equal(paged.status, 200);
+  const pagedData = await paged.json<import("../src/reader/data.ts").ReaderSearchResult>();
+  assert.deepEqual(
+    pagedData.items.map(item => item.title),
+    ["第二页 AI 文章"],
+  );
+
+  // Method & configuration checks
+  assert.equal((await worker.fetch(new Request("https://example.com/api/read/search?q=AI", { method: "POST" }), env)).status, 405);
+  assert.equal((await worker.fetch(new Request("https://example.com/api/read/search?q=AI"), {})).status, 503);
+
+  // Upstream failure returns 502 with Chinese search error
+  mode = "fail";
+  const failed = await worker.fetch(new Request("https://example.com/api/read/search?q=AI"), env);
+  assert.equal(failed.status, 502);
+  assert.deepEqual(await failed.json(), { error: "搜索失败，请稍后重试。" });
 });

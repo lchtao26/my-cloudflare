@@ -6,7 +6,7 @@ import { addInstapaper, instapaperFeed } from "./reader/instapaper.ts";
 import { favoriteRequest, type FavoriteBindings } from "./reader/favorite.ts";
 import { explanationMarkdown } from "./reader/explanation-markdown.ts";
 import { EINK_STYLE } from "./reader/style.ts";
-import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderItem, type ReaderList, type ReaderParagraph, type ResolvedHighlight } from "./reader/data.ts";
+import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderItem, type ReaderList, type ReaderParagraph, type ReaderSearchResult, type ResolvedHighlight } from "./reader/data.ts";
 
 const NOTION_VERSION = "2026-03-11";
 const FEED_TITLE = "书籍推荐";
@@ -15,6 +15,7 @@ const NOTION_PAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const BOOK_FEED_PATH = "/book.xml";
 const BOOK_ASSET_PREFIX = "/book/p";
 const READ_LIST_PATH = "/read";
+const READ_SEARCH_PATH = "/read/search";
 const READ_DETAIL_PREFIX = "/r";
 const READ_FEED_PATH = "/read.xml";
 const READ_ASSET_PREFIX = "/read/p";
@@ -32,6 +33,51 @@ const SHARE_CODE_ALPHABET = "hqAiRYEFKT2xePmzuOfgrw4dBbNscH78S9kI30LQjpaGUJXonCM
 const SHARE_CODE = /^[0-9A-Za-z]{6}$/;
 const FEED_ITEM_LIMIT = 30;
 const READER_PAGE_SIZE = 10;
+const SEARCH_PAGE_SIZE = 20;
+const SEARCH_MAX_LENGTH = 200;
+const SEARCH_MAX_TERMS = 5;
+const SEARCH_MAX_BATCHES = 5;
+const SEARCH_CURSOR = /^[\x21-\x7e]{1,1024}$/;
+
+const SEARCH_TEXT_FIELDS = [
+  { property: "标题", kind: "title" },
+  { property: "标题翻译", kind: "rich_text" },
+  { property: "出处", kind: "rich_text" },
+  { property: "作者", kind: "rich_text" },
+  { property: "出版方", kind: "rich_text" },
+  { property: "章节", kind: "rich_text" },
+  { property: "正文翻译", kind: "rich_text" },
+  { property: "正文", kind: "rich_text" },
+  { property: "专有名词与术语", kind: "rich_text" },
+] as const;
+
+export function normalizeSearchQuery(raw: string | null): string {
+  return (raw ?? "").trim().slice(0, SEARCH_MAX_LENGTH);
+}
+
+export function excerptSearchFilter(query: string): object | null {
+  const terms: string[] = [];
+  for (const part of normalizeSearchQuery(query).split(/\s+/)) {
+    if (!part || terms.includes(part)) continue;
+    terms.push(part);
+    if (terms.length >= SEARCH_MAX_TERMS) break;
+  }
+  if (!terms.length) return null;
+  const readable = {
+    or: [
+      { property: "正文翻译", rich_text: { is_not_empty: true } },
+      { property: "原文语言", select: { equals: "中文" } },
+    ],
+  };
+  return {
+    and: [
+      readable,
+      ...terms.map(term => ({
+        or: SEARCH_TEXT_FIELDS.map(field => (field.kind === "title" ? { property: field.property, title: { contains: term } } : { property: field.property, rich_text: { contains: term } })),
+      })),
+    ],
+  };
+}
 
 function shareCodeRound(half: number, key: number): number {
   let value = Math.imul(half ^ key, 0x45d9f3b);
@@ -755,6 +801,45 @@ async function fetchExcerptPages(env: ConfiguredBindings, viewId: string, catego
   return pages.slice(0, limit);
 }
 
+async function searchExcerptPages(env: ConfiguredBindings, query: string, startCursor?: string, limit = SEARCH_PAGE_SIZE): Promise<{ items: ReaderItem[]; hasMore: boolean; nextCursor: string | null }> {
+  const filter = excerptSearchFilter(query);
+  if (!filter) return { items: [], hasMore: false, nextCursor: null };
+  const headers = {
+    Authorization: `Bearer ${env.NOTION_TOKEN}`,
+    "Notion-Version": NOTION_VERSION,
+    "Content-Type": "application/json",
+  };
+  const items: ReaderItem[] = [];
+  let cursor: string | null | undefined = startCursor;
+  let batches = 0;
+
+  do {
+    const response = await fetchNotionJson(`https://api.notion.com/v1/data_sources/${encodeURIComponent(env.NOTION_DATA_SOURCE_ID)}/query`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        page_size: Math.min(100, limit - items.length),
+        sorts: [{ timestamp: "created_time", direction: "descending" }],
+        filter,
+        ...(cursor ? { start_cursor: cursor } : {}),
+      }),
+    });
+    const pages: NotionPage[] = [];
+    cursor = await appendNotionPage(response, pages);
+    for (const page of pages) {
+      const excerpt = excerptFromPage(page);
+      if (excerpt) items.push(readerItem(excerpt));
+    }
+    batches += 1;
+  } while (cursor && items.length < limit && batches < SEARCH_MAX_BATCHES);
+
+  return {
+    items,
+    hasMore: Boolean(cursor),
+    nextCursor: cursor ?? null,
+  };
+}
+
 function coverIdFromPath(pathname: string): string | null {
   const match = pathname.match(/^\/book\/p\/([^/]+)$/);
   return match?.[1] && NOTION_PAGE_ID.test(match[1]) ? match[1] : null;
@@ -828,7 +913,7 @@ function readerItem(excerpt: Excerpt): ReaderItem {
   };
 }
 
-function readerResponse(data: ReaderList | ReaderArticle, method: string, cacheable: boolean): Response {
+function readerResponse(data: ReaderList | ReaderArticle | ReaderSearchResult, method: string, cacheable: boolean): Response {
   return new Response(method === "HEAD" ? null : JSON.stringify(data), {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
@@ -905,7 +990,7 @@ async function saveHighlights(db: D1Database, excerptNumber: number, pageId: str
 const worker = {
   async fetch(request: Request, env: WorkerBindings): Promise<Response> {
     const url = new URL(request.url);
-    const readerApi = /^\/api\/(?:read|[rs]\/[0-9A-Za-z]{6})$/.test(url.pathname);
+    const readerApi = /^\/api\/(?:read(?:\/search)?|[rs]\/[0-9A-Za-z]{6})$/.test(url.pathname);
     if (readerApi) url.pathname = url.pathname.slice("/api".length);
     if (url.pathname.startsWith("/read/highlight/")) {
       const code = url.pathname.slice("/read/highlight/".length);
@@ -1080,11 +1165,12 @@ const worker = {
     const isBookFeed = url.pathname === BOOK_FEED_PATH;
     const isExcerptFeed = url.pathname === READ_FEED_PATH;
     const isEinkList = readerApi && url.pathname === READ_LIST_PATH;
+    const isEinkSearch = readerApi && url.pathname === READ_SEARCH_PATH;
     const detailShortId = readerApi ? pathCodeId(url.pathname, READ_DETAIL_PREFIX) : null;
     const shortId = detailShortId ?? (readerApi ? pathCodeId(url.pathname, SHORT_SHARE_PREFIX) : null);
     const imageMatch = url.pathname.match(/^\/read\/p\/([^/]+)\/([^/]+)$/);
     const imageIds = imageMatch && NOTION_PAGE_ID.test(imageMatch[1] ?? "") && NOTION_PAGE_ID.test(imageMatch[2] ?? "") ? [imageMatch[1]!, imageMatch[2]!] : null;
-    const usesExcerpts = isExcerptFeed || isEinkList || shortId !== null || Boolean(imageIds);
+    const usesExcerpts = isExcerptFeed || isEinkList || isEinkSearch || shortId !== null || Boolean(imageIds);
     if (!isBookFeed && !usesExcerpts && !coverId) {
       return readerApi ? highlightError("未找到文章。", 404) : new Response("Not found", { status: 404 });
     }
@@ -1161,6 +1247,15 @@ const worker = {
         );
       }
 
+      if (isEinkSearch) {
+        const query = normalizeSearchQuery(url.searchParams.get("q"));
+        const rawCursor = url.searchParams.get("cursor")?.trim() ?? "";
+        if (rawCursor && !SEARCH_CURSOR.test(rawCursor)) return highlightError("搜索参数无效。", 400);
+        if (!query) return readerResponse({ query: "", items: [], hasMore: false, nextCursor: null }, request.method, false);
+        const result = await searchExcerptPages(configured, query, rawCursor || undefined);
+        return readerResponse({ query, ...result }, request.method, false);
+      }
+
       if (isEinkList && category === "highlights") {
         const { rows, excerpts, resolved, hasMore } = await loadHighlightList(env.HIGHLIGHTS_DB, configured, page);
         return readerResponse(
@@ -1216,8 +1311,8 @@ const worker = {
     } catch (error) {
       logger.error("Failed to build RSS or reader response");
       captureException(error);
-      console.error(coverId || imageIds ? "Failed to load image" : isEinkList || shortId !== null ? "Failed to build e-ink page" : "Failed to build book RSS", error);
-      if (readerApi) return highlightError("暂时无法读取，请稍后重试。", 502);
+      console.error(coverId || imageIds ? "Failed to load image" : isEinkList || isEinkSearch || shortId !== null ? "Failed to build e-ink page" : "Failed to build book RSS", error);
+      if (readerApi) return highlightError(isEinkSearch ? "搜索失败，请稍后重试。" : "暂时无法读取，请稍后重试。", 502);
       return new Response(coverId || imageIds ? "Image temporarily unavailable" : isEinkList || shortId !== null ? "Page temporarily unavailable" : "Feed temporarily unavailable", { status: 502, headers: { "Cache-Control": "no-store" } });
     }
   },

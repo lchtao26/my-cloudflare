@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Outlet, Scripts, useLocation } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
+import { readCategory, readPage } from "../reader/data.ts";
 import { readSessionQuery } from "../reader/queries.ts";
+import { ReaderSearchDialog, SearchIcon } from "../reader/search-dialog.tsx";
 import { EINK_STYLE } from "../reader/style.ts";
 
 export const Route = createRootRoute({
@@ -61,13 +63,28 @@ function ReadBar() {
   const active = /^\/read\/?$/.test(pathname);
   const authenticated = useReadSession(active);
   if (!active) return null;
+  return <ReadBarHeader pathname={pathname} search={search} authenticated={authenticated} />;
+}
+
+function ReadBarHeader({ pathname, search, authenticated }: { pathname: string; search: string; authenticated: boolean | null }) {
+  const [searchOpen, setSearchOpen] = useState(false);
+  const params = new URLSearchParams(search);
+  const category = readCategory(params.get("tab") ?? params.get("category"));
+  const listPage = readPage(params.get("page"));
   const next = pathname + search;
   return (
-    <header className="read-bar">
-      <div className="read-bar-side" />
-      <p className="read-bar-title">Read</p>
-      <div className="read-bar-side">{authenticated === false ? <a href={`/auth?next=${encodeURIComponent(next)}`}>登录</a> : null}</div>
-    </header>
+    <>
+      <header className="read-bar">
+        <div className="read-bar-side">
+          <button type="button" className="read-bar-icon" aria-label="搜索" onClick={() => setSearchOpen(true)}>
+            <SearchIcon />
+          </button>
+        </div>
+        <p className="read-bar-title">Read</p>
+        <div className="read-bar-side">{authenticated === false ? <a href={`/auth?next=${encodeURIComponent(next)}`}>登录</a> : null}</div>
+      </header>
+      {searchOpen && <ReaderSearchDialog category={category} listPage={listPage} dismiss={() => setSearchOpen(false)} />}
+    </>
   );
 }
 

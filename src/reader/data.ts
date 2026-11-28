@@ -31,6 +31,13 @@ type ReaderHighlight = {
 
 export type ReaderList = { kind: "articles"; items: ReaderItem[]; hasMore: boolean } | { kind: "highlights"; items: ReaderHighlight[]; hasMore: boolean; available: boolean };
 
+export type ReaderSearchResult = {
+  query: string;
+  items: ReaderItem[];
+  hasMore: boolean;
+  nextCursor: string | null;
+};
+
 export type ReaderField = "original" | "translation" | "terms";
 import type { MarkdownNode } from "./explanation-markdown.ts";
 

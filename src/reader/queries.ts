@@ -1,5 +1,5 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
-import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderList, type ResolvedHighlight } from "./data.ts";
+import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderSearchResult, type ResolvedHighlight } from "./data.ts";
 import type { MarkdownNode } from "./explanation-markdown.ts";
 
 export function readerSearch(category: ReadCategory = "all", page = 1) {
@@ -170,6 +170,12 @@ export function listQuery(category: ReadCategory, page: number, cache?: RequestC
     },
     staleTime: category === "highlights" || category === "favorites" ? 0 : 60_000,
   });
+}
+
+export function searchArticles(query: string, cursor?: string, signal?: AbortSignal) {
+  const params = new URLSearchParams({ q: query });
+  if (cursor) params.set("cursor", cursor);
+  return requestJson<ReaderSearchResult>(`/api/read/search?${params}`, { signal, cache: "no-store" }, "搜索失败，请稍后重试。");
 }
 
 export function readSessionQuery() {

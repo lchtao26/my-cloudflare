@@ -18,7 +18,7 @@ function environment() {
 
 test("reading access requires the existing session and login rejects forged requests", async () => {
   const env = environment();
-  for (const path of ["/read?tab=weekly", `/r/${code}`, "/api/read", `/api/r/${code}`, `/s/${code}`, `/api/s/${code}`]) {
+  for (const path of ["/read?tab=weekly", `/r/${code}`, "/api/read", "/api/read/search?q=test", `/api/r/${code}`, `/s/${code}`, `/api/s/${code}`]) {
     assert.equal(await protectRead(new Request(origin + path), env), null);
   }
   const progress = await protectRead(new Request(`${origin}/api/progress/${code}`), env);
