@@ -89,7 +89,7 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
   return (
     <div className="reader-surface" ref={surfaceRef} {...gutter}>
       <main className="read-list" ref={setMain}>
-        <h1 className="visually-hidden">阅读节选</h1>
+        <h1 className="visually-hidden">Reader</h1>
         <div className="pull-refresh" role="status" style={{ height: indicatorHeight }}>
           {indicatorHeight >= 22 ? label : ""}
         </div>

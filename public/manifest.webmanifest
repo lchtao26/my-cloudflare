@@ -1,6 +1,6 @@
 {
-  "name": "阅读节选",
-  "short_name": "阅读",
+  "name": "Reader",
+  "short_name": "Reader",
   "start_url": "/read",
   "display": "standalone",
   "background_color": "#ffffff",

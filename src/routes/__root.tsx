@@ -8,7 +8,7 @@ import { EINK_STYLE } from "../reader/style.ts";
 
 export const Route = createRootRoute({
   head: () => ({
-    meta: [{ charSet: "utf-8" }, { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" }, { name: "color-scheme", content: "light dark" }, { title: "阅读节选" }],
+    meta: [{ charSet: "utf-8" }, { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" }, { name: "color-scheme", content: "light dark" }, { name: "application-name", content: "Reader" }, { name: "apple-mobile-web-app-title", content: "Reader" }, { title: "Reader" }],
     links: [
       { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon.png" },
       { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
@@ -80,7 +80,7 @@ function ReadBarHeader({ pathname, search, authenticated }: { pathname: string; 
             <SearchIcon />
           </button>
         </div>
-        <p className="read-bar-title">Read</p>
+        <p className="read-bar-title">Reader</p>
         <div className="read-bar-side">{authenticated === false ? <a href={`/auth?next=${encodeURIComponent(next)}`}>登录</a> : null}</div>
       </header>
       {searchOpen && <ReaderSearchDialog category={category} listPage={listPage} dismiss={() => setSearchOpen(false)} />}

@@ -135,6 +135,12 @@ test("login page reuses the PIN input and submits once when six digits are enter
   const script = html.match(/<script nonce="[a-f0-9]+">([\s\S]*?)<\/script>/)?.[1];
   assert.ok(nonce && script);
   assert.ok(response.headers.get("Content-Security-Policy")?.includes(`script-src 'nonce-${nonce}'`));
+  assert.match(html, /<meta name="application-name" content="Reader">/);
+  assert.match(html, /<title>登录 · Reader<\/title>/);
+  const manifest = JSON.parse(readFileSync("public/manifest.webmanifest", "utf8")) as { name: string; short_name: string; start_url: string };
+  assert.equal(manifest.name, "Reader");
+  assert.equal(manifest.short_name, "Reader");
+  assert.equal(manifest.start_url, "/read");
   assert.match(html, /<form id="auth-form" method="post" action="\/auth\?next=%2Fread">/);
   assert.match(html, /<button class="btn" type="submit">进入阅读<\/button>/);
   assert.equal((html.match(/<span(?: class="active")?><\/span>/g) ?? []).length, 6);
