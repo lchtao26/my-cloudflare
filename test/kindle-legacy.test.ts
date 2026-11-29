@@ -5,6 +5,7 @@ import test from "node:test";
 import { KINDLE_BOOT_SCRIPT } from "../src/reader/kindle-boot.ts";
 import { isKindleBrowser } from "../src/reader/kindle.ts";
 import { EINK_STYLE } from "../src/reader/style.ts";
+import { openClientDist } from "./client-runtime-guard.ts";
 
 const SCRIBE_UA = "Mozilla/5.0 (Linux; Android 9; Kindle Build/1.0) AppleWebKit/537.36 (KHTML, like Gecko) Silk/80.4.14 like Chrome/80.0.3987.119 Safari/537.36";
 
@@ -42,7 +43,7 @@ test("syntax scanner flags ES2020 tokens and ignores strings and regexes", () =>
 
 test("production client chunks omit syntax Chrome 73 cannot parse", () => {
   const directory = path.join(process.cwd(), "dist/client");
-  if (!statSync(directory, { throwIfNoEntry: false })?.isDirectory()) return;
+  if (!openClientDist(directory, process.env.REQUIRE_DIST_CLIENT === "1")) return;
   const files = walkJs(directory);
   assert.ok(files.length > 0, "dist/client has no JavaScript");
   const hits = files.flatMap(file => unsupportedSyntax(readFileSync(file, "utf8")).map(kind => `${path.relative(directory, file)} ${kind}`));

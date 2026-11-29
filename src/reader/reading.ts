@@ -203,14 +203,14 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
         offered = null;
         setRemoteProgress(null);
       };
-      const resize = new ResizeObserver(onResize);
+      const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onResize);
       const scrollTarget: HTMLElement | Window = nested ? column : window;
       scrollTarget.addEventListener("scroll", onScroll, { passive: true });
       window.addEventListener("resize", onResize);
       const onPageHide = () => flush();
       window.addEventListener("pagehide", onPageHide);
       document.addEventListener("visibilitychange", onVisibility);
-      resize.observe(column);
+      resize?.observe(column);
       restore();
       update();
       loadRef.current = load;
@@ -222,7 +222,7 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
         syncToRemoteRef.current = () => {};
         dismissRemoteRef.current = () => {};
         if (main.current === column) main.current = null;
-        resize.disconnect();
+        resize?.disconnect();
         scrollTarget.removeEventListener("scroll", onScroll);
         window.removeEventListener("resize", onResize);
         window.removeEventListener("pagehide", onPageHide);

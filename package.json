@@ -14,6 +14,7 @@
     "types": "wrangler types",
     "test": "tsc --noEmit && node --test",
     "build": "vite build",
+    "check:client": "REQUIRE_DIST_CLIENT=1 node --test test/kindle-legacy.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {
