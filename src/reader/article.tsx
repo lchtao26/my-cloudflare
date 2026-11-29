@@ -507,6 +507,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
       {searchOpen && (
         <ParagraphSearchDialog data={data} dismiss={() => setSearchOpen(false)} select={match => {
           setSearchOpen(false);
+          setChrome(closeChrome());
           if (match.section !== "terms") setShowOriginal(match.section === "original");
           setSearchTarget(match);
         }} />
@@ -520,6 +521,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
           category={category}
           listPage={listPage}
           dismiss={() => setRelatedOpen(false)}
+          select={() => { setRelatedOpen(false); setChrome(closeChrome()); }}
         />
       )}
       <main className="reader-scroll" ref={setMain}>

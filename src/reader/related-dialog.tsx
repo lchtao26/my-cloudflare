@@ -4,7 +4,7 @@ import type { ReadCategory, ReaderItem, ReaderSearchResult } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { readerSearch, searchArticles } from "./queries.ts";
 
-export function RelatedDialog({ keyword, category, listPage, dismiss }: { keyword: string; category: ReadCategory; listPage: number; dismiss: () => void }) {
+export function RelatedDialog({ keyword, category, listPage, dismiss, select }: { keyword: string; category: ReadCategory; listPage: number; dismiss: () => void; select: () => void }) {
   const query = useInfiniteQuery<ReaderSearchResult, Error, InfiniteData<ReaderSearchResult, string | undefined>, readonly unknown[], string | undefined>({
     queryKey: ["reader", "search", keyword],
     initialPageParam: undefined,
@@ -49,7 +49,7 @@ export function RelatedDialog({ keyword, category, listPage, dismiss }: { keywor
             <ul className="search-results" role="list">
               {[...items.values()].map(item => (
                 <li key={item.code} lang={item.titleLang}>
-                  <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={readerSearch(category, listPage)} state={{ readerListPage: listPage }} data-code={item.code} onClick={dismiss}>
+                  <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={readerSearch(category, listPage)} state={{ readerListPage: listPage }} data-code={item.code} onClick={select}>
                     {item.title}
                     {(item.source || item.author) && (
                       <p className="meta" lang="zh-CN">
