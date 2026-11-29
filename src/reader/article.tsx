@@ -621,23 +621,6 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
         chrome.open &&
         (signedIn ? (
           <div className="reading-actions" ref={readingActionsRef}>
-            <div className="reading-tabs" role="tablist" aria-label="阅读操作">
-              {(actions.highlightsEnabled
-                ? ([
-                    ["paragraph", "段落"],
-                    ["article", "文章"],
-                    ["share", "分享"],
-                  ] as const)
-                : ([
-                    ["article", "文章"],
-                    ["share", "分享"],
-                  ] as const)
-              ).map(([id, label]) => (
-                <button key={id} type="button" id={`reading-tab-${id}`} role="tab" aria-selected={chrome.tab === id} onClick={() => chooseReadingTab(id)}>
-                  {label}
-                </button>
-              ))}
-            </div>
             <div className="reading-panels">
               {actions.highlightsEnabled && (
                 <div role="tabpanel" id="reading-panel-paragraph" aria-labelledby="reading-tab-paragraph" hidden={chrome.tab !== "paragraph"} tabIndex={!chrome.selection && chrome.tab === "paragraph" ? 0 : undefined}>
@@ -668,6 +651,23 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
               <div role="tabpanel" id="reading-panel-share" aria-labelledby="reading-tab-share" hidden={readingTab !== "share"} ref={bindReadingPanel}>
                 <ShareLink code={item.code} />
               </div>
+            </div>
+            <div className="reading-tabs" role="tablist" aria-label="阅读操作">
+              {(actions.highlightsEnabled
+                ? ([
+                    ["paragraph", "段落"],
+                    ["article", "文章"],
+                    ["share", "分享"],
+                  ] as const)
+                : ([
+                    ["article", "文章"],
+                    ["share", "分享"],
+                  ] as const)
+              ).map(([id, label]) => (
+                <button key={id} type="button" id={`reading-tab-${id}`} role="tab" aria-selected={chrome.tab === id} onClick={() => chooseReadingTab(id)}>
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
         ) : session.isSuccess ? (
