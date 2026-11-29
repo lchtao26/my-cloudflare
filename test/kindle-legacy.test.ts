@@ -40,6 +40,8 @@ test("keyboard-only controls hide without :focus-visible", () => {
 test("Kindle keeps the light palette when the device prefers dark", () => {
   assert.match(EINK_STYLE, /html\.kindle-scribe\{color-scheme:only light;background-color:#fff;color:#000;\}/);
   assert.match(EINK_STYLE, /@media \(prefers-color-scheme:dark\)\{html\.kindle-scribe,html\.kindle-scribe body\{color:#000;background-color:#fff;\}/);
+  assert.match(EINK_STYLE, /html\.kindle-scribe #body-actions button\.line-item\[aria-pressed=true\][^{]*\{background-color:#000;color:#fff;\}/);
+  assert.match(EINK_STYLE, /html\.kindle-scribe #body-actions button\.line-item\[aria-pressed=true\]\{border-color:#000;\}/);
 });
 
 test("reader CSS stays on syntax Silk 80 can parse", () => {
