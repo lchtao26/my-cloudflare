@@ -215,7 +215,7 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
         offered = null;
         setRemoteProgress(null);
       };
-      const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onResize);
+const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onResize);
       if (readerColumn) column.addEventListener("scroll", onScroll, { passive: true });
       window.addEventListener("scroll", onScroll, { passive: true });
       window.addEventListener("resize", onResize);
@@ -234,7 +234,7 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
         syncToRemoteRef.current = () => {};
         dismissRemoteRef.current = () => {};
         if (main.current === column) main.current = null;
-        resize?.disconnect();
+resize?.disconnect();
         if (readerColumn) {
           column.removeEventListener("scroll", onScroll);
           document.documentElement.classList.remove("reader-article");
