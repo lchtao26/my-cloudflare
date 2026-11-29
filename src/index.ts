@@ -1044,9 +1044,20 @@ const worker = {
                 signal: AbortSignal.any([request.signal, timeout]),
               });
               if (!response.ok) {
-                const failure = (await response.json().catch(() => null)) as { error?: { type?: unknown; code?: unknown } } | null;
+                const failure = (await response.json().catch(error => {
+                  if (error instanceof Error && error.name === "TimeoutError") throw error;
+                  return null;
+                })) as { error?: { type?: unknown; code?: unknown; err_code?: unknown } } | null;
                 if (!request.signal.aborted && timeout.aborted) throw highlightError("解释超时，请重试。", 504);
-                console.error("Explanation API request failed", { status: response.status, type: typeof failure?.error?.type === "string" ? failure.error.type : undefined, code: typeof failure?.error?.code === "string" ? failure.error.code : undefined });
+                const metadata: Record<string, string | number | boolean> = { status: response.status };
+                for (const field of ["type", "code", "err_code"] as const) {
+                  const value = failure?.error?.[field];
+                  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") metadata[field] = value;
+                }
+                const requestId = response.headers.get("request-id");
+                if (requestId) metadata.request_id = requestId;
+                logger.error("Explanation API request failed", metadata);
+                console.error("Explanation API request failed", metadata);
                 throw highlightError("解释服务暂不可用，请稍后再试。", 502);
               }
               result = (await response.json()) as { status?: string; output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> };
@@ -1090,7 +1101,20 @@ const worker = {
                 signal: AbortSignal.any([request.signal, timeout]),
               });
               if (!response.ok) {
-                console.error("302.AI Jev request failed", { status: response.status });
+                const failure = (await response.json().catch(error => {
+                  if (error instanceof Error && error.name === "TimeoutError") throw error;
+                  return null;
+                })) as { error?: { type?: unknown; code?: unknown; err_code?: unknown } } | null;
+                if (!request.signal.aborted && timeout.aborted) throw highlightError("原文匹配超时，请重试。", 504);
+                const metadata: Record<string, string | number | boolean> = { status: response.status };
+                for (const field of ["type", "code", "err_code"] as const) {
+                  const value = failure?.error?.[field];
+                  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") metadata[field] = value;
+                }
+                const requestId = response.headers.get("request-id");
+                if (requestId) metadata.request_id = requestId;
+                logger.error("302.AI Jev request failed", metadata);
+                console.error("302.AI Jev request failed", metadata);
                 throw highlightError("原文匹配服务暂不可用，请稍后再试。", 502);
               }
               result = (await response.json()) as { answers?: { match?: { type?: string; choice?: string; confidence?: number } } };

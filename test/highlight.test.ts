@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
+import { logger } from "@sentry/core";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import worker, { shareCode } from "../src/index.ts";
 import type { ReaderArticle, ResolvedHighlight } from "../src/reader/data.ts";
@@ -375,6 +376,67 @@ async function highlightSession(env: Parameters<typeof worker.fetch>[1]) {
   return { csrf, cookie: [cookie, session].filter(Boolean).join("; ") };
 }
 
+test("upstream failure diagnostics keep only safe error fields and the response request ID", async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const secret = "private-message-article-text-and-key";
+  const failures = [
+    {
+      response: () => Response.json({ error: { type: "api_error", code: "upstream_failure", err_code: -10001, message: secret }, message: secret, body: secret }, { status: 500, headers: { "Request-Id": "req-302-failure", Authorization: secret } }),
+      metadata: { status: 500, type: "api_error", code: "upstream_failure", err_code: -10001, request_id: "req-302-failure" },
+    },
+    {
+      response: () => Response.json({ error: { type: false, code: 123, err_code: "billing_error", message: secret } }, { status: 401 }),
+      metadata: { status: 401, type: false, code: 123, err_code: "billing_error" },
+    },
+    {
+      response: () => Response.json({ error: { type: { message: secret }, code: [secret], err_code: null, message: secret } }, { status: 500 }),
+      metadata: { status: 500 },
+    },
+    {
+      response: () => new Response(`<html>${secret}</html>`, { status: 500 }),
+      metadata: { status: 500 },
+    },
+  ];
+  let upstream = failures[0]!;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
+    if (String(input) === "https://api.302.ai/v1/responses" || String(input) === "https://api.302.ai/typesafeai/v1/systemone") return upstream.response();
+    throw new Error(`unexpected fetch ${input}`);
+  });
+  const consoleLog = t.mock.method(console, "error", () => {});
+  const sentryLog = t.mock.method(logger, "error", () => {});
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: secret };
+  const { csrf, cookie } = await highlightSession(env);
+  for (const action of ["original", "explain"]) {
+    for (const failure of failures) {
+      upstream = failure;
+      consoleLog.mock.resetCalls();
+      sentryLog.mock.resetCalls();
+      const response = await worker.fetch(
+        new Request(url, {
+          method: "POST",
+          headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ csrf, action, field: "translation", start: "5", end: "7", quote: "重复" }),
+        }),
+        env,
+      );
+      assert.equal(response.status, 502);
+      assert.deepEqual(await response.json(), { error: action === "original" ? "原文匹配服务暂不可用，请稍后再试。" : "解释服务暂不可用，请稍后再试。" });
+      const message = action === "original" ? "302.AI Jev request failed" : "Explanation API request failed";
+      assert.deepEqual(
+        consoleLog.mock.calls.map(call => call.arguments),
+        [[message, failure.metadata]],
+      );
+      assert.deepEqual(
+        sentryLog.mock.calls.map(call => call.arguments),
+        [[message, failure.metadata]],
+      );
+      assert.ok(!JSON.stringify([...consoleLog.mock.calls, ...sentryLog.mock.calls]).includes(secret));
+    }
+  }
+});
+
 test("token selections save one row per range and reject ranges that touch", async t => {
   const { db, sql } = database();
   t.after(() => sql.close());
@@ -670,14 +732,15 @@ test("explanation and original matching upstream timeouts return retryable 504 J
   const { db, sql } = database();
   t.after(() => sql.close());
   const originalFetch = globalThis.fetch;
-  let stage: "fetch" | "body" = "fetch";
+  let stage: "fetch" | "body" | "error body" = "fetch";
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
     if (String(input) === "https://api.302.ai/v1/responses" || String(input) === "https://api.302.ai/typesafeai/v1/systemone") {
       if (stage === "fetch") throw new DOMException("The operation timed out.", "TimeoutError");
       return {
-        ok: true,
-        status: 200,
+        ok: stage !== "error body",
+        status: stage === "error body" ? 500 : 200,
+        headers: new Headers(),
         async json() {
           throw new DOMException("The operation timed out.", "TimeoutError");
         },
@@ -690,7 +753,7 @@ test("explanation and original matching upstream timeouts return retryable 504 J
   });
   const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "test-key" };
   const { csrf, cookie } = await highlightSession(env);
-  for (const mode of ["fetch", "body"] as const) {
+  for (const mode of ["fetch", "body", "error body"] as const) {
     stage = mode;
     const explainResponse = await worker.fetch(
       new Request(url, {
