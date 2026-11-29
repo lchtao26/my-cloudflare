@@ -1,7 +1,9 @@
-import { Fragment, createElement, type MouseEvent, type ReactNode } from "react";
+import { Fragment, createElement, useEffect, useRef, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent } from "react";
+import { canSelectParagraphText, type ParagraphDepth } from "./chrome.ts";
 import type { MarkdownNode } from "./explanation-markdown.ts";
 import { VOID_MARKDOWN_TAGS } from "./markdown-elements.ts";
 import type { ReaderField, ReaderParagraph, ResolvedHighlight } from "./data.ts";
+import { beginPress, installReleaseGuard, type PressHandle } from "./press-hold.ts";
 
 export type ParagraphSelection = {
   field: ReaderField;
@@ -80,6 +82,8 @@ export function ReadingBody({
   hidden,
   selected,
   select,
+  paragraphDepth = "paragraph",
+  holdParagraph,
 }: {
   id?: string;
   field: ReaderField;
@@ -89,10 +93,69 @@ export function ReadingBody({
   hidden?: boolean;
   selected?: ParagraphSelection | null;
   select?: (selection: ParagraphSelection) => void;
+  paragraphDepth?: ParagraphDepth;
+  holdParagraph?: (selection: ParagraphSelection) => void;
 }) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const pressRef = useRef<PressHandle | null>(null);
+  const releaseGuardRef = useRef<(() => void) | null>(null);
+  const lastTouchRef = useRef(-Infinity);
   const selectedIndex = !hidden && selected && selected.field === field ? paragraphs.findIndex(paragraph => isSameParagraph(paragraph, selected.paragraph)) : -1;
   const anchors = new Set<string>();
   const marks = highlights.filter(mark => mark.field === field);
+
+  function clearPress() {
+    pressRef.current?.cancel();
+    pressRef.current = null;
+  }
+
+  function holdableSelection(index: number): ParagraphSelection | null {
+    const paragraph = paragraphs[index];
+    if (!paragraph) return null;
+    const selection = { field, paragraph, highlightId: null };
+    return canSelectParagraphText(selection) ? selection : null;
+  }
+
+  function gestureSelection(target: EventTarget | null): ParagraphSelection | null {
+    if (!holdParagraph) return null;
+    const index = targetParagraphIndex(target);
+    if (index === null || (target instanceof Element && target.closest("mark[data-hl]"))) return null;
+    const selection = holdableSelection(index);
+    if (!selection) return null;
+    const alreadySplit = paragraphDepth === "split" && selectedIndex === index && (selected?.highlightId ?? null) === null;
+    return alreadySplit ? null : selection;
+  }
+
+  function arm(selection: ParagraphSelection, x: number, y: number) {
+    if (!holdParagraph) return;
+    clearPress();
+    const scroller: HTMLElement | Window = rootRef.current?.closest<HTMLElement>(".reader-scroll") ?? window;
+    pressRef.current = beginPress({
+      x,
+      y,
+      scrollers: [scroller],
+      onTouchEnd: () => {
+        lastTouchRef.current = performance.now();
+      },
+      onFire: () => {
+        pressRef.current = null;
+        window.getSelection()?.removeAllRanges();
+        releaseGuardRef.current?.();
+        releaseGuardRef.current = installReleaseGuard();
+        holdParagraph(selection);
+      },
+    });
+  }
+
+  useEffect(() => clearPress, [selectedIndex, paragraphDepth, hidden]);
+  useEffect(
+    () => () => {
+      clearPress();
+      releaseGuardRef.current?.();
+      releaseGuardRef.current = null;
+    },
+    [],
+  );
 
   function onClick(event: MouseEvent<HTMLDivElement>) {
     if (!select || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || window.getSelection()?.toString()) return;
@@ -105,8 +168,43 @@ export function ReadingBody({
     select({ field, paragraph, highlightId });
   }
 
+  function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!event.isPrimary) {
+      clearPress();
+      return;
+    }
+    if (event.button !== 0) return;
+    const selection = gestureSelection(event.target);
+    if (!selection) return;
+    arm(selection, event.clientX, event.clientY);
+  }
+
+  function onTouchStart(event: TouchEvent<HTMLDivElement>) {
+    if (window.PointerEvent) return;
+    lastTouchRef.current = performance.now();
+    if (event.touches.length !== 1) return clearPress();
+    const selection = gestureSelection(event.target);
+    if (!selection) return;
+    const touch = event.touches[0]!;
+    arm(selection, touch.clientX, touch.clientY);
+  }
+
+  function onMouseDown(event: MouseEvent<HTMLDivElement>) {
+    if (window.PointerEvent || performance.now() - lastTouchRef.current < 1000) return;
+    if (event.button !== 0) return clearPress();
+    const selection = gestureSelection(event.target);
+    if (!selection) return;
+    arm(selection, event.clientX, event.clientY);
+  }
+
+  function onContextMenu(event: MouseEvent<HTMLDivElement>) {
+    const index = targetParagraphIndex(event.target);
+    if (!holdParagraph || index === null || (event.target instanceof Element && event.target.closest("mark[data-hl]"))) return;
+    if (holdableSelection(index)) event.preventDefault();
+  }
+
   return (
-    <div id={id} className="excerpt-body" data-field={field} data-paragraph-actions={select ? "" : undefined} lang={lang} hidden={hidden} onClick={onClick}>
+    <div ref={rootRef} id={id} className="excerpt-body" data-field={field} data-paragraph-actions={select ? "" : undefined} lang={lang} hidden={hidden} onClick={onClick} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onMouseDown={onMouseDown} onContextMenu={onContextMenu}>
       {paragraphs.map((paragraph, index) => {
         let offset = paragraph.start;
         const relevant = marks.filter(mark => mark.start < paragraph.end && mark.end > paragraph.start);
