@@ -102,6 +102,7 @@ function structuredParagraphLines(paragraph: ReaderParagraph): ParagraphLine[] |
       }
       if (BLOCK_TAGS.has(node.tag)) flush();
       if (node.children.length > 0) walk(node.children);
+      if (BLOCK_TAGS.has(node.tag)) flush();
     }
   }
 

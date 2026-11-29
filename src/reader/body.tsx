@@ -1,14 +1,12 @@
 import { Fragment, createElement, type MouseEvent, type ReactNode } from "react";
 import type { MarkdownNode } from "./explanation-markdown.ts";
 import { VOID_MARKDOWN_TAGS } from "./markdown-elements.ts";
-import { resolveParagraphLines, type ParagraphLine } from "./paragraph-lines.ts";
 import type { ReaderField, ReaderParagraph, ResolvedHighlight } from "./data.ts";
 
 export type ParagraphSelection = {
   field: ReaderField;
   paragraph: ReaderParagraph;
   highlightId: string | null;
-  lines: ParagraphLine[];
 };
 
 function isSameParagraph(a: ReaderParagraph, b: ReaderParagraph) {
@@ -103,10 +101,8 @@ export function ReadingBody({
     const paragraph = paragraphs[index];
     if (!paragraph) return;
     const highlightId = event.target instanceof Element ? (event.target.closest("mark[data-hl]")?.getAttribute("data-hl") ?? null) : null;
-    const dismissing = index === selectedIndex && selected?.highlightId === highlightId;
-    const lines = dismissing || highlightId !== null || paragraph.end <= paragraph.start ? [] : resolveParagraphLines(paragraph);
     event.stopPropagation();
-    select({ field, paragraph, highlightId, lines });
+    select({ field, paragraph, highlightId });
   }
 
   return (

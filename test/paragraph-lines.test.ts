@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ReaderParagraph } from "../src/reader/data.ts";
-import { explanationMarkdown } from "../src/reader/explanation-markdown.ts";
+import { explanationMarkdown, type MarkdownNode } from "../src/reader/explanation-markdown.ts";
 import { canonicalText } from "../src/reader/highlight-anchor.ts";
 import { chooserLeftAction, chooserSubmit, createChooserState, mergeSelectedLines, refineLineChoice, resolveParagraphLines as paragraphLines, returnToLineChoices, toggleCharChoice, toggleLineChoice } from "../src/reader/paragraph-lines.ts";
 
@@ -126,6 +126,41 @@ test("text parts stay together until an image boundary, and Markdown images add 
   ]);
   assert.deepEqual(paragraphLines({ parts: [{ image: "/image" }], quote: "", start: 6, end: 6 }), []);
   assert.deepEqual(paragraphLines(paragraph(" \n\n ")), []);
+});
+
+test("a nested block flushes on both edges so the following inline text stays its own item", () => {
+  const nested: MarkdownNode[] = [
+    {
+      type: "element",
+      tag: "li",
+      children: [
+        { type: "text", text: "甲" },
+        {
+          type: "element",
+          tag: "ul",
+          children: [{ type: "element", tag: "li", children: [{ type: "text", text: "乙" }] }],
+        },
+        { type: "text", text: "丙" },
+      ],
+    },
+  ];
+  const nestedQuote = "甲乙丙";
+  const nestedParagraph: ReaderParagraph = { ...paragraph(nestedQuote, 4), parts: [{ text: nestedQuote, markdown: nested }] };
+  assert.deepEqual(paragraphLines(nestedParagraph), [
+    { start: 4, end: 5, quote: "甲" },
+    { start: 5, end: 6, quote: "乙" },
+    { start: 6, end: 7, quote: "丙" },
+  ]);
+
+  const trailing: MarkdownNode[] = [
+    { type: "element", tag: "blockquote", children: [{ type: "text", text: "甲" }] },
+    { type: "text", text: "乙" },
+  ];
+  const trailingParagraph: ReaderParagraph = { ...paragraph("甲乙", 8), parts: [{ text: "甲乙", markdown: trailing }] };
+  assert.deepEqual(paragraphLines(trailingParagraph), [
+    { start: 8, end: 9, quote: "甲" },
+    { start: 9, end: 10, quote: "乙" },
+  ]);
 });
 
 test("multiline chooser selects lines, refines only one line to graphemes, and restores prior line selections on return", () => {

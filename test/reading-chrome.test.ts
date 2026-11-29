@@ -7,20 +7,15 @@ const selection: ParagraphSelection = {
   field: "translation",
   paragraph: { parts: [{ text: "第一行\n第二行" }], quote: "第一行\n第二行", start: 0, end: 6 },
   highlightId: null,
-  lines: [
-    { start: 0, end: 3, quote: "第一行" },
-    { start: 3, end: 6, quote: "第二行" },
-  ],
 };
 
 const emptySelection: ParagraphSelection = {
   field: "translation",
   paragraph: { parts: [{ image: "/img/1" }], quote: "", start: 6, end: 6 },
   highlightId: null,
-  lines: [],
 };
 
-test("clicking a paragraph opens chrome with its measured lines", () => {
+test("clicking a paragraph opens chrome with that selection", () => {
   assert.deepEqual(clickParagraphChrome({ open: false }, selection), { open: true, selection });
 });
 
@@ -30,7 +25,7 @@ test("clicking the selected paragraph dismisses its actions", () => {
 });
 
 test("clicking the same paragraph with a different highlight state switches selection instead of closing", () => {
-  const marked: ParagraphSelection = { ...selection, highlightId: "mark-1", lines: [] };
+  const marked: ParagraphSelection = { ...selection, highlightId: "mark-1" };
   assert.deepEqual(clickParagraphChrome({ open: true, selection }, marked), { open: true, selection: marked });
   assert.deepEqual(clickParagraphChrome({ open: true, selection: marked }, selection), { open: true, selection });
   assert.deepEqual(clickParagraphChrome({ open: true, selection: marked }, marked), { open: false });
@@ -56,12 +51,11 @@ test("closing chrome drops paragraph selection before opening again", () => {
   assert.deepEqual(clickParagraphChrome(closed, selection), { open: true, selection });
 });
 
-test("clicking a different paragraph replaces selection and measured lines", () => {
+test("clicking a different paragraph replaces the selection", () => {
   const other: ParagraphSelection = {
     field: "original",
     paragraph: { parts: [{ text: "Second paragraph" }], quote: "Second paragraph", start: 6, end: 21 },
     highlightId: null,
-    lines: [{ start: 6, end: 21, quote: "Second paragraph" }],
   };
   const current = clickParagraphChrome({ open: false }, selection);
   assert.deepEqual(clickParagraphChrome(current, other), { open: true, selection: other });
