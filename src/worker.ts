@@ -46,7 +46,7 @@ export default Sentry.withSentry(sentryOptions, {
     const blocked = await protectRead(request, env);
     if (blocked) return blocked;
     if (progressMatch) return readProgress(request, env.HIGHLIGHTS_DB, progressMatch[1]!);
-    const isPrivatePage = /^\/(?:read|r\/[A-Za-z0-9]{6})\/?$/.test(url.pathname);
+    const isPrivatePage = /^\/(?:reader|r\/[A-Za-z0-9]{6})\/?$/.test(url.pathname);
     if (!isPrivatePage && !/^\/s\/[A-Za-z0-9]{6}\/?$/.test(url.pathname)) {
       return worker.fetch(request, env);
     }
