@@ -15,6 +15,7 @@ import type { TokenRange } from "./tokenize.ts";
 import { LoadingStatus } from "./loading.tsx";
 import { articleQuery, listKey, listQuery, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
 import { useReaderScroll } from "./reading.ts";
+import { elementIsReadingScrollport } from "./scroll-target.ts";
 
 export function ArticleRoute({ code, category, page, shared }: { code: string; category: ReadCategory; page: number; shared: boolean }) {
   const listPage = useLocation({ select: location => location.state.readerListPage ?? page });
@@ -76,11 +77,12 @@ function useArticleNeighbors(code: string, category: ReadCategory, page: number,
       setNear(true);
       return;
     }
+    const column = nav.closest<HTMLElement>(".reader-scroll");
     const observer = new IntersectionObserver(
       entries => {
         if (entries.some(entry => entry.isIntersecting)) setNear(true);
       },
-      { root: nav.closest(".reader-scroll"), rootMargin: "200px 0px" },
+      { root: column && elementIsReadingScrollport(column) ? column : null, rootMargin: "200px 0px" },
     );
     observer.observe(nav);
     return () => observer.disconnect();
@@ -281,18 +283,19 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
     const surface = bar.parentElement;
     if (!surface) return;
     const scroller = surface.querySelector<HTMLElement>(":scope > .reader-scroll");
+    const scrollTop = () => (scroller && elementIsReadingScrollport(scroller) ? scroller.scrollTop : window.scrollY);
     const contains = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest(".reading-actions,.related-menu-bar"));
     const dismiss = (event: globalThis.MouseEvent) => {
       if (event.cancelBubble) return;
       if (!event.composedPath().includes(bar) && !contains(event.target)) setChrome(closeChrome());
     };
     const down = (event: globalThis.PointerEvent) => {
-      activePress.current = !event.isPrimary || contains(event.target) ? null : { x: event.clientX, y: event.clientY, scroll: scroller?.scrollTop ?? 0 };
+      activePress.current = !event.isPrimary || contains(event.target) ? null : { x: event.clientX, y: event.clientY, scroll: scrollTop() };
     };
     const move = (event?: globalThis.PointerEvent) => {
       const press = activePress.current;
       if (!press) return;
-      if ((event && (Math.abs(event.clientX - press.x) > 10 || Math.abs(event.clientY - press.y) > 10)) || Math.abs((scroller?.scrollTop ?? 0) - press.scroll) > 5) {
+      if ((event && (Math.abs(event.clientX - press.x) > 10 || Math.abs(event.clientY - press.y) > 10)) || Math.abs(scrollTop() - press.scroll) > 5) {
         activePress.current = null;
         setChrome(closeChrome());
       }
@@ -311,6 +314,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
     document.addEventListener("pointercancel", end);
     document.addEventListener("keydown", keys);
     scroller?.addEventListener("scroll", scroll, { passive: true });
+    window.addEventListener("scroll", scroll, { passive: true });
     return () => {
       document.removeEventListener("click", dismiss);
       document.removeEventListener("pointerdown", down, true);
@@ -319,6 +323,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
       document.removeEventListener("pointercancel", end);
       document.removeEventListener("keydown", keys);
       scroller?.removeEventListener("scroll", scroll);
+      window.removeEventListener("scroll", scroll);
     };
   }, []);
 
@@ -366,7 +371,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
   const originalTitle = data.originalTitle || item.title;
   const origTitleLang = data.originalTitle ? data.originalLang : item.titleLang;
   return (
-    <div className="reader-surface" {...gutter}>
+    <div className={remoteProgress !== null ? "reader-surface reader-article has-progress-sync" : "reader-surface reader-article"} {...gutter}>
       <title>{item.title}</title>
       {actions && chrome.open && (
         <header className="related-menu-bar">

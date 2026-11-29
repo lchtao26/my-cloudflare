@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { columnPageDelta, elementIsReadingScrollport, gutterSide, progressRatio, windowPageDelta } from "./scroll-target.ts";
 
 export function shouldOfferRemoteSync(current: number, remote: number | null, maxScrollPx: number): boolean {
   return remote !== null && remote - current >= 0.02 && (remote - current) * maxScrollPx >= 40;
@@ -25,14 +26,24 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
 
       const column = element;
       const key = code ? `eink-progress:${code}` : null;
-      const nested = column.classList.contains("reader-scroll");
-      const maxScroll = () => (nested ? Math.max(0, column.scrollHeight - column.clientHeight) : Math.max(0, document.documentElement.scrollHeight - window.innerHeight));
-      const scrollY = () => (nested ? column.scrollTop : window.scrollY);
+      const readerColumn = column.classList.contains("reader-scroll");
+      if (readerColumn) {
+        document.documentElement.classList.add("reader-article");
+        document.body.classList.add("reader-article");
+        void column.offsetHeight;
+      }
+      const nested = () => elementIsReadingScrollport(column);
+      const range = () => (nested() ? { scrollHeight: column.scrollHeight, clientHeight: column.clientHeight } : { scrollHeight: document.documentElement.scrollHeight, clientHeight: window.innerHeight });
+      const maxScroll = () => {
+        const box = range();
+        return Math.max(0, box.scrollHeight - box.clientHeight);
+      };
+      const scrollY = () => (nested() ? column.scrollTop : window.scrollY);
       const scrollToY = (y: number) => {
-        if (nested) column.scrollTo(0, y);
+        if (nested()) column.scrollTo(0, y);
         else window.scrollTo(0, y);
       };
-      const ratio = () => (maxScroll() > 0 ? Math.min(1, Math.max(0, scrollY() / maxScroll())) : 1);
+      const ratio = () => progressRatio(scrollY(), range());
       let disposed = false,
         ready = false,
         loading = false,
@@ -157,7 +168,8 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
       function update() {
         setProgress(ratio());
       }
-      function onScroll() {
+      function onScroll(event: Event) {
+        if (event.currentTarget !== (nested() ? column : window)) return;
         if (restoredY !== null && Math.abs(scrollY() - restoredY) < 2) {
           restoredY = null;
           update();
@@ -204,8 +216,8 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
         setRemoteProgress(null);
       };
       const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onResize);
-      const scrollTarget: HTMLElement | Window = nested ? column : window;
-      scrollTarget.addEventListener("scroll", onScroll, { passive: true });
+      if (readerColumn) column.addEventListener("scroll", onScroll, { passive: true });
+      window.addEventListener("scroll", onScroll, { passive: true });
       window.addEventListener("resize", onResize);
       const onPageHide = () => flush();
       window.addEventListener("pagehide", onPageHide);
@@ -223,7 +235,12 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
         dismissRemoteRef.current = () => {};
         if (main.current === column) main.current = null;
         resize?.disconnect();
-        scrollTarget.removeEventListener("scroll", onScroll);
+        if (readerColumn) {
+          column.removeEventListener("scroll", onScroll);
+          document.documentElement.classList.remove("reader-article");
+          document.body.classList.remove("reader-article");
+        }
+        window.removeEventListener("scroll", onScroll);
         window.removeEventListener("resize", onResize);
         window.removeEventListener("pagehide", onPageHide);
         document.removeEventListener("visibilitychange", onVisibility);
@@ -236,13 +253,13 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
   const tap = useRef<{ x: number; y: number; time: number; scroll: number } | null>(null);
   function scrollOffset() {
     const column = main.current;
-    return column?.classList.contains("reader-scroll") ? column.scrollTop : window.scrollY;
+    return column && elementIsReadingScrollport(column) ? column.scrollTop : window.scrollY;
   }
   function gutterDirection(event: ReactPointerEvent) {
     if (event.target !== event.currentTarget || event.pointerType === "mouse" || !main.current) return 0;
     if (document.querySelector("dialog[open]") || window.getSelection()?.toString()) return 0;
     const bounds = main.current.getBoundingClientRect();
-    return event.clientX < bounds.left ? -1 : event.clientX > bounds.right ? 1 : 0;
+    return gutterSide(event.clientX, bounds.left, bounds.right);
   }
   return {
     progress,
@@ -266,14 +283,15 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
         if (!direction) return;
         if (onGutterTap?.()) return;
         const column = main.current;
-        if (column?.classList.contains("reader-scroll")) {
-          column.scrollBy(0, direction * Math.max(80, column.clientHeight));
+        if (!column) return;
+        if (elementIsReadingScrollport(column)) {
+          column.scrollBy(0, columnPageDelta(direction, column.clientHeight));
         } else {
           const top = document.querySelector(".read-bar")?.getBoundingClientRect().bottom ?? 0;
           const bottom = document.querySelector(".categories")?.getBoundingClientRect().top ?? window.innerHeight;
           const visibleHeight = Math.max(0, Math.min(window.innerHeight, bottom) - Math.max(0, top));
-          const overlap = parseFloat(getComputedStyle(column!).lineHeight) || 32;
-          window.scrollBy(0, direction * Math.max(1, visibleHeight - overlap));
+          const overlap = parseFloat(getComputedStyle(column).lineHeight) || 32;
+          window.scrollBy(0, windowPageDelta(direction, visibleHeight, overlap));
         }
       },
     },
