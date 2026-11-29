@@ -24,6 +24,19 @@ test("the Kindle boot script is ES5 and names the syntax probes", () => {
   new Function(KINDLE_BOOT_SCRIPT);
 });
 
+test("keyboard-only controls hide without :focus-visible", () => {
+  const hide =
+    "position:absolute!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;min-inline-size:0!important;min-block-size:0!important;padding:0!important;margin:-1px!important;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0!important;pointer-events:none";
+  assert.ok(EINK_STYLE.includes(`.keyboard-only:not(:focus){${hide}}`));
+  const modern = EINK_STYLE.match(/@supports selector\(:focus-visible\)\{([^}]*)\}/);
+  assert.ok(modern, "mouse focus stays hidden only where :focus-visible exists");
+  assert.ok(modern[1].includes(`.keyboard-only:not(:focus-visible){${hide}`));
+  const legacy = EINK_STYLE.replace(/@supports selector\(:focus-visible\)\{[^}]*\}/g, "");
+  assert.doesNotMatch(legacy, /:not\(:focus-visible\)/);
+  assert.match(EINK_STYLE, /\.visually-hidden\{[^}]*clip:rect\(0,0,0,0\)/);
+  assert.doesNotMatch(EINK_STYLE, /\.visually-hidden[^{]*:focus-visible|:where\(/);
+});
+
 test("Kindle keeps the light palette when the device prefers dark", () => {
   assert.match(EINK_STYLE, /html\.kindle-scribe\{color-scheme:only light;background-color:#fff;color:#000;\}/);
   assert.match(EINK_STYLE, /@media \(prefers-color-scheme:dark\)\{html\.kindle-scribe,html\.kindle-scribe body\{color:#000;background-color:#fff;\}/);
