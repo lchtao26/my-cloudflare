@@ -285,19 +285,19 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
     setResultPanel(null);
   }
 
-  const readingActionsRef = useCallback((top: HTMLDivElement | null) => {
-    if (!top) return;
-    const surface = top.parentElement;
+  const readingActionsRef = useCallback((bar: HTMLDivElement | null) => {
+    if (!bar) return;
+    const surface = bar.parentElement;
     if (!surface) return;
-    // Footer mounts as a sibling after this header; wait a frame so tabs exist.
+    // Wait a frame so the action controls are mounted.
     let teardown = () => {};
     const frame = requestAnimationFrame(() => {
       const scroller = () => surface.querySelector<HTMLElement>(":scope > .reader-scroll");
       const scrollY = () => scroller()?.scrollTop ?? window.scrollY;
       const actionBar = () => surface.querySelector(":scope > .reading-actions");
-      const chromeContains = (node: Node) => top.contains(node) || Boolean(actionBar()?.contains(node));
+      const chromeContains = (node: Node) => bar.contains(node);
       const tabs = () => [...surface.querySelectorAll<HTMLButtonElement>(".reading-tabs button")];
-      const rows = () => [...surface.querySelectorAll(".reading-top.reading-actions-row, .reading-actions .reading-actions-row")];
+      const rows = () => [...surface.querySelectorAll(".reading-actions .reading-actions-row")];
       const rowItems = (row: Element) => [...row.querySelectorAll<HTMLElement>("button, a")];
       const nativeFocusGroup = "focusGroup" in HTMLElement.prototype;
       const mark = (controls: HTMLElement[], selected: HTMLElement | undefined) => {
@@ -340,7 +340,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
         }
         const path = event.composedPath();
         const bar = actionBar();
-        if (!(event.target instanceof Node) || path.includes(top) || (bar && path.includes(bar)) || chromeContains(event.target)) return;
+        if (!(event.target instanceof Node) || (bar && path.includes(bar)) || chromeContains(event.target)) return;
         setChrome(closeChrome());
       };
       const rememberPress = (x: number, y: number, target: EventTarget | null) => {
@@ -471,28 +471,11 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
 
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const search = readerSearch(category, page);
-  const listSearch = readerSearch(category, listPage);
   const originalTitle = data.originalTitle || item.title;
   const origTitleLang = data.originalTitle ? data.originalLang : item.titleLang;
-  const atPageBottom = progress > 0 && progress >= 1 - Number.EPSILON;
-  function scrollReading(to: "top" | "bottom") {
-    const column = document.querySelector<HTMLElement>(".reader-scroll");
-    if (!column) return;
-    column.scrollTo(0, to === "top" ? 0 : column.scrollHeight);
-  }
   return (
     <div className="reader-surface" {...gutter}>
       <title>{item.title}</title>
-      {actions && chrome.open && (
-        <div className="reading-top reading-actions-row" role="toolbar" aria-label="页面" ref={readingActionsRef}>
-          <Link to="/reader" search={listSearch}>
-            返回
-          </Link>
-          <button type="button" onClick={() => scrollReading(atPageBottom ? "top" : "bottom")}>
-            {atPageBottom ? "滑到顶部" : "滑到底部"}
-          </button>
-        </div>
-      )}
       <main className="reader-scroll" ref={setMain}>
         {syncError && <p role="status">阅读进度暂未同步，请检查网络后继续阅读。</p>}
         <div onClick={actions ? showReadingActions : undefined}>
@@ -575,9 +558,6 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
               ) : (
                 <span className="is-disabled">上一篇</span>
               )}
-              <Link to="/reader" search={listSearch}>
-                返回
-              </Link>
               {neighbors?.nextCode ? (
                 <Link to="/r/$code" params={{ code: neighbors.nextCode }} search={search} state={{ readerListPage: listPage }}>
                   下一篇
@@ -592,7 +572,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
       {actions &&
         chrome.open &&
         (signedIn ? (
-          <div className="reading-actions">
+          <div className="reading-actions" ref={readingActionsRef}>
             <div className="reading-tabs" role="tablist" aria-label="阅读操作">
               {(actions.highlightsEnabled
                 ? ([
@@ -643,7 +623,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
             </div>
           </div>
         ) : session.isSuccess ? (
-          <div className="reading-actions" role="region" aria-label="登录">
+          <div className="reading-actions" role="region" aria-label="登录" ref={readingActionsRef}>
             <div className="reading-actions-row">
               <span>请登录</span>
               <a href={`/auth?next=${encodeURIComponent(pathname + searchStr + hash)}`}>登录</a>
