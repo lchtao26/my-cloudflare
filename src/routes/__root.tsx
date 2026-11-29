@@ -1,14 +1,29 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Outlet, Scripts, useLocation } from "@tanstack/react-router";
+import { createIsomorphicFn } from "@tanstack/react-start";
+import { getRequestHeader } from "@tanstack/react-start/server";
 import { useState, type ReactNode } from "react";
 import { readCategory, readPage } from "../reader/data.ts";
+import { isKindleBrowser } from "../reader/kindle.ts";
+import { KINDLE_BOOT_SCRIPT } from "../reader/kindle-boot.ts";
 import { readSessionQuery } from "../reader/queries.ts";
 import { ReaderSearchDialog, SearchIcon } from "../reader/search-dialog.tsx";
 import { EINK_STYLE } from "../reader/style.ts";
 
+const readUserAgent = createIsomorphicFn()
+  .server(() => getRequestHeader("user-agent") ?? "")
+  .client(() => navigator.userAgent);
+
 export const Route = createRootRoute({
   head: () => ({
-    meta: [{ charSet: "utf-8" }, { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" }, { name: "color-scheme", content: "light dark" }, { name: "application-name", content: "Reader" }, { name: "apple-mobile-web-app-title", content: "Reader" }, { title: "Reader" }],
+    meta: [
+      { charSet: "utf-8" },
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
+      { name: "color-scheme", content: isKindleBrowser(readUserAgent()) ? "light" : "light dark" },
+      { name: "application-name", content: "Reader" },
+      { name: "apple-mobile-web-app-title", content: "Reader" },
+      { title: "Reader" },
+    ],
     links: [
       { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon.png" },
       { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
@@ -89,8 +104,9 @@ function ReadBarHeader({ pathname, search, authenticated }: { pathname: string; 
 }
 
 function ReaderDocument({ children }: { children: ReactNode }) {
+  const kindle = isKindleBrowser(readUserAgent());
   return (
-    <html lang="zh-CN">
+    <html lang="zh-CN" className={kindle ? "kindle-scribe" : undefined}>
       <head>
         <HeadContent />
         <style>{EINK_STYLE}</style>
@@ -102,6 +118,7 @@ function ReaderDocument({ children }: { children: ReactNode }) {
             启用 JavaScript 可使用完整阅读功能。也可订阅 <a href="/read.xml">阅读节选 RSS</a>。
           </p>
         </noscript>
+        <script dangerouslySetInnerHTML={{ __html: KINDLE_BOOT_SCRIPT }} />
         <Scripts />
       </body>
     </html>

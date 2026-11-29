@@ -1,4 +1,4 @@
-// Runtime APIs used by the reader and its dependencies that Chrome 80 lacks.
+// Runtime APIs the reader uses that are newer than the Chrome 73 syntax target.
 import "core-js/modules/es.array.at.js";
 import "core-js/modules/es.string.replace-all.js";
 import "core-js/modules/es.object.has-own.js";

@@ -1,0 +1,221 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { KINDLE_BOOT_SCRIPT } from "../src/reader/kindle-boot.ts";
+import { isKindleBrowser } from "../src/reader/kindle.ts";
+import { EINK_STYLE } from "../src/reader/style.ts";
+
+const SCRIBE_UA = "Mozilla/5.0 (Linux; Android 9; Kindle Build/1.0) AppleWebKit/537.36 (KHTML, like Gecko) Silk/80.4.14 like Chrome/80.0.3987.119 Safari/537.36";
+
+test("Kindle Silk is recognized and desktop Chrome is not", () => {
+  assert.equal(isKindleBrowser(SCRIBE_UA), true);
+  assert.equal(isKindleBrowser("Mozilla/5.0 Chrome/80.0.3987.119"), false);
+});
+
+test("the Kindle boot script is ES5 and names the syntax probes", () => {
+  assert.deepEqual(unsupportedSyntax(KINDLE_BOOT_SCRIPT), []);
+  assert.match(KINDLE_BOOT_SCRIPT, /a\?\.b/);
+  assert.match(KINDLE_BOOT_SCRIPT, /a\?\?1/);
+  assert.match(KINDLE_BOOT_SCRIPT, /kindle-boot/);
+  const visible = maskNonCode(KINDLE_BOOT_SCRIPT);
+  assert.doesNotMatch(visible, /=>|`|\bconst\b|\blet\b|\bclass\b|\basync\b|\bawait\b/);
+  new Function(KINDLE_BOOT_SCRIPT);
+});
+
+test("Kindle keeps the light palette when the device prefers dark", () => {
+  assert.match(EINK_STYLE, /html\.kindle-scribe\{color-scheme:only light;background-color:#fff;color:#000;\}/);
+  assert.match(EINK_STYLE, /@media \(prefers-color-scheme:dark\)\{html\.kindle-scribe,html\.kindle-scribe body\{color:#000;background-color:#fff;\}/);
+});
+
+test("the client target stays below optional chaining", () => {
+  const config = readFileSync(new URL("../vite.config.ts", import.meta.url), "utf8");
+  assert.match(config, /target:\s*\[[^\]]*chrome73/);
+  assert.doesNotMatch(config, /target:\s*\[[^\]]*chrome8\d/);
+});
+
+test("syntax scanner flags ES2020 tokens and ignores strings and regexes", () => {
+  assert.deepEqual(unsupportedSyntax(`value = input?.name; other = value ?? fallback; other ??= 1; bits ||= flag; bits &&= flag;`), ["optional-chaining", "nullish-assign", "nullish", "or-assign", "and-assign"]);
+  assert.deepEqual(unsupportedSyntax(`const label = "a?.b ?? c"; const n = cond ? .5 : 1; const re = /a?.b??c/; const klass = /[?.]/;`), []);
+  assert.deepEqual(unsupportedSyntax(`const amount = 1_000; class Item { #id = 1 }`), ["numeric-separator", "private-identifier"]);
+});
+
+test("production client chunks omit syntax Chrome 73 cannot parse", () => {
+  const directory = path.join(process.cwd(), "dist/client");
+  if (!statSync(directory, { throwIfNoEntry: false })?.isDirectory()) return;
+  const files = walkJs(directory);
+  assert.ok(files.length > 0, "dist/client has no JavaScript");
+  const hits = files.flatMap(file => unsupportedSyntax(readFileSync(file, "utf8")).map(kind => `${path.relative(directory, file)} ${kind}`));
+  assert.deepEqual(hits, []);
+});
+
+function walkJs(directory: string): string[] {
+  return readdirSync(directory).flatMap(entry => {
+    const file = path.join(directory, entry);
+    if (statSync(file).isDirectory()) return walkJs(file);
+    return file.endsWith(".js") ? [file] : [];
+  });
+}
+
+function unsupportedSyntax(code: string): string[] {
+  const visible = maskNonCode(code);
+  const hits: string[] = [];
+  if (/\?\.(?!\d)/.test(visible)) hits.push("optional-chaining");
+  if (/\?\?=/.test(visible)) hits.push("nullish-assign");
+  if (/\?\?(?!=)/.test(visible)) hits.push("nullish");
+  if (/\|\|=/.test(visible)) hits.push("or-assign");
+  if (/&&=/.test(visible)) hits.push("and-assign");
+  if (/\d_\d/.test(visible)) hits.push("numeric-separator");
+  if (/(^|[^A-Za-z0-9_$])#(?=[A-Za-z_$])/.test(visible)) hits.push("private-identifier");
+  return hits;
+}
+
+function maskNonCode(code: string): string {
+  let out = "";
+  let index = 0;
+  let regexAllowed = true;
+  const templateDepths: number[] = [];
+  let braceDepth = 0;
+  while (index < code.length) {
+    const current = code[index];
+    const next = code[index + 1];
+    if (current === " " || current === "\n" || current === "\r" || current === "\t") {
+      out += current;
+      index += 1;
+      continue;
+    }
+    if (current === "/" && next === "/") {
+      const start = index;
+      index += 2;
+      while (index < code.length && code[index] !== "\n") index += 1;
+      out += " ".repeat(index - start);
+      continue;
+    }
+    if (current === "/" && next === "*") {
+      const start = index;
+      index += 2;
+      while (index < code.length && !(code[index] === "*" && code[index + 1] === "/")) index += 1;
+      index = Math.min(code.length, index + 2);
+      out += " ".repeat(index - start);
+      continue;
+    }
+    if (current === "'" || current === '"') {
+      const masked = maskQuoted(code, index, current);
+      out += masked;
+      index += masked.length;
+      regexAllowed = false;
+      continue;
+    }
+    if (current === "`") {
+      out += " ";
+      index += 1;
+      while (index < code.length && code[index] !== "`") {
+        if (code[index] === "\\") {
+          out += "  ";
+          index += 2;
+          continue;
+        }
+        if (code[index] === "$" && code[index + 1] === "{") {
+          out += "  ";
+          index += 2;
+          braceDepth += 1;
+          templateDepths.push(braceDepth);
+          break;
+        }
+        out += " ";
+        index += 1;
+      }
+      if (code[index] === "`") {
+        out += " ";
+        index += 1;
+        regexAllowed = false;
+      }
+      continue;
+    }
+    if (current === "/" && next !== "=" && regexAllowed) {
+      const masked = maskRegex(code, index);
+      out += masked;
+      index += masked.length;
+      regexAllowed = false;
+      continue;
+    }
+    if (current === "{") braceDepth += 1;
+    if (current === "}" && templateDepths.length > 0 && braceDepth === templateDepths[templateDepths.length - 1]) {
+      templateDepths.pop();
+      braceDepth -= 1;
+      out += " ";
+      index += 1;
+      while (index < code.length && code[index] !== "`") {
+        if (code[index] === "\\") {
+          out += "  ";
+          index += 2;
+          continue;
+        }
+        if (code[index] === "$" && code[index + 1] === "{") {
+          out += "  ";
+          index += 2;
+          braceDepth += 1;
+          templateDepths.push(braceDepth);
+          break;
+        }
+        out += " ";
+        index += 1;
+      }
+      if (code[index] === "`") {
+        out += " ";
+        index += 1;
+        regexAllowed = false;
+      }
+      continue;
+    }
+    if (current === "}") braceDepth = Math.max(0, braceDepth - 1);
+    out += current;
+    regexAllowed = allowsRegex(code, index, current);
+    index += 1;
+  }
+  return out;
+}
+
+function maskQuoted(code: string, start: number, quote: string): string {
+  let index = start + 1;
+  while (index < code.length && code[index] !== quote) index += code[index] === "\\" ? 2 : 1;
+  return " ".repeat(Math.min(code.length, index + 1) - start);
+}
+
+function maskRegex(code: string, start: number): string {
+  let index = start + 1;
+  let inClass = false;
+  while (index < code.length) {
+    if (code[index] === "\\") {
+      index += 2;
+      continue;
+    }
+    if (code[index] === "[") {
+      inClass = true;
+      index += 1;
+      continue;
+    }
+    if (code[index] === "]") {
+      inClass = false;
+      index += 1;
+      continue;
+    }
+    if (code[index] === "/" && !inClass) {
+      index += 1;
+      break;
+    } else if (code[index] === "\n") break;
+    else index += 1;
+  }
+  while (index < code.length && /[a-z]/i.test(code[index])) index += 1;
+  return " ".repeat(index - start);
+}
+
+function allowsRegex(code: string, index: number, current: string): boolean {
+  if (current === "+" || current === "-") {
+    if (code[index - 1] === current && /[A-Za-z0-9_$)\]}]/.test(code[index - 2] ?? "")) return false;
+    return true;
+  }
+  if ("([{=,:;?&|^!~<>*%".includes(current)) return true;
+  if (current === "{" || current === "}") return current === "{";
+  return false;
+}

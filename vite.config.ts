@@ -26,7 +26,9 @@ export default defineConfig(({ mode }) => {
     ],
     environments: {
       client: {
-        build: { target: ["chrome80", "edge111", "firefox114", "safari16.4", "ios16.4"] },
+        // Chrome 80 still emits ?. and ??. Chromium 76 rejects those tokens, and Silk 80 on the
+        // old Kindle Scribe stays blank after a chrome80 build that desktop Chrome 80 can run.
+        build: { target: ["chrome73", "edge79", "firefox67", "safari12.1", "ios12.2"] },
       },
     },
     server: { host: "127.0.0.1", port: 8787, strictPort: true },
