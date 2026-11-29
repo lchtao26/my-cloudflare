@@ -6,7 +6,7 @@ import { canonicalText } from "./highlight-anchor.ts";
 import { listNeighborCodes, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderNeighbors } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
 import { ParagraphPanel } from "./body-actions.tsx";
-import { clickParagraphChrome, clickSurfaceChrome, closeChrome, enterTokenModeChrome, exitTokenModeChrome, type ReadingChrome } from "./chrome.ts";
+import { clickParagraphChrome, clickSurfaceChrome, closeChrome, type ReadingChrome } from "./chrome.ts";
 import { quoteBetween } from "./quote-slice.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { RelatedDialog } from "./related-dialog.tsx";
@@ -342,19 +342,6 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
     setChrome(current => clickParagraphChrome(current, selection));
   }
 
-  function enterTokenMode() {
-    setChrome(enterTokenModeChrome);
-  }
-
-  function holdSelectedParagraph() {
-    activePress.current = null;
-    setChrome(enterTokenModeChrome);
-  }
-
-  function exitTokenMode() {
-    setChrome(exitTokenModeChrome);
-  }
-
   function showReadingActions(event: MouseEvent<HTMLDivElement>) {
     if (event.defaultPrevented) return;
     const target = event.target;
@@ -365,7 +352,6 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
 
   const canSelectParagraph = Boolean(actions?.highlightsEnabled && signedIn);
   const selectedParagraph = chrome.open ? chrome.selection : null;
-  const paragraphMode = chrome.open ? chrome.paragraphMode : "compact";
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const search = readerSearch(category, page);
   const originalTitle = data.originalTitle || item.title;
@@ -409,32 +395,8 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
                 {item.author && <span>{item.author}</span>}
               </span>
             </p>
-            <ReadingBody
-              id="body-body"
-              field={data.field}
-              lang={data.lang}
-              paragraphs={data.body}
-              highlights={highlights}
-              hidden={showOriginal}
-              selected={selectedParagraph}
-              paragraphMode={paragraphMode}
-              select={canSelectParagraph ? selectParagraph : undefined}
-              holdSelected={canSelectParagraph ? holdSelectedParagraph : undefined}
-            />
-            {hasOriginal && (
-              <ReadingBody
-                id="original-body"
-                field="original"
-                lang={data.originalLang}
-                paragraphs={data.original}
-                highlights={highlights}
-                hidden={!showOriginal}
-                selected={selectedParagraph}
-                paragraphMode={paragraphMode}
-                select={canSelectParagraph ? selectParagraph : undefined}
-                holdSelected={canSelectParagraph ? holdSelectedParagraph : undefined}
-              />
-            )}
+            <ReadingBody id="body-body" field={data.field} lang={data.lang} paragraphs={data.body} highlights={highlights} hidden={showOriginal} selected={selectedParagraph} select={canSelectParagraph ? selectParagraph : undefined} />
+            {hasOriginal && <ReadingBody id="original-body" field="original" lang={data.originalLang} paragraphs={data.original} highlights={highlights} hidden={!showOriginal} selected={selectedParagraph} select={canSelectParagraph ? selectParagraph : undefined} />}
             <hr />
             <p className="detail-metadata">
               {(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title)) && (
@@ -468,7 +430,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
               <>
                 <hr />
                 <p>名词解释</p>
-                <ReadingBody id="terms-body" field="terms" paragraphs={data.terms} highlights={highlights} selected={selectedParagraph} paragraphMode={paragraphMode} select={canSelectParagraph ? selectParagraph : undefined} holdSelected={canSelectParagraph ? holdSelectedParagraph : undefined} />
+                <ReadingBody id="terms-body" field="terms" paragraphs={data.terms} highlights={highlights} selected={selectedParagraph} select={canSelectParagraph ? selectParagraph : undefined} />
               </>
             )}
           </article>
@@ -500,11 +462,9 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
               <ParagraphPanel
                 key={`${chrome.selection.field}:${chrome.selection.paragraph.start}:${chrome.selection.paragraph.end}:${chrome.selection.highlightId ?? ""}`}
                 selected={chrome.selection}
-                mode={chrome.paragraphMode}
                 showOriginalButton={hasOriginal && chrome.selection.field === "translation"}
                 pending={mutation.isPending}
-                enterTokenMode={enterTokenMode}
-                exitTokenMode={exitTokenMode}
+                dismiss={() => setChrome(closeChrome())}
                 act={paragraphAction}
               />
             )}

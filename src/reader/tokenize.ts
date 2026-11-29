@@ -13,6 +13,7 @@ const PERCENTS = new Set(["%", "％", "‰"]);
 const UNIT_CHARS = new Set("年月日号时点分秒岁个次倍");
 
 let wordSegmenter: Intl.Segmenter | undefined;
+let graphemeSegmenter: Intl.Segmenter | undefined;
 
 const emojiPattern = createEmojiPattern();
 
@@ -28,6 +29,12 @@ function segmenter(): Intl.Segmenter | null {
   if (typeof Intl.Segmenter !== "function") return null;
   wordSegmenter ??= new Intl.Segmenter(undefined, { granularity: "word" });
   return wordSegmenter;
+}
+
+function graphemeClusterSegmenter(): Intl.Segmenter | null {
+  if (typeof Intl.Segmenter !== "function") return null;
+  graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return graphemeSegmenter;
 }
 
 function isEmojiText(text: string): boolean {
@@ -162,7 +169,7 @@ function isRegionalIndicator(text: string): boolean {
 }
 
 function isAttacher(text: string): boolean {
-  if (text === "\u200d" || text === "\ufe0f") return true;
+  if (text === "\u200d" || text === "\ufe0e" || text === "\ufe0f" || text === "\u20e3") return true;
   const code = text.codePointAt(0);
   return code !== undefined && ((code >= 0x1f3fb && code <= 0x1f3ff) || (code >= 0x0300 && code <= 0x036f));
 }
@@ -181,6 +188,12 @@ function graphemeClusters(quote: string): string[] {
     let cluster = first;
     i++;
     const second = points[i];
+    if (first === "\r" && second === "\n") {
+      cluster += second;
+      i++;
+      clusters.push(cluster);
+      continue;
+    }
     if (second !== undefined && isRegionalIndicator(first) && isRegionalIndicator(second)) {
       cluster += second;
       i++;
@@ -199,6 +212,14 @@ function graphemeClusters(quote: string): string[] {
     }
     clusters.push(cluster);
   }
+  return clusters;
+}
+
+export function splitGraphemes(text: string): string[] {
+  const current = graphemeClusterSegmenter();
+  if (!current) return graphemeClusters(text);
+  const clusters: string[] = [];
+  for (const part of current.segment(text)) clusters.push(part.segment);
   return clusters;
 }
 
@@ -271,6 +292,23 @@ export function tokenize(quote: string, offset: number): Token[] {
       tokens.push(unit.kind === "mark" ? { kind: "mark", ...positioned } : { kind: "token", ...positioned });
     }
     quoteIndex += unit.text.length;
+  }
+  return tokens;
+}
+
+export function tokenizeGraphemes(quote: string, offset: number): Token[] {
+  const tokens: Token[] = [];
+  let quoteIndex = 0;
+  let canonical = offset;
+  for (const text of splitGraphemes(quote)) {
+    const width = canonicalText(text).length;
+    if (width === 0) tokens.push({ kind: "space", text });
+    else {
+      const start = canonical;
+      canonical += width;
+      tokens.push({ kind: "token", text, index: quoteIndex, start, end: canonical });
+    }
+    quoteIndex += text.length;
   }
   return tokens;
 }

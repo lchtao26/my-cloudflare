@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canonicalText } from "../src/reader/highlight-anchor.ts";
-import { tokenRanges, tokenize, type Token } from "../src/reader/tokenize.ts";
+import { splitGraphemes, tokenRanges, tokenize, tokenizeGraphemes, type Token } from "../src/reader/tokenize.ts";
 
 function wordTokens(quote: string, offset = 0) {
   return tokenize(quote, offset).filter((token): token is Extract<Token, { kind: "token" }> => token.kind === "token");
@@ -259,4 +259,66 @@ test("token offsets and ranges stay canonical on both segmenters", t => {
   t.mock.property(Intl, "Segmenter", undefined);
   for (const quote of samples) assertTokens(quote);
   assertTokens("甲，乙丙", 10);
+});
+
+function graphemeTokens(quote: string, offset = 0) {
+  return tokenizeGraphemes(quote, offset).filter((token): token is Extract<Token, { kind: "token" }> => token.kind === "token");
+}
+
+test("grapheme tokenization splits every character and keeps punctuation selectable", () => {
+  const quote = "你好，AI!";
+  const tokens = graphemeTokens(quote, 20);
+  assert.deepEqual(
+    tokens.map(token => [token.text, token.start, token.end]),
+    [
+      ["你", 20, 21],
+      ["好", 21, 22],
+      ["，", 22, 23],
+      ["A", 23, 24],
+      ["I", 24, 25],
+      ["!", 25, 26],
+    ],
+  );
+  assert.deepEqual(tokenRanges(quote, tokenizeGraphemes(quote, 20), new Set([2])), [{ start: 22, end: 23, quote: "，" }]);
+  assert.deepEqual(tokenRanges(quote, tokenizeGraphemes(quote, 20), new Set([0, 1, 2])), [{ start: 20, end: 23, quote: "你好，" }]);
+  assert.deepEqual(tokenRanges(quote, tokenizeGraphemes(quote, 20), new Set([0, 3, 4])), [
+    { start: 20, end: 21, quote: "你" },
+    { start: 23, end: 25, quote: "AI" },
+  ]);
+});
+
+test("grapheme tokenization keeps surrogate pairs, ZWJ emoji, flags, combining marks, and keycaps intact on both segmenters", t => {
+  const check = () => {
+    const sample = "a😀👨‍👩‍👧👩🏽‍💻🇨🇳e\u03011\ufe0f\u20e3b";
+    assert.deepEqual(splitGraphemes(sample), ["a", "😀", "👨‍👩‍👧", "👩🏽‍💻", "🇨🇳", "e\u0301", "1\ufe0f\u20e3", "b"]);
+    const tokens = tokenizeGraphemes(sample, 100);
+    const selectable = tokens.filter((token): token is Extract<Token, { kind: "token" }> => token.kind === "token");
+    assert.equal(selectable.length, 8);
+    assert.equal(selectable[1]!.end - selectable[1]!.start, "😀".length);
+    assert.equal(selectable[2]!.end - selectable[2]!.start, "👨‍👩‍👧".length);
+    assert.equal(selectable[3]!.end - selectable[3]!.start, "👩🏽‍💻".length);
+    assert.equal(selectable[7]!.end, 100 + canonicalText(sample).length);
+    const ranges = tokenRanges(sample, tokens, new Set([1, 2, 5]));
+    assert.deepEqual(ranges, [
+      { start: 101, end: 111, quote: "😀👨‍👩‍👧" },
+      { start: 122, end: 124, quote: "e\u0301" },
+    ]);
+    for (const range of ranges) {
+      assert.equal(canonicalText(range.quote).length, range.end - range.start);
+      assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(range.quote), false);
+    }
+  };
+  check();
+  t.mock.property(Intl, "Segmenter", undefined);
+  check();
+});
+
+test("grapheme ranges merge across whitespace and preserve original spaces", () => {
+  const quote = "hello world";
+  const tokens = tokenizeGraphemes(quote, 5);
+  assert.deepEqual(tokenRanges(quote, tokens, new Set([3, 4, 5, 6])), [{ start: 8, end: 12, quote: "lo wo" }]);
+  assert.deepEqual(tokenRanges(quote, tokens, new Set([0, 5])), [
+    { start: 5, end: 6, quote: "h" },
+    { start: 10, end: 11, quote: "w" },
+  ]);
 });

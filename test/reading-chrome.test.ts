@@ -1,83 +1,68 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ParagraphSelection } from "../src/reader/body.tsx";
-import { canChooseTokens, clickParagraphChrome, clickSurfaceChrome, closeChrome, enterTokenModeChrome, exitTokenModeChrome, type ReadingChrome } from "../src/reader/chrome.ts";
+import { canSelectParagraphText, clickParagraphChrome, clickSurfaceChrome, closeChrome, type ReadingChrome } from "../src/reader/chrome.ts";
 
 const selection: ParagraphSelection = {
   field: "translation",
-  paragraph: { parts: [{ text: "正文段落" }], quote: "正文段落", start: 0, end: 4 },
+  paragraph: { parts: [{ text: "第一行\n第二行" }], quote: "第一行\n第二行", start: 0, end: 6 },
   highlightId: null,
+  lines: [
+    { start: 0, end: 3, quote: "第一行" },
+    { start: 3, end: 6, quote: "第二行" },
+  ],
 };
 
 const emptySelection: ParagraphSelection = {
   field: "translation",
-  paragraph: { parts: [{ image: "/img/1" }], quote: "", start: 4, end: 4 },
+  paragraph: { parts: [{ image: "/img/1" }], quote: "", start: 6, end: 6 },
   highlightId: null,
+  lines: [],
 };
 
-test("clicking a paragraph opens compact actions", () => {
-  assert.deepEqual(clickParagraphChrome({ open: false }, selection), { open: true, selection, paragraphMode: "compact" });
+test("clicking a paragraph opens chrome with its measured lines", () => {
+  assert.deepEqual(clickParagraphChrome({ open: false }, selection), { open: true, selection });
 });
 
 test("clicking the selected paragraph dismisses its actions", () => {
-  {
-    assert.deepEqual(clickParagraphChrome({ open: true, selection, paragraphMode: "compact" }, selection), { open: false });
-    assert.deepEqual(clickParagraphChrome({ open: true, selection: null, paragraphMode: "compact" }, selection), { open: true, selection, paragraphMode: "compact" });
-  }
-  assert.deepEqual(clickParagraphChrome({ open: true, selection, paragraphMode: "token" }, selection), { open: false });
+  assert.deepEqual(clickParagraphChrome({ open: true, selection }, selection), { open: false });
+  assert.deepEqual(clickParagraphChrome({ open: true, selection: null }, selection), { open: true, selection });
 });
 
-test("clicking the reading surface opens controls without a paragraph", () => {
-  assert.deepEqual(clickSurfaceChrome({ open: false }), { open: true, selection: null, paragraphMode: "compact" });
+test("clicking the same paragraph with a different highlight state switches selection instead of closing", () => {
+  const marked: ParagraphSelection = { ...selection, highlightId: "mark-1", lines: [] };
+  assert.deepEqual(clickParagraphChrome({ open: true, selection }, marked), { open: true, selection: marked });
+  assert.deepEqual(clickParagraphChrome({ open: true, selection: marked }, selection), { open: true, selection });
+  assert.deepEqual(clickParagraphChrome({ open: true, selection: marked }, marked), { open: false });
 });
 
-test("clicking the reading surface dismisses any open chrome", () => {
-  {
-    assert.deepEqual(clickSurfaceChrome({ open: true, selection, paragraphMode: "compact" }), { open: false });
-    assert.deepEqual(clickSurfaceChrome({ open: true, selection: null, paragraphMode: "compact" }), { open: false });
-  }
-  assert.deepEqual(clickSurfaceChrome({ open: true, selection, paragraphMode: "token" }), { open: false });
+test("clicking the reading surface opens controls without a paragraph and dismisses open chrome", () => {
+  assert.deepEqual(clickSurfaceChrome({ open: false }), { open: true, selection: null });
+  assert.deepEqual(clickSurfaceChrome({ open: true, selection }), { open: false });
+  assert.deepEqual(clickSurfaceChrome({ open: true, selection: null }), { open: false });
 });
 
-test("entering token mode switches a selected plain paragraph into token selection", () => {
-  const opened = clickParagraphChrome({ open: false }, selection);
-  const tokenChrome = enterTokenModeChrome(opened);
-  assert.deepEqual(tokenChrome, { open: true, selection, paragraphMode: "token" });
-  assert.equal(enterTokenModeChrome(tokenChrome), tokenChrome);
+test("canSelectParagraphText allows only plain non-empty paragraphs", () => {
+  assert.equal(canSelectParagraphText(selection), true);
+  assert.equal(canSelectParagraphText(null), false);
+  assert.equal(canSelectParagraphText({ ...selection, highlightId: "mark" }), false);
+  assert.equal(canSelectParagraphText(emptySelection), false);
 });
 
-test("entering token mode ignores closed chrome, empty selection, saved marks, and empty paragraphs", () => {
-  const closed: ReadingChrome = { open: false };
-  const surface = clickSurfaceChrome(closed);
-  const marked = clickParagraphChrome(closed, { ...selection, highlightId: "mark" });
-  const empty = clickParagraphChrome(closed, emptySelection);
-  assert.equal(canChooseTokens(selection), true);
-  assert.equal(canChooseTokens(null), false);
-  assert.equal(canChooseTokens({ ...selection, highlightId: "mark" }), false);
-  assert.equal(canChooseTokens(emptySelection), false);
-  assert.equal(enterTokenModeChrome(closed), closed);
-  assert.equal(enterTokenModeChrome(surface), surface);
-  assert.equal(enterTokenModeChrome(marked), marked);
-  assert.equal(enterTokenModeChrome(empty), empty);
-});
-
-test("exiting token mode collapses to compact actions and retains the selected paragraph", () => {
-  const compact = clickParagraphChrome({ open: false }, selection);
-  const tokenChrome = enterTokenModeChrome(compact);
-  assert.deepEqual(exitTokenModeChrome(tokenChrome), compact);
-  assert.equal(exitTokenModeChrome(compact), compact);
-  assert.deepEqual(exitTokenModeChrome({ open: false }), { open: false });
-});
-
-test("closing chrome drops its paragraph selection and token mode before opening again", () => {
-  const closed = closeChrome();
+test("closing chrome drops paragraph selection before opening again", () => {
+  const closed: ReadingChrome = closeChrome();
   assert.deepEqual(closed, { open: false });
-  assert.deepEqual(clickSurfaceChrome(closed), { open: true, selection: null, paragraphMode: "compact" });
-  assert.deepEqual(clickParagraphChrome(closed, selection), { open: true, selection, paragraphMode: "compact" });
+  assert.deepEqual(clickSurfaceChrome(closed), { open: true, selection: null });
+  assert.deepEqual(clickParagraphChrome(closed, selection), { open: true, selection });
 });
 
-test("clicking a different paragraph replaces selection and collapses tokens", () => {
-  const other = { ...selection, paragraph: { ...selection.paragraph, start: 4, end: 8 } };
-  const current = enterTokenModeChrome(clickParagraphChrome({ open: false }, selection));
-  assert.deepEqual(clickParagraphChrome(current, other), { open: true, selection: other, paragraphMode: "compact" });
+test("clicking a different paragraph replaces selection and measured lines", () => {
+  const other: ParagraphSelection = {
+    field: "original",
+    paragraph: { parts: [{ text: "Second paragraph" }], quote: "Second paragraph", start: 6, end: 21 },
+    highlightId: null,
+    lines: [{ start: 6, end: 21, quote: "Second paragraph" }],
+  };
+  const current = clickParagraphChrome({ open: false }, selection);
+  assert.deepEqual(clickParagraphChrome(current, other), { open: true, selection: other });
 });
