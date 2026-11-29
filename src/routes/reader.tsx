@@ -101,7 +101,18 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
         </div>
         <nav className="categories" aria-label="阅读分类">
           {READ_CATEGORIES.map(item => (
-            <Link key={item.id} to="/reader" search={readerSearch(item.id)} activeOptions={{ exact: true }} aria-current={item.id === category ? "page" : undefined}>
+            <Link
+              key={item.id}
+              to="/reader"
+              search={readerSearch(item.id)}
+              activeOptions={{ exact: true }}
+              aria-current={item.id === category ? "page" : undefined}
+              onClick={event => {
+                if (item.id !== category || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                window.scrollTo(0, 0);
+              }}
+            >
               {item.label}
             </Link>
           ))}
