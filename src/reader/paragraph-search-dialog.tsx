@@ -11,7 +11,6 @@ export function ParagraphSearchDialog({ data, dismiss, select }: { data: ReaderA
       <div className="search-bar search-form">
         <label className="visually-hidden" htmlFor="paragraph-search-input">搜索文章内容</label>
         <input id="paragraph-search-input" type="search" autoFocus value={query} onChange={event => setQuery(event.currentTarget.value)} placeholder="搜索文章内容" />
-        <button type="button" onClick={dismiss}>关闭</button>
       </div>
       <div className="search-body">
         {!query.trim() ? <p className="search-state">输入关键词搜索段落。</p> : matches.length === 0 ? <p className="search-state" role="status">未找到匹配的段落。</p> : (
@@ -26,6 +25,9 @@ export function ParagraphSearchDialog({ data, dismiss, select }: { data: ReaderA
             ))}
           </ul>
         )}
+      </div>
+      <div className="dialog-actions">
+        <button type="button" onClick={dismiss}>关闭</button>
       </div>
     </ReaderDialog>
   );
