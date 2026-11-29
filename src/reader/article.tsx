@@ -6,16 +6,14 @@ import { canonicalText } from "./highlight-anchor.ts";
 import { listNeighborCodes, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderNeighbors } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
 import { ParagraphPanel } from "./body-actions.tsx";
-import { clickParagraphChrome, clickSurfaceChrome, closeChrome, selectChromeTab, type ReadingChrome, type ReadingTab } from "./chrome.ts";
-import { quoteBetween, selectionPreview } from "./quote-slice.ts";
+import { clickParagraphChrome, clickSurfaceChrome, closeChrome, enterTokenModeChrome, exitTokenModeChrome, type ReadingChrome } from "./chrome.ts";
+import { quoteBetween } from "./quote-slice.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { RelatedDialog } from "./related-dialog.tsx";
-import { ParagraphSearchDialog } from "./paragraph-search-dialog.tsx";
-import { SearchIcon } from "./search-dialog.tsx";
-import type { ParagraphMatch } from "./paragraph-search.ts";
+import { ArticleMenu } from "./article-menu.tsx";
 import type { TokenRange } from "./tokenize.ts";
 import { LoadingStatus } from "./loading.tsx";
-import { articleQuery, listKey, listQuery, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, revalidateReader, updateArticleCache, type ReaderAction } from "./queries.ts";
+import { articleQuery, listKey, listQuery, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
 import { useReaderScroll } from "./reading.ts";
 
 export function ArticleRoute({ code, category, page, shared }: { code: string; category: ReadCategory; page: number; shared: boolean }) {
@@ -100,8 +98,6 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
   const searchStr = useLocation({ select: location => location.searchStr });
   const hash = useLocation({ select: location => location.hash });
   const [relatedOpen, setRelatedOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchTarget, setSearchTarget] = useState<ParagraphMatch | null>(null);
   const [chrome, setChrome] = useState<ReadingChrome>({ open: false });
   const { progress, syncError, remoteProgress, syncToRemote, dismissRemote, gutter, mainRef } = useReaderScroll(actions ? item.code : undefined, true, Boolean(hash), signedIn, () => {
     if (!chrome.open) return false;
@@ -112,32 +108,16 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
   const anchoredMark = highlights.find(mark => hash === `hl-${mark.id}`);
   const hasOriginal = data.original.length > 0;
   const [showOriginal, setShowOriginal] = useState(anchoredMark?.field === "original" && hasOriginal);
-  useEffect(() => {
-    if (!searchTarget) return;
-    const frame = requestAnimationFrame(() => {
-      const paragraph = document.querySelector<HTMLElement>(`.reader-scroll #${searchTarget.section}-body [data-paragraph="${searchTarget.index}"]`);
-      paragraph?.scrollIntoView({ block: "center", behavior: "instant" });
-      setSearchTarget(null);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [searchTarget, showOriginal]);
   const [pinPrompt, setPinPrompt] = useState<ReaderAction | null>(null);
   const [resultPanel, setResultPanel] = useState<ReaderAction | null>(null);
   const [failure, setFailure] = useState<{ message: string; retry?: ReaderAction } | null>(null);
-  const [addedLater, setAddedLater] = useState(false);
-  const readingTab = chrome.open ? chrome.tab : null;
   const activePress = useRef<{ x: number; y: number; scroll: number } | null>(null);
-  const bindReadingPanel = useCallback(
-    (panel: HTMLDivElement | null) => {
-      if (!panel) return;
-      const frame = requestAnimationFrame(() => {
-        if (panel.id === `reading-panel-${readingTab}`) panel.removeAttribute("hidden");
-        else panel.setAttribute("hidden", "until-found");
-      });
-      return () => cancelAnimationFrame(frame);
-    },
-    [readingTab],
-  );
+  const [toast, setToast] = useState<{ message: string } | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
   const syncedAnchor = useRef<string | null>(null);
   const scrolledAnchor = useRef<string | null>(null);
   const modelAbort = useRef<AbortController | null>(null);
@@ -176,10 +156,6 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
   const mutation = useMutation({
     mutationFn: ({ action, pin, signal }: { action: ReaderAction; pin?: string; signal?: AbortSignal }) => performAction(item.code, action, pin, signal),
     onSuccess: async (result, { action }) => {
-      if (action.type === "add-later") {
-        revalidateReader("later");
-        void queryClient.invalidateQueries({ queryKey: listKey("later"), refetchType: "none" }).then(() => queryClient.invalidateQueries({ queryKey: ["reader", "infinite", "later"] }));
-      }
       if (action.type === "favorite") {
         await updateArticleCache(queryClient, item.code, "favorites", current => (current.actions ? { ...current, actions: { ...current.actions, favorite: Boolean(result.favorite) } } : current));
       }
@@ -229,7 +205,6 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
         },
         onSuccess() {
           setPinPrompt(null);
-          if (action.type === "add-later") setAddedLater(true);
           if (action.type === "delete" && hash === `hl-${action.data.id}`) {
             history.replaceState(history.state, "", location.pathname + location.search);
           }
@@ -305,176 +280,79 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
     if (!bar) return;
     const surface = bar.parentElement;
     if (!surface) return;
-    // Wait a frame so the action controls are mounted.
-    let teardown = () => {};
-    const frame = requestAnimationFrame(() => {
-      const scroller = () => surface.querySelector<HTMLElement>(":scope > .reader-scroll");
-      const scrollY = () => scroller()?.scrollTop ?? window.scrollY;
-      const actionBar = () => surface.querySelector(":scope > .reading-actions");
-      const chromeContains = (node: Node) => bar.contains(node) || Boolean(surface.querySelector(".related-menu-bar")?.contains(node)) || (node instanceof Element && Boolean(node.closest("#search-dialog")));
-      const tabs = () => [...surface.querySelectorAll<HTMLButtonElement>(".reading-tabs button")];
-      const rows = () => [...surface.querySelectorAll(".reading-actions .reading-actions-row")];
-      const rowItems = (row: Element) => [...row.querySelectorAll<HTMLElement>("button, a")];
-      const nativeFocusGroup = "focusGroup" in HTMLElement.prototype;
-      const mark = (controls: HTMLElement[], selected: HTMLElement | undefined) => {
-        controls.forEach(control => {
-          control.tabIndex = control === selected ? 0 : -1;
-        });
-      };
-      const syncControls = () => {
-        surface.querySelector(".reading-tabs")?.setAttribute("focusgroup", "tablist nomemory");
-        const tabList = tabs();
-        for (const tab of tabList) tab.toggleAttribute("focusgroupstart", tab.getAttribute("aria-selected") === "true");
-        if (!nativeFocusGroup)
-          mark(
-            tabList,
-            tabList.find(tab => tab.getAttribute("aria-selected") === "true"),
-          );
-        for (const row of rows()) {
-          row.setAttribute("focusgroup", "toolbar wrap");
-          if (nativeFocusGroup || row.closest("[hidden]")) continue;
-          const controls = rowItems(row);
-          const active = controls.find(control => control === document.activeElement) ?? controls.find(control => control.tabIndex === 0) ?? controls[0];
-          mark(controls, active);
-        }
-      };
-      syncControls();
-      const controlsObserver = new MutationObserver(syncControls);
-      controlsObserver.observe(surface, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "aria-selected"] });
-      const onBeforeMatch = (event: Event) => {
-        const panel = event.target;
-        if (!(panel instanceof HTMLElement)) return;
-        const id = panel.getAttribute("aria-labelledby");
-        if (id === "reading-tab-article" || id === "reading-tab-share") setChrome(current => selectChromeTab(current, id.slice("reading-tab-".length) as ReadingTab));
-      };
-      surface.addEventListener("beforematch", onBeforeMatch);
-      let pressedInChrome = false;
-      const onDocClick = (event: globalThis.MouseEvent) => {
-        if (pressedInChrome) {
-          pressedInChrome = false;
-          return;
-        }
-        const path = event.composedPath();
-        const bar = actionBar();
-        if (!(event.target instanceof Node) || (bar && path.includes(bar)) || chromeContains(event.target)) return;
-        setChrome(closeChrome());
-      };
-      const rememberPress = (x: number, y: number, target: EventTarget | null) => {
-        pressedInChrome = target instanceof Node && chromeContains(target);
-        if (pressedInChrome) {
-          activePress.current = null;
-          return;
-        }
-        activePress.current = { x, y, scroll: scrollY() };
-      };
-      const dismissScrolledPress = (x: number, y: number) => {
-        const press = activePress.current;
-        if (!press) return;
-        if (Math.abs(x - press.x) <= 10 && Math.abs(y - press.y) <= 10 && Math.abs(scrollY() - press.scroll) <= 5) return;
+    const scroller = surface.querySelector<HTMLElement>(":scope > .reader-scroll");
+    const contains = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest(".reading-actions,.related-menu-bar"));
+    const dismiss = (event: globalThis.MouseEvent) => {
+      if (event.cancelBubble) return;
+      if (!event.composedPath().includes(bar) && !contains(event.target)) setChrome(closeChrome());
+    };
+    const down = (event: globalThis.PointerEvent) => {
+      activePress.current = !event.isPrimary || contains(event.target) ? null : { x: event.clientX, y: event.clientY, scroll: scroller?.scrollTop ?? 0 };
+    };
+    const move = (event?: globalThis.PointerEvent) => {
+      const press = activePress.current;
+      if (!press) return;
+      if ((event && (Math.abs(event.clientX - press.x) > 10 || Math.abs(event.clientY - press.y) > 10)) || Math.abs((scroller?.scrollTop ?? 0) - press.scroll) > 5) {
         activePress.current = null;
         setChrome(closeChrome());
-      };
-      const onPointerDown = (event: globalThis.PointerEvent) => {
-        if (!event.isPrimary || event.button !== 0) return;
-        rememberPress(event.clientX, event.clientY, event.target);
-      };
-      const onPointerMove = (event: globalThis.PointerEvent) => {
-        if (!event.isPrimary) return;
-        dismissScrolledPress(event.clientX, event.clientY);
-      };
-      const onTouchStart = (event: globalThis.TouchEvent) => {
-        if (window.PointerEvent) return;
-        const touch = event.touches[0];
-        if (event.touches.length === 1 && touch) rememberPress(touch.clientX, touch.clientY, event.target);
-      };
-      const onTouchMove = (event: globalThis.TouchEvent) => {
-        if (window.PointerEvent) return;
-        const touch = event.touches[0];
-        if (touch) dismissScrolledPress(touch.clientX, touch.clientY);
-      };
-      const onScroll = () => {
-        const press = activePress.current;
-        if (press) dismissScrolledPress(press.x, press.y);
-      };
-      document.addEventListener("click", onDocClick);
-      document.addEventListener("pointerdown", onPointerDown, true);
-      document.addEventListener("pointermove", onPointerMove);
-      document.addEventListener("touchstart", onTouchStart, true);
-      document.addEventListener("touchmove", onTouchMove);
-      const scrollRoot = scroller();
-      scrollRoot?.addEventListener("scroll", onScroll, { passive: true });
-      let removeKeys = () => {};
-      if (!nativeFocusGroup) {
-        const onFocusIn = (event: FocusEvent) => {
-          const tabList = tabs();
-          if (event.target instanceof HTMLButtonElement && tabList.includes(event.target)) {
-            mark(tabList, event.target);
-            return;
-          }
-          const row = event.target instanceof Element ? event.target.closest(".reading-actions-row") : null;
-          if (!row || row.closest("[hidden]")) return;
-          const controls = rowItems(row);
-          if (!(event.target instanceof HTMLElement) || !controls.includes(event.target)) return;
-          mark(controls, event.target);
-        };
-        const onFocusOut = (event: FocusEvent) => {
-          const tabList = tabs();
-          if (!(event.target instanceof HTMLButtonElement) || !tabList.includes(event.target)) return;
-          if (event.relatedTarget instanceof HTMLButtonElement && tabList.includes(event.relatedTarget)) return;
-          mark(
-            tabList,
-            tabList.find(tab => tab.getAttribute("aria-selected") === "true"),
-          );
-        };
-        const onKeyDown = (event: KeyboardEvent) => {
-          const move = (controls: HTMLElement[]) => {
-            const index = controls.indexOf(document.activeElement as HTMLElement);
-            if (index < 0) return false;
-            const rtl = getComputedStyle(surface).direction === "rtl";
-            const next = event.key === "Home" ? 0 : event.key === "End" ? controls.length - 1 : event.key === "ArrowRight" ? (index + (rtl ? -1 : 1) + controls.length) % controls.length : event.key === "ArrowLeft" ? (index + (rtl ? 1 : -1) + controls.length) % controls.length : -1;
-            if (next < 0) return false;
-            event.preventDefault();
-            controls[next]?.focus();
-            return true;
-          };
-          if (move(tabs())) return;
-          const row = document.activeElement instanceof Element ? document.activeElement.closest(".reading-actions-row") : null;
-          if (!row || row.closest("[hidden]")) return;
-          move(rowItems(row));
-        };
-        surface.addEventListener("focusin", onFocusIn);
-        surface.addEventListener("focusout", onFocusOut);
-        surface.addEventListener("keydown", onKeyDown);
-        removeKeys = () => {
-          surface.removeEventListener("focusin", onFocusIn);
-          surface.removeEventListener("focusout", onFocusOut);
-          surface.removeEventListener("keydown", onKeyDown);
-        };
       }
-      teardown = () => {
-        document.removeEventListener("click", onDocClick);
-        document.removeEventListener("pointerdown", onPointerDown, true);
-        document.removeEventListener("pointermove", onPointerMove);
-        document.removeEventListener("touchstart", onTouchStart, true);
-        document.removeEventListener("touchmove", onTouchMove);
-        scrollRoot?.removeEventListener("scroll", onScroll);
-        surface.removeEventListener("beforematch", onBeforeMatch);
-        controlsObserver.disconnect();
-        removeKeys();
-      };
-    });
+    };
+    const end = () => {
+      activePress.current = null;
+    };
+    const scroll = () => move();
+    const keys = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) setChrome(closeChrome());
+    };
+    document.addEventListener("click", dismiss);
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", end);
+    document.addEventListener("pointercancel", end);
+    document.addEventListener("keydown", keys);
+    scroller?.addEventListener("scroll", scroll, { passive: true });
     return () => {
-      cancelAnimationFrame(frame);
-      teardown();
+      document.removeEventListener("click", dismiss);
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", end);
+      document.removeEventListener("pointercancel", end);
+      document.removeEventListener("keydown", keys);
+      scroller?.removeEventListener("scroll", scroll);
     };
   }, []);
 
-  function chooseReadingTab(tab: ReadingTab) {
-    setChrome(current => selectChromeTab(current, tab));
+  function toggleOriginal() {
+    setChrome(closeChrome());
+    setShowOriginal(value => {
+      const next = !value;
+      try {
+        localStorage.setItem(`read-view:${item.code}`, next ? "original" : "translation");
+      } catch {}
+      return next;
+    });
+  }
+
+  async function shareArticle() {
+    const copied = await copyShareUrl(item.code);
+    setToast({ message: copied ? "已复制链接" : "复制失败，请重试" });
   }
 
   function selectParagraph(selection: ParagraphSelection) {
     setChrome(current => clickParagraphChrome(current, selection));
+  }
+
+  function enterTokenMode() {
+    setChrome(enterTokenModeChrome);
+  }
+
+  function holdSelectedParagraph() {
+    activePress.current = null;
+    setChrome(enterTokenModeChrome);
+  }
+
+  function exitTokenMode() {
+    setChrome(exitTokenModeChrome);
   }
 
   function showReadingActions(event: MouseEvent<HTMLDivElement>) {
@@ -485,6 +363,9 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
     setChrome(clickSurfaceChrome);
   }
 
+  const canSelectParagraph = Boolean(actions?.highlightsEnabled && signedIn);
+  const selectedParagraph = chrome.open ? chrome.selection : null;
+  const paragraphMode = chrome.open ? chrome.paragraphMode : "compact";
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const search = readerSearch(category, page);
   const originalTitle = data.originalTitle || item.title;
@@ -499,18 +380,8 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
               <path d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
-          <button type="button" className="related-menu-button" aria-label="搜索文章内容" aria-haspopup="dialog" onClick={() => setSearchOpen(true)}>
-            <SearchIcon />
-          </button>
+          <ArticleMenu favorite={Boolean(actions.favorite)} pending={mutation.isPending} hasOriginal={hasOriginal} showOriginal={showOriginal} toggleOriginal={toggleOriginal} toggleFavorite={() => run({ type: "favorite", data: { favorite: actions.favorite ? "0" : "1" } })} share={() => void shareArticle()} />
         </header>
-      )}
-      {searchOpen && (
-        <ParagraphSearchDialog data={data} dismiss={() => setSearchOpen(false)} select={match => {
-          setSearchOpen(false);
-          setChrome(closeChrome());
-          if (match.section !== "terms") setShowOriginal(match.section === "original");
-          setSearchTarget(match);
-        }} />
       )}
       {relatedOpen && (
         <RelatedDialog
@@ -521,7 +392,10 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
           category={category}
           listPage={listPage}
           dismiss={() => setRelatedOpen(false)}
-          select={() => { setRelatedOpen(false); setChrome(closeChrome()); }}
+          select={() => {
+            setRelatedOpen(false);
+            setChrome(closeChrome());
+          }}
         />
       )}
       <main className="reader-scroll" ref={setMain}>
@@ -534,32 +408,33 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
                 <span>{data.date || "—"}</span>
                 {item.author && <span>{item.author}</span>}
               </span>
-              {hasOriginal && (
-                <span className="byline-actions">
-                  <button
-                    className="other-link"
-                    type="button"
-                    aria-controls="original-body"
-                    aria-expanded={showOriginal}
-                    onClick={() =>
-                      setShowOriginal(value => {
-                        const next = !value;
-                        try {
-                          localStorage.setItem(`read-view:${item.code}`, next ? "original" : "translation");
-                        } catch {
-                          /* Local storage can be disabled. */
-                        }
-                        return next;
-                      })
-                    }
-                  >
-                    {showOriginal ? "显示翻译" : "显示原文"}
-                  </button>
-                </span>
-              )}
             </p>
-            <ReadingBody id="body-body" field={data.field} lang={data.lang} paragraphs={data.body} highlights={highlights} hidden={showOriginal} select={actions?.highlightsEnabled && signedIn ? selectParagraph : undefined} />
-            {hasOriginal && <ReadingBody id="original-body" field="original" lang={data.originalLang} paragraphs={data.original} highlights={highlights} hidden={!showOriginal} select={actions?.highlightsEnabled && signedIn ? selectParagraph : undefined} />}
+            <ReadingBody
+              id="body-body"
+              field={data.field}
+              lang={data.lang}
+              paragraphs={data.body}
+              highlights={highlights}
+              hidden={showOriginal}
+              selected={selectedParagraph}
+              paragraphMode={paragraphMode}
+              select={canSelectParagraph ? selectParagraph : undefined}
+              holdSelected={canSelectParagraph ? holdSelectedParagraph : undefined}
+            />
+            {hasOriginal && (
+              <ReadingBody
+                id="original-body"
+                field="original"
+                lang={data.originalLang}
+                paragraphs={data.original}
+                highlights={highlights}
+                hidden={!showOriginal}
+                selected={selectedParagraph}
+                paragraphMode={paragraphMode}
+                select={canSelectParagraph ? selectParagraph : undefined}
+                holdSelected={canSelectParagraph ? holdSelectedParagraph : undefined}
+              />
+            )}
             <hr />
             <p className="detail-metadata">
               {(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title)) && (
@@ -593,7 +468,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
               <>
                 <hr />
                 <p>名词解释</p>
-                <ReadingBody id="terms-body" field="terms" paragraphs={data.terms} highlights={highlights} select={actions?.highlightsEnabled && signedIn ? selectParagraph : undefined} />
+                <ReadingBody id="terms-body" field="terms" paragraphs={data.terms} highlights={highlights} selected={selectedParagraph} paragraphMode={paragraphMode} select={canSelectParagraph ? selectParagraph : undefined} holdSelected={canSelectParagraph ? holdSelectedParagraph : undefined} />
               </>
             )}
           </article>
@@ -620,55 +495,19 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
       {actions &&
         chrome.open &&
         (signedIn ? (
-          <div className="reading-actions" ref={readingActionsRef}>
-            <div className="reading-panels">
-              {actions.highlightsEnabled && (
-                <div role="tabpanel" id="reading-panel-paragraph" aria-labelledby="reading-tab-paragraph" hidden={chrome.tab !== "paragraph"} tabIndex={!chrome.selection && chrome.tab === "paragraph" ? 0 : undefined}>
-                  {chrome.selection ? (
-                    <ParagraphPanel
-                      key={`${chrome.selection.field}:${chrome.selection.paragraph.start}:${chrome.selection.highlightId ?? ""}`}
-                      selected={chrome.selection}
-                      preview={selectionPreview(chrome.selection, highlights, chrome.selection.field === "original" ? data.original : chrome.selection.field === "terms" ? data.terms : data.body)}
-                      showOriginalButton={hasOriginal && chrome.selection.field === "translation"}
-                      pending={mutation.isPending}
-                      act={paragraphAction}
-                    />
-                  ) : (
-                    <p className="reading-paragraph-empty">单击正文段落后可在此操作。</p>
-                  )}
-                </div>
-              )}
-              <div role="tabpanel" id="reading-panel-article" aria-labelledby="reading-tab-article" hidden={readingTab !== "article"} ref={bindReadingPanel}>
-                <div className="reading-actions-row reading-article-actions" role="toolbar" aria-label="文章">
-                  <button type="button" disabled={mutation.isPending || addedLater} onClick={() => run({ type: "add-later", data: {} })}>
-                    {addedLater ? "已加入待读" : "待读"}
-                  </button>
-                  <button type="button" disabled={mutation.isPending} onClick={() => run({ type: "favorite", data: { favorite: actions.favorite ? "0" : "1" } })}>
-                    {actions.favorite ? "取消收藏" : "收藏"}
-                  </button>
-                </div>
-              </div>
-              <div role="tabpanel" id="reading-panel-share" aria-labelledby="reading-tab-share" hidden={readingTab !== "share"} ref={bindReadingPanel}>
-                <ShareLink code={item.code} />
-              </div>
-            </div>
-            <div className="reading-tabs" role="tablist" aria-label="阅读操作">
-              {(actions.highlightsEnabled
-                ? ([
-                    ["paragraph", "段落"],
-                    ["article", "文章"],
-                    ["share", "分享"],
-                  ] as const)
-                : ([
-                    ["article", "文章"],
-                    ["share", "分享"],
-                  ] as const)
-              ).map(([id, label]) => (
-                <button key={id} type="button" id={`reading-tab-${id}`} role="tab" aria-selected={chrome.tab === id} onClick={() => chooseReadingTab(id)}>
-                  {label}
-                </button>
-              ))}
-            </div>
+          <div className="reading-actions" hidden={!chrome.selection} ref={readingActionsRef}>
+            {actions.highlightsEnabled && chrome.selection && (
+              <ParagraphPanel
+                key={`${chrome.selection.field}:${chrome.selection.paragraph.start}:${chrome.selection.paragraph.end}:${chrome.selection.highlightId ?? ""}`}
+                selected={chrome.selection}
+                mode={chrome.paragraphMode}
+                showOriginalButton={hasOriginal && chrome.selection.field === "translation"}
+                pending={mutation.isPending}
+                enterTokenMode={enterTokenMode}
+                exitTokenMode={exitTokenMode}
+                act={paragraphAction}
+              />
+            )}
           </div>
         ) : session.isSuccess ? (
           <div className="reading-actions" role="region" aria-label="登录" ref={readingActionsRef}>
@@ -678,6 +517,9 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
             </div>
           </div>
         ) : null)}
+      <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={toast ? "" : undefined}>
+        {toast?.message}
+      </div>
       {remoteProgress !== null && (
         <div className="progress-sync" role="region" aria-label="阅读进度同步">
           <span>远端已读至 {Math.round(remoteProgress * 100)}%</span>
@@ -814,48 +656,24 @@ function PinFields({ pending, error, submit, cancel }: { pending: boolean; error
   );
 }
 
-function ShareLink({ code }: { code: string }) {
-  const [status, setStatus] = useState("");
-  const clearStatus = useRef<number | null>(null);
-  const previousStatus = useRef("");
+async function copyShareUrl(code: string): Promise<boolean> {
   const url = new URL(`/s/${code}`, location.origin).href;
-  async function copy() {
-    let copied = false;
+  try {
+    await navigator.clipboard.writeText(url);
+    return true;
+  } catch {
+    const field = document.createElement("textarea");
+    field.value = url;
+    field.readOnly = true;
+    field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
+    document.body.appendChild(field);
+    field.select();
     try {
-      await navigator.clipboard.writeText(url);
-      copied = true;
+      return document.execCommand("copy");
     } catch {
-      const field = document.createElement("textarea");
-      field.value = url;
-      field.readOnly = true;
-      field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
-      document.body.appendChild(field);
-      field.select();
-      try {
-        copied = document.execCommand("copy");
-      } catch {
-        copied = false;
-      } finally {
-        field.remove();
-      }
+      return false;
+    } finally {
+      field.remove();
     }
-    const message = copied ? "已复制" : "复制失败";
-    // VoiceOver skips a repeated live-region string, so a repeat differs by an unpronounced space.
-    const announced = previousStatus.current === message ? `${message}\u00A0` : message;
-    previousStatus.current = announced;
-    if (clearStatus.current !== null) window.clearTimeout(clearStatus.current);
-    setStatus(announced);
-    clearStatus.current = window.setTimeout(() => setStatus(""), 2000);
   }
-  return (
-    <div className="reading-share">
-      <input readOnly value={url} aria-label="分享链接" onFocus={event => event.currentTarget.select()} />
-      <button type="button" onClick={() => void copy()}>
-        {status.replace("\u00A0", "") || "复制"}
-      </button>
-      <span className="visually-hidden" role="status">
-        {status}
-      </span>
-    </div>
-  );
 }

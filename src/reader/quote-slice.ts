@@ -1,5 +1,4 @@
-import type { ReaderParagraph, ResolvedHighlight } from "./data.ts";
-import type { ParagraphSelection } from "./body.tsx";
+import type { ReaderParagraph } from "./data.ts";
 
 function sliceQuote(quote: string, quoteStart: number, start: number, end: number) {
   let canonical = quoteStart;
@@ -22,10 +21,4 @@ export function quoteBetween(paragraphs: ReaderParagraph[], start: number, end: 
       return slice ? [slice] : [];
     })
     .join("");
-}
-
-export function selectionPreview(selected: ParagraphSelection, highlights: ResolvedHighlight[], paragraphs: ReaderParagraph[]) {
-  const mark = selected.highlightId ? highlights.find(item => item.id === selected.highlightId) : undefined;
-  if (!mark) return selected.paragraph.quote;
-  return quoteBetween(paragraphs, mark.start, mark.end) || selected.paragraph.quote;
 }

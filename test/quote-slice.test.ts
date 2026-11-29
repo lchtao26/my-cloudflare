@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ReaderParagraph, ResolvedHighlight } from "../src/reader/data.ts";
-import type { ParagraphSelection } from "../src/reader/body.tsx";
-import { selectionPreview } from "../src/reader/quote-slice.ts";
+import type { ReaderParagraph } from "../src/reader/data.ts";
+import { quoteBetween } from "../src/reader/quote-slice.ts";
 
 const paragraph: ReaderParagraph = {
   parts: [{ text: "openai 完成了第一轮融资" }],
@@ -17,26 +16,18 @@ const next: ReaderParagraph = {
   end: 17,
 };
 
-function selected(highlightId: string | null): ParagraphSelection {
-  return { field: "translation", paragraph, highlightId };
-}
-
-function mark(start: number, end: number): ResolvedHighlight {
-  return { id: "mark", field: "translation", start, end };
-}
-
-test("a token highlight previews only its own quote", () => {
-  assert.equal(selectionPreview(selected("mark"), [mark(0, 6)], [paragraph, next]), "openai");
+test("a token highlight explanation uses only its own quote", () => {
+  assert.equal(quoteBetween([paragraph, next], 0, 6), "openai");
 });
 
 test("a contiguous token run previews the slice, including the space inside it", () => {
-  assert.equal(selectionPreview(selected("mark"), [mark(0, 8)], [paragraph]), "openai 完成");
+  assert.equal(quoteBetween([paragraph], 0, 8), "openai 完成");
 });
 
 test("a whole-paragraph highlight still previews that paragraph", () => {
-  assert.equal(selectionPreview(selected("mark"), [mark(0, 14)], [paragraph, next]), paragraph.quote);
+  assert.equal(quoteBetween([paragraph, next], 0, 14), paragraph.quote);
 });
 
-test("opening a paragraph without a highlight previews the paragraph", () => {
-  assert.equal(selectionPreview(selected(null), [mark(0, 6)], [paragraph]), paragraph.quote);
+test("an explanation can span paragraph boundaries without adjacent text", () => {
+  assert.equal(quoteBetween([paragraph, next], 12, 16), "融资下一");
 });
