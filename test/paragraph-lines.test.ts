@@ -1,23 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ReaderParagraph } from "../src/reader/data.ts";
+import { explanationMarkdown } from "../src/reader/explanation-markdown.ts";
 import { canonicalText } from "../src/reader/highlight-anchor.ts";
-import {
-  chooserLeftAction,
-  chooserSubmit,
-  createChooserState,
-  fallbackParagraphLines,
-  measureLinesFromTextNodes,
-  measureParagraphLines,
-  mergeSelectedLines,
-  refineLineChoice,
-  resolveParagraphLines,
-  returnToLineChoices,
-  toggleCharChoice,
-  toggleLineChoice,
-  type MeasuredTextNode,
-  type TextRect,
-} from "../src/reader/paragraph-lines.ts";
+import { chooserLeftAction, chooserSubmit, createChooserState, mergeSelectedLines, refineLineChoice, resolveParagraphLines as paragraphLines, returnToLineChoices, toggleCharChoice, toggleLineChoice } from "../src/reader/paragraph-lines.ts";
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
@@ -30,26 +16,8 @@ function paragraph(quote: string, start = 0): ReaderParagraph {
   };
 }
 
-function rectForLine(lineIndex: number, jitter = 0, width = 10, height = 20): TextRect {
-  const top = 100 + lineIndex * 32 + jitter;
-  return { top, bottom: top + height, width, height };
-}
-
-function wrappedNode(text: string, lineOfIndex: (utf16Index: number) => number | null, jitterOfIndex?: (utf16Index: number) => number): MeasuredTextNode {
-  return {
-    data: text,
-    measureRects(start, end) {
-      const seen = new Map<number, TextRect>();
-      for (let i = start; i < end; i++) {
-        if (/\s/.test(text[i]!)) continue;
-        const line = lineOfIndex(i);
-        if (line === null) continue;
-        const jitter = jitterOfIndex ? jitterOfIndex(i) : 0;
-        if (!seen.has(line)) seen.set(line, rectForLine(line, jitter));
-      }
-      return [...seen.values()];
-    },
-  };
+function markdownParagraph(source: string, quote: string, start = 0): ReaderParagraph {
+  return { ...paragraph(quote, start), parts: [{ text: quote, markdown: explanationMarkdown(source, true) }] };
 }
 
 function assertValidServerRanges(ranges: Array<{ start: number; end: number; quote: string }>) {
@@ -64,146 +32,105 @@ function assertValidServerRanges(ranges: Array<{ start: number; end: number; quo
   }
 }
 
-test("soft-wrapped text splits into visible lines with canonical offsets and preserves spaces when merged", () => {
-  const p = paragraph("Hello world from Tokyo reader", 40);
-  const node = wrappedNode(p.quote, index => (index < 11 ? 0 : index < 22 ? 1 : 2));
-  const lines = measureLinesFromTextNodes([node], p);
-  assert.deepEqual(lines, [
-    { start: 40, end: 50, quote: "Hello world" },
+test("a long logical line stays one complete item without a viewport-dependent split", () => {
+  const quote = "同一句话在窄屏上会自然折行，但仍然是一个完整条目。".repeat(40);
+  const p = paragraph(quote, 40);
+  assert.deepEqual(paragraphLines(p), [{ start: 40, end: 40 + quote.length, quote }]);
+});
+
+test("long Markdown list items stay complete and exclude bullet glyphs from canonical offsets", () => {
+  const first = "这是完整的一句话，屏幕折行不会把列表项拆开。".repeat(30);
+  const p = markdownParagraph(`- ${first}\n- 下一项`, `${first}下一项`, 7);
+  assert.deepEqual(paragraphLines(p), [
+    { start: 7, end: 7 + first.length, quote: first },
+    { start: 7 + first.length, end: 10 + first.length, quote: "下一项" },
+  ]);
+});
+
+test("explicit text newlines split logical lines and preserve source spaces", () => {
+  const p = paragraph("  Hello  world\n\nfrom Tokyo\r\nreader  ", 40);
+  assert.deepEqual(paragraphLines(p), [
+    { start: 40, end: 50, quote: "Hello  world" },
     { start: 50, end: 59, quote: "from Tokyo" },
     { start: 59, end: 65, quote: "reader" },
   ]);
+});
 
-  const adjacent = mergeSelectedLines(p, lines, new Set([1, 0]));
-  assert.deepEqual(adjacent, [{ start: 40, end: 59, quote: "Hello world from Tokyo" }]);
-  assertValidServerRanges(adjacent);
+test("Markdown headings, paragraphs, and breaks split while inline formatting and links stay together", () => {
+  const p = markdownParagraph("## 标题\n\n甲**乙**[丙](https://example.com)*丁*`戊`。\n己  \n庚\n\n辛", "标题甲乙丙丁戊。\n己\n庚辛", 100);
+  assert.deepEqual(paragraphLines(p), [
+    { start: 100, end: 102, quote: "标题" },
+    { start: 102, end: 108, quote: "甲乙丙丁戊。" },
+    { start: 108, end: 109, quote: "己" },
+    { start: 109, end: 110, quote: "庚" },
+    { start: 110, end: 111, quote: "辛" },
+  ]);
+});
 
-  const disjoint = mergeSelectedLines(p, lines, new Set([0, 2]));
+test("tight, loose, and ordered Markdown lists split items even when the quote has no separators", () => {
+  for (const source of ["- 第一项\n- 第二项", "- 第一项\n\n- 第二项", "3. 第一项\n4. 第二项"]) {
+    const p = markdownParagraph(source, "第一项第二项", 20);
+    assert.deepEqual(paragraphLines(p), [
+      { start: 20, end: 23, quote: "第一项" },
+      { start: 23, end: 26, quote: "第二项" },
+    ]);
+  }
+});
+
+test("duplicate text and Unicode keep distinct UTF-16 offsets and exact source slices", () => {
+  const p = paragraph("  😀 x  👨‍👩‍👧\n重复  空格\n😀 x  👨‍👩‍👧  ", 5);
+  const lines = paragraphLines(p);
+  assert.deepEqual(lines, [
+    { start: 5, end: 16, quote: "😀 x  👨‍👩‍👧" },
+    { start: 16, end: 20, quote: "重复  空格" },
+    { start: 20, end: 31, quote: "😀 x  👨‍👩‍👧" },
+  ]);
+  const disjoint = mergeSelectedLines(p, lines, new Set([2, 0]));
   assert.deepEqual(disjoint, [
-    { start: 40, end: 50, quote: "Hello world" },
-    { start: 59, end: 65, quote: "reader" },
+    { start: 5, end: 16, quote: "😀 x  👨‍👩‍👧" },
+    { start: 20, end: 31, quote: "😀 x  👨‍👩‍👧" },
   ]);
   assertValidServerRanges(disjoint);
+  assert.deepEqual(mergeSelectedLines(p, lines, new Set([2, 0, 1])), [{ start: 5, end: 31, quote: "😀 x  👨‍👩‍👧\n重复  空格\n😀 x  👨‍👩‍👧" }]);
 });
 
-test("inline markdown, links, marks, and baseline jitter on one visual line stay grouped while soft wraps split across nodes", () => {
-  const quote = "这是重点链接内容并且换行到第二行";
-  const p = paragraph(quote, 120);
-  const nodes: MeasuredTextNode[] = [
-    wrappedNode("这是", () => 0),
-    wrappedNode(
-      "重点",
-      () => 0,
-      () => 2,
-    ),
-    wrappedNode(
-      "链接",
-      () => 0,
-      () => -1,
-    ),
-    wrappedNode("内容并且换行到第二行", index => (index < 4 ? 0 : 1)),
-  ];
-  const lines = measureLinesFromTextNodes(nodes, p);
-  assert.deepEqual(lines, [
-    { start: 120, end: 130, quote: "这是重点链接内容并且" },
-    { start: 130, end: 136, quote: "换行到第二行" },
-  ]);
-  assertValidServerRanges(lines.slice(0, 1));
-  assertValidServerRanges(lines.slice(1, 2));
-});
-
-test("explicit breaks, list items, and duplicate text keep distinct canonical offsets", () => {
-  const quote = "重复内容\n重复内容\n重复内容";
-  const p = paragraph(quote, 10);
-  const nodes: MeasuredTextNode[] = [wrappedNode("重复内容", () => 0), wrappedNode("重复内容", () => 1), wrappedNode("重复内容", () => 2)];
-  const lines = measureLinesFromTextNodes(nodes, p);
+test("repeated Markdown list items retain their occurrence offsets when selected", () => {
+  const p = markdownParagraph("- 重复内容\n- 重复内容\n- 重复内容", "重复内容重复内容重复内容", 10);
+  const lines = paragraphLines(p);
   assert.deepEqual(lines, [
     { start: 10, end: 14, quote: "重复内容" },
     { start: 14, end: 18, quote: "重复内容" },
     { start: 18, end: 22, quote: "重复内容" },
   ]);
-
-  const firstAndThird = mergeSelectedLines(p, lines, new Set([0, 2]));
-  assert.deepEqual(firstAndThird, [
+  const adjacent = mergeSelectedLines(p, lines, new Set([1, 0]));
+  assert.deepEqual(adjacent, [{ start: 10, end: 18, quote: "重复内容重复内容" }]);
+  assertValidServerRanges(adjacent);
+  const disjoint = mergeSelectedLines(p, lines, new Set([0, 2]));
+  assert.deepEqual(disjoint, [
     { start: 10, end: 14, quote: "重复内容" },
     { start: 18, end: 22, quote: "重复内容" },
   ]);
-  assertValidServerRanges(firstAndThird);
-
-  const allThree = mergeSelectedLines(p, lines, new Set([2, 0, 1]));
-  assert.deepEqual(allThree, [{ start: 10, end: 22, quote }]);
-  assertValidServerRanges(allThree);
+  assertValidServerRanges(disjoint);
 });
 
-test("wrapped emoji and ZWJ sequences never split surrogate pairs or grapheme clusters", () => {
-  const quote = "前缀👨‍👩‍👧😀后缀🇨🇳";
-  const p = paragraph(quote, 5);
-  const familyEnd = "前缀👨‍👩‍👧".length;
-  const node = wrappedNode(quote, index => (index < familyEnd ? 0 : 1));
-  const lines = measureLinesFromTextNodes([node], p);
-  assert.deepEqual(lines, [
-    { start: 5, end: 5 + familyEnd, quote: "前缀👨‍👩‍👧" },
-    { start: 5 + familyEnd, end: p.end, quote: "😀后缀🇨🇳" },
+test("text parts stay together until an image boundary, and Markdown images add no canonical text", () => {
+  const p = paragraph("前 半后段", 30);
+  p.parts = [{ text: "前 " }, { text: "半" }, { image: "/image" }, { text: "后段" }];
+  assert.deepEqual(paragraphLines(p), [
+    { start: 30, end: 32, quote: "前 半" },
+    { start: 32, end: 34, quote: "后段" },
   ]);
-  for (const line of lines) assertValidServerRanges([line]);
-});
-
-test("unmeasurable characters attach without gaps and unmeasurable or mismatched DOM falls back safely", () => {
-  const quoteWithInvisible = "甲\u200b乙丙";
-  const pInvisible = paragraph(quoteWithInvisible, 0);
-  const invisibleNode = wrappedNode(quoteWithInvisible, index => (index === 1 ? null : index === 0 ? 0 : 1));
-  const measuredInvisible = measureLinesFromTextNodes([invisibleNode], pInvisible);
-  assert.deepEqual(measuredInvisible, [
-    { start: 0, end: 2, quote: "甲\u200b" },
-    { start: 2, end: 4, quote: "乙丙" },
+  assert.deepEqual(paragraphLines(markdownParagraph("前![图片](https://example.com/image.png)后", "前后", 10)), [
+    { start: 10, end: 11, quote: "前" },
+    { start: 11, end: 12, quote: "后" },
   ]);
-  assertValidServerRanges(mergeSelectedLines(pInvisible, measuredInvisible, new Set([0, 1])));
-
-  const multiline = paragraph("第一行\n\n第二行", 30);
-  const zeroRectNode: MeasuredTextNode = { data: "第一行\n\n第二行", measureRects: () => [] };
-  assert.deepEqual(measureLinesFromTextNodes([zeroRectNode], multiline), [
-    { start: 30, end: 33, quote: "第一行" },
-    { start: 33, end: 36, quote: "第二行" },
-  ]);
-
-  const mismatchedNode = wrappedNode("别的内容", () => 0);
-  assert.deepEqual(measureLinesFromTextNodes([mismatchedNode], multiline), fallbackParagraphLines(multiline));
-
-  const singleLine = paragraph("单行内容", 12);
-  assert.deepEqual(measureParagraphLines(null, singleLine), [{ start: 12, end: 16, quote: "单行内容" }]);
-  assert.deepEqual(resolveParagraphLines(multiline, [{ start: 0, end: 1, quote: "错" }]), fallbackParagraphLines(multiline));
-});
-
-test("measureParagraphLines reads DOM text nodes through Range geometry", () => {
-  const p = paragraph("第一行第二行", 7);
-  const textA = { nodeType: 3, data: "第一行", firstChild: null, nextSibling: null };
-  const textB = { nodeType: 3, data: "第二行", firstChild: null, nextSibling: null };
-  const span = { nodeType: 1, firstChild: textB, nextSibling: null };
-  (textA as { nextSibling: unknown }).nextSibling = span;
-  let currentNode: unknown = null;
-  const fakeDoc = {
-    createRange() {
-      return {
-        setStart(node: unknown) {
-          currentNode = node;
-        },
-        setEnd() {},
-        getClientRects() {
-          return [currentNode === textA ? rectForLine(0) : rectForLine(1)];
-        },
-      };
-    },
-  };
-  const root = { nodeType: 1, firstChild: textA, nextSibling: null, ownerDocument: fakeDoc } as unknown as Element;
-  assert.deepEqual(measureParagraphLines(root, p), [
-    { start: 7, end: 10, quote: "第一行" },
-    { start: 10, end: 13, quote: "第二行" },
-  ]);
+  assert.deepEqual(paragraphLines({ parts: [{ image: "/image" }], quote: "", start: 6, end: 6 }), []);
+  assert.deepEqual(paragraphLines(paragraph(" \n\n ")), []);
 });
 
 test("multiline chooser selects lines, refines only one line to graphemes, and restores prior line selections on return", () => {
   const p = paragraph("Alpha beta\nGamma delta\nEpsilon", 100);
-  const lines = fallbackParagraphLines(p);
+  const lines = paragraphLines(p);
   assert.equal(lines.length, 3);
 
   let state = createChooserState(lines);
@@ -256,7 +183,7 @@ test("multiline chooser selects lines, refines only one line to graphemes, and r
 
 test("single-line paragraph opens directly in character selection while keeping whole-paragraph actions and close button", () => {
   const p = paragraph("单行文本", 20);
-  const lines = fallbackParagraphLines(p);
+  const lines = paragraphLines(p);
   assert.equal(lines.length, 1);
 
   let state = createChooserState(lines);
@@ -277,7 +204,7 @@ test("single-line paragraph opens directly in character selection while keeping 
   assertValidServerRanges(selected.ranges);
 
   const nextParagraph = paragraph("另一段\n第二行", 50);
-  const nextLines = fallbackParagraphLines(nextParagraph);
+  const nextLines = paragraphLines(nextParagraph);
   const fresh = createChooserState(nextLines);
   assert.equal(fresh.kind, "lines");
   assert.equal(fresh.selectedLines.size, 0);

@@ -12,7 +12,7 @@ const SCROLL_SLOP_PX = 5;
 type ParagraphAction = (type: "highlight" | "delete" | "explain" | "original", ranges?: TokenRange[]) => void;
 
 function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act }: { selected: ParagraphSelection; showOriginalButton: boolean; pending: boolean; dismiss: () => void; act: ParagraphAction }) {
-  const lines = useMemo(() => resolveParagraphLines(selected.paragraph, selected.lines), [selected.paragraph, selected.lines]);
+  const lines = useMemo(() => resolveParagraphLines(selected.paragraph), [selected.paragraph]);
   const [chooser, setChooser] = useState<ChooserState>(() => createChooserState(lines));
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const pressRef = useRef<{ timer: number; stop: () => void } | null>(null);

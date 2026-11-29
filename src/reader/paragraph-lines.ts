@@ -1,21 +1,10 @@
 import type { ReaderParagraph } from "./data.ts";
+import type { MarkdownNode } from "./explanation-markdown.ts";
 import { canonicalText } from "./highlight-anchor.ts";
 import { quoteBetween } from "./quote-slice.ts";
-import { splitGraphemes, tokenRanges, tokenizeGraphemes, type Token, type TokenRange } from "./tokenize.ts";
+import { tokenRanges, tokenizeGraphemes, type Token, type TokenRange } from "./tokenize.ts";
 
 export type ParagraphLine = TokenRange;
-
-export type TextRect = {
-  top: number;
-  bottom: number;
-  width: number;
-  height: number;
-};
-
-export type MeasuredTextNode = {
-  data: string;
-  measureRects: (start: number, end: number) => readonly TextRect[];
-};
 
 export type ChooserState =
   | {
@@ -34,44 +23,9 @@ export type ChooserSubmit = { kind: "paragraph" } | { kind: "ranges"; ranges: To
 
 export type ChooserLeftAction = "close" | "back";
 
-type LineBand = { top: number; bottom: number };
-type Segment = { utf16Start: number; utf16End: number; canonStart: number; canonEnd: number };
-
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-
-function isSameLineBand(a: LineBand, b: LineBand): boolean {
-  const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-  const minHeight = Math.min(a.bottom - a.top, b.bottom - b.top);
-  return minHeight > 0 && overlap > minHeight * 0.5;
-}
-
-function unionBand(rects: readonly LineBand[]): LineBand {
-  let top = rects[0]!.top;
-  let bottom = rects[0]!.bottom;
-  for (let i = 1; i < rects.length; i++) {
-    const rect = rects[i]!;
-    if (rect.top < top) top = rect.top;
-    if (rect.bottom > bottom) bottom = rect.bottom;
-  }
-  return { top, bottom };
-}
-
-function pickUsableRects(rects: readonly TextRect[]): LineBand[] {
-  const nonEmpty: LineBand[] = [];
-  const heightOnly: LineBand[] = [];
-  for (const rect of rects) {
-    if (!Number.isFinite(rect.top) || !Number.isFinite(rect.bottom) || rect.bottom <= rect.top || rect.height <= 0) continue;
-    const band = { top: rect.top, bottom: rect.bottom };
-    if (rect.width > 0) nonEmpty.push(band);
-    else heightOnly.push(band);
-  }
-  return nonEmpty.length > 0 ? nonEmpty : heightOnly;
-}
-
-function pickPrimaryBand(rects: readonly TextRect[]): LineBand | null {
-  const usable = pickUsableRects(rects);
-  return usable.length > 0 ? unionBand(usable) : null;
-}
+const LINE_BREAK = /\r\n?|\n/;
+const BLOCK_TAGS = new Set(["blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "li", "ol", "p", "pre", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul"]);
 
 function isValidParagraphLines(lines: readonly ParagraphLine[], paragraph: ReaderParagraph): boolean {
   if (paragraph.end <= paragraph.start) return lines.length === 0;
@@ -86,189 +40,82 @@ function isValidParagraphLines(lines: readonly ParagraphLine[], paragraph: Reade
   return expected === paragraph.end;
 }
 
-export function fallbackParagraphLines(paragraph: ReaderParagraph): ParagraphLine[] {
+function linesFromSpans(paragraph: ReaderParagraph, spans: ReadonlyArray<{ start: number; end: number }>): ParagraphLine[] | null {
+  const lines = spans.map(span => ({ start: span.start, end: span.end, quote: quoteBetween([paragraph], span.start, span.end) }));
+  return isValidParagraphLines(lines, paragraph) ? lines : null;
+}
+
+function explicitParagraphLines(paragraph: ReaderParagraph): ParagraphLine[] {
   if (paragraph.end <= paragraph.start) return [];
-  const lines: ParagraphLine[] = [];
+  const spans: Array<{ start: number; end: number }> = [];
   let cursor = paragraph.start;
-  for (const chunk of paragraph.quote.split("\n")) {
+  for (const chunk of paragraph.quote.split(LINE_BREAK)) {
     const width = canonicalText(chunk).length;
     if (width === 0) continue;
     const start = cursor;
-    const end = cursor + width;
-    cursor = end;
-    lines.push({ start, end, quote: quoteBetween([paragraph], start, end) });
+    cursor += width;
+    spans.push({ start, end: cursor });
   }
-  if (isValidParagraphLines(lines, paragraph)) return lines;
+  const lines = linesFromSpans(paragraph, spans);
+  if (lines) return lines;
   const quote = quoteBetween([paragraph], paragraph.start, paragraph.end);
   return canonicalText(quote).length === paragraph.end - paragraph.start ? [{ start: paragraph.start, end: paragraph.end, quote }] : [];
 }
 
-export function resolveParagraphLines(paragraph: ReaderParagraph, measured?: readonly ParagraphLine[]): ParagraphLine[] {
-  if (measured && isValidParagraphLines(measured, paragraph)) return [...measured];
-  return fallbackParagraphLines(paragraph);
+/** Group by explicit breaks and Markdown blocks. Viewport wrapping stays inside each item. */
+export function resolveParagraphLines(paragraph: ReaderParagraph): ParagraphLine[] {
+  if (paragraph.end <= paragraph.start) return [];
+  const structured = structuredParagraphLines(paragraph);
+  return structured ?? explicitParagraphLines(paragraph);
 }
 
-export function measureLinesFromTextNodes(nodes: readonly MeasuredTextNode[], paragraph: ReaderParagraph): ParagraphLine[] {
-  if (paragraph.end <= paragraph.start) return [];
-  const expectedCanonical = canonicalText(paragraph.quote);
-  if (!expectedCanonical || paragraph.end - paragraph.start !== expectedCanonical.length) {
-    return fallbackParagraphLines(paragraph);
-  }
-  let collectedCanonical = "";
-  for (const node of nodes) collectedCanonical += canonicalText(node.data);
-  if (collectedCanonical !== expectedCanonical) {
-    return fallbackParagraphLines(paragraph);
+function structuredParagraphLines(paragraph: ReaderParagraph): ParagraphLine[] | null {
+  const spans: Array<{ start: number; end: number }> = [];
+  let cursor = paragraph.start;
+  let openStart: number | null = null;
+
+  function flush() {
+    if (openStart !== null && cursor > openStart) spans.push({ start: openStart, end: cursor });
+    openStart = null;
   }
 
-  const visualLines: Array<{ start: number; end: number; band: LineBand }> = [];
-  let canonicalOffset = paragraph.start;
-  let pendingStart: number | null = null;
-
-  function appendVisualSpan(start: number, end: number, band: LineBand) {
-    const spanStart = pendingStart ?? start;
-    pendingStart = null;
-    const last = visualLines[visualLines.length - 1];
-    if (last && isSameLineBand(last.band, band)) {
-      last.end = end;
-      last.band = unionBand([last.band, band]);
-    } else {
-      visualLines.push({ start: spanStart, end, band });
+  function appendText(text: string) {
+    const pieces = text.split(LINE_BREAK);
+    for (let index = 0; index < pieces.length; index++) {
+      if (index > 0) flush();
+      const width = canonicalText(pieces[index]!).length;
+      if (width === 0) continue;
+      if (openStart === null) openStart = cursor;
+      cursor += width;
     }
   }
 
-  function appendUnmeasured(start: number, end: number) {
-    const last = visualLines[visualLines.length - 1];
-    if (last) last.end = end;
-    else if (pendingStart === null) pendingStart = start;
-  }
-
-  for (const node of nodes) {
-    const segments: Segment[] = [];
-    let utf16 = 0;
-    for (const cluster of splitGraphemes(node.data)) {
-      const width = canonicalText(cluster).length;
-      if (width > 0) {
-        segments.push({
-          utf16Start: utf16,
-          utf16End: utf16 + cluster.length,
-          canonStart: canonicalOffset,
-          canonEnd: canonicalOffset + width,
-        });
-        canonicalOffset += width;
-      }
-      utf16 += cluster.length;
-    }
-    if (segments.length === 0) continue;
-
-    const firstSegment = segments[0]!;
-    const lastSegment = segments[segments.length - 1]!;
-    const wholeUsable = pickUsableRects(node.measureRects(firstSegment.utf16Start, lastSegment.utf16End));
-    if (wholeUsable.length > 0 && wholeUsable.every(rect => isSameLineBand(wholeUsable[0]!, rect))) {
-      appendVisualSpan(firstSegment.canonStart, lastSegment.canonEnd, unionBand(wholeUsable));
-      continue;
-    }
-
-    const cache = new Map<number, LineBand | null>();
-    const measureSegment = (index: number): LineBand | null => {
-      if (cache.has(index)) return cache.get(index)!;
-      const segment = segments[index]!;
-      const band = pickPrimaryBand(node.measureRects(segment.utf16Start, segment.utf16End));
-      cache.set(index, band);
-      return band;
-    };
-
-    let i = 0;
-    while (i < segments.length) {
-      const band = measureSegment(i);
-      if (!band) {
-        appendUnmeasured(segments[i]!.canonStart, segments[i]!.canonEnd);
-        i++;
+  function walk(nodes: readonly MarkdownNode[]) {
+    for (const node of nodes) {
+      if (node.type === "text") {
+        appendText(node.text);
         continue;
       }
-      const endIndex = segments.length - 1;
-      const endBand = measureSegment(endIndex);
-      if (endBand && isSameLineBand(band, endBand)) {
-        appendVisualSpan(segments[i]!.canonStart, segments[endIndex]!.canonEnd, unionBand([band, endBand]));
-        break;
+      if (node.tag === "br" || node.tag === "hr" || node.tag === "img") {
+        flush();
+        continue;
       }
-
-      let lo = i;
-      let hi = endIndex;
-      while (lo + 1 < hi) {
-        const mid = (lo + hi) >> 1;
-        let probe = mid;
-        let probeBand = measureSegment(probe);
-        if (!probeBand) {
-          let found = -1;
-          for (let right = mid + 1; right < hi; right++) {
-            if (measureSegment(right)) {
-              found = right;
-              break;
-            }
-          }
-          if (found < 0) {
-            for (let left = mid - 1; left > lo; left--) {
-              if (measureSegment(left)) {
-                found = left;
-                break;
-              }
-            }
-          }
-          if (found < 0) {
-            lo = hi - 1;
-            break;
-          }
-          probe = found;
-          probeBand = measureSegment(probe)!;
-        }
-        if (isSameLineBand(band, probeBand)) lo = probe;
-        else hi = probe;
-      }
-      appendVisualSpan(segments[i]!.canonStart, segments[lo]!.canonEnd, band);
-      i = lo + 1;
+      if (BLOCK_TAGS.has(node.tag)) flush();
+      if (node.children.length > 0) walk(node.children);
     }
   }
 
-  if (visualLines.length === 0) return fallbackParagraphLines(paragraph);
-  const lines = visualLines.map(line => ({
-    start: line.start,
-    end: line.end,
-    quote: quoteBetween([paragraph], line.start, line.end),
-  }));
-  return isValidParagraphLines(lines, paragraph) ? lines : fallbackParagraphLines(paragraph);
-}
-
-function collectTextNodes(root: Node, output: Text[]) {
-  for (let child = root.firstChild; child !== null; child = child.nextSibling) {
-    if (child.nodeType === 3) output.push(child as Text);
-    else collectTextNodes(child, output);
+  for (const part of paragraph.parts) {
+    if ("image" in part) {
+      flush();
+      continue;
+    }
+    if (part.markdown && part.markdown.length > 0) walk(part.markdown);
+    else appendText(part.text);
   }
-}
-
-export function measureParagraphLines(element: Element | null, paragraph: ReaderParagraph): ParagraphLine[] {
-  if (paragraph.end <= paragraph.start) return [];
-  const doc = element?.ownerDocument;
-  if (!element || !doc || typeof doc.createRange !== "function") {
-    return fallbackParagraphLines(paragraph);
-  }
-  const textNodes: Text[] = [];
-  collectTextNodes(element, textNodes);
-  if (textNodes.length === 0) return fallbackParagraphLines(paragraph);
-  const range = doc.createRange();
-  const measuredNodes: MeasuredTextNode[] = textNodes.map(textNode => ({
-    data: textNode.data,
-    measureRects(start, end) {
-      range.setStart(textNode, start);
-      range.setEnd(textNode, end);
-      return Array.from(range.getClientRects(), rect => ({
-        top: rect.top,
-        bottom: rect.bottom,
-        width: rect.width,
-        height: rect.height,
-      }));
-    },
-  }));
-  return measureLinesFromTextNodes(measuredNodes, paragraph);
+  flush();
+  if (cursor !== paragraph.end) return null;
+  return linesFromSpans(paragraph, spans);
 }
 
 export function mergeSelectedLines(paragraph: ReaderParagraph, lines: readonly ParagraphLine[], selected: ReadonlySet<number>): TokenRange[] {

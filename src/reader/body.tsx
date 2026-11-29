@@ -1,7 +1,7 @@
 import { Fragment, createElement, type MouseEvent, type ReactNode } from "react";
 import type { MarkdownNode } from "./explanation-markdown.ts";
 import { VOID_MARKDOWN_TAGS } from "./markdown-elements.ts";
-import { measureParagraphLines, type ParagraphLine } from "./paragraph-lines.ts";
+import { resolveParagraphLines, type ParagraphLine } from "./paragraph-lines.ts";
 import type { ReaderField, ReaderParagraph, ResolvedHighlight } from "./data.ts";
 
 export type ParagraphSelection = {
@@ -15,11 +15,10 @@ function isSameParagraph(a: ReaderParagraph, b: ReaderParagraph) {
   return a === b || (a.end > a.start && a.start === b.start && a.end === b.end);
 }
 
-function targetParagraphElement(target: EventTarget | null): { index: number; element: Element } | null {
+function targetParagraphIndex(target: EventTarget | null): number | null {
   if (!(target instanceof Element) || target.closest("a,button,img")) return null;
-  const element = target.closest("[data-paragraph]");
-  const value = element?.getAttribute("data-paragraph");
-  return element && value != null ? { index: Number(value), element } : null;
+  const value = target.closest("[data-paragraph]")?.getAttribute("data-paragraph");
+  return value == null ? null : Number(value);
 }
 
 function lines(text: string): ReactNode {
@@ -99,15 +98,15 @@ export function ReadingBody({
 
   function onClick(event: MouseEvent<HTMLDivElement>) {
     if (!select || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || window.getSelection()?.toString()) return;
-    const target = targetParagraphElement(event.target);
-    if (!target) return;
-    const paragraph = paragraphs[target.index];
+    const index = targetParagraphIndex(event.target);
+    if (index === null) return;
+    const paragraph = paragraphs[index];
     if (!paragraph) return;
     const highlightId = event.target instanceof Element ? (event.target.closest("mark[data-hl]")?.getAttribute("data-hl") ?? null) : null;
-    const dismissing = target.index === selectedIndex && selected?.highlightId === highlightId;
-    const measuredLines = dismissing || highlightId !== null || paragraph.end <= paragraph.start ? [] : measureParagraphLines(target.element, paragraph);
+    const dismissing = index === selectedIndex && selected?.highlightId === highlightId;
+    const lines = dismissing || highlightId !== null || paragraph.end <= paragraph.start ? [] : resolveParagraphLines(paragraph);
     event.stopPropagation();
-    select({ field, paragraph, highlightId, lines: measuredLines });
+    select({ field, paragraph, highlightId, lines });
   }
 
   return (
