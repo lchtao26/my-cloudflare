@@ -371,7 +371,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
   const originalTitle = data.originalTitle || item.title;
   const origTitleLang = data.originalTitle ? data.originalLang : item.titleLang;
   return (
-    <div className={remoteProgress !== null ? "reader-surface reader-article has-progress-sync" : "reader-surface reader-article"} {...gutter}>
+    <div className={["reader-surface reader-article", remoteProgress !== null ? "has-progress-sync" : "", toast ? "has-toast" : ""].filter(Boolean).join(" ")} {...gutter}>
       <title>{item.title}</title>
       {actions && chrome.open && (
         <header className="related-menu-bar">
@@ -665,7 +665,7 @@ async function copyShareUrl(code: string): Promise<boolean> {
     const field = document.createElement("textarea");
     field.value = url;
     field.readOnly = true;
-    field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
+    field.style.cssText = "position:fixed;top:0;opacity:0";
     document.body.appendChild(field);
     field.select();
     try {

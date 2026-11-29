@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { READ_CATEGORIES, readCategory } from "../reader/data.ts";
 import type { ReaderList } from "../reader/data.ts";
 import { articleQuery, listKey, listQuery, readerSearch, revalidateReader, validateReaderSearch } from "../reader/queries.ts";
@@ -43,6 +43,14 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
   }, [category, queryClient, query.refetch]);
   const { surfaceRef, state, label, error: refreshError, refreshing, refresh } = usePullToRefresh(reload);
   const { gutter, mainRef } = useReaderScroll(undefined, Boolean(data));
+  useLayoutEffect(() => {
+    document.documentElement.classList.add("reader-list");
+    document.body.classList.add("reader-list");
+    return () => {
+      document.documentElement.classList.remove("reader-list");
+      document.body.classList.remove("reader-list");
+    };
+  }, []);
   const list = useRef<HTMLElement | null>(null);
   const sentinel = useRef<HTMLDivElement | null>(null);
   const prefetched = useRef(new Set<string>());
@@ -88,7 +96,7 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
   const search = readerSearch(category, currentPage);
 
   return (
-    <div className="reader-surface" ref={surfaceRef} data-pull-state={state} {...gutter}>
+    <div className="reader-surface reader-list" ref={surfaceRef} data-pull-state={state} {...gutter}>
       <main className="read-list" ref={setMain}>
         <h1 className="visually-hidden">Reader</h1>
         <div className="pull-refresh" role="status">

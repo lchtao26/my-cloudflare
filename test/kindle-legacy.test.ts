@@ -42,6 +42,26 @@ test("Kindle keeps the light palette when the device prefers dark", () => {
   assert.match(EINK_STYLE, /@media \(prefers-color-scheme:dark\)\{html\.kindle-scribe,html\.kindle-scribe body\{color:#000;background-color:#fff;\}/);
 });
 
+test("reader CSS stays on syntax Silk 80 can parse", () => {
+  assert.doesNotMatch(EINK_STYLE, /(?:^|[^-\w])inset\s*:/);
+  assert.doesNotMatch(EINK_STYLE, /:is\(/);
+  assert.doesNotMatch(EINK_STYLE, /:has\(/);
+  assert.doesNotMatch(EINK_STYLE, /margin-inline\s*:/);
+  const flexWithGap = EINK_STYLE.split("}").filter(rule => /display\s*:\s*flex/.test(rule) && /gap\s*:/.test(rule));
+  assert.deepEqual(flexWithGap, []);
+  assert.match(EINK_STYLE, /\.categories\{[^}]*display:grid;[^}]*gap:0\.2rem/);
+  assert.match(EINK_STYLE, /html\.reader-list\{[^}]*scroll-padding-top:calc\(3\.25rem \+ env\(safe-area-inset-top,0px\)\)/);
+  assert.match(EINK_STYLE, /\.reader-surface\.reader-list\{[^}]*padding-top:calc\(3\.25rem \+ env\(safe-area-inset-top,0px\)\)/);
+  assert.match(EINK_STYLE, /\.reader-surface\.has-toast \.reading-actions/);
+  const article = readFileSync(new URL("../src/reader/article.tsx", import.meta.url), "utf8");
+  const list = readFileSync(new URL("../src/routes/reader.tsx", import.meta.url), "utf8");
+  assert.match(article, /has-toast/);
+  assert.match(article, /top:0/);
+  assert.doesNotMatch(article, /inset-block-start/);
+  assert.match(list, /reader-surface reader-list/);
+  assert.match(list, /classList\.add\("reader-list"\)/);
+});
+
 test("the client target stays below optional chaining", () => {
   const config = readFileSync(new URL("../vite.config.ts", import.meta.url), "utf8");
   assert.match(config, /target:\s*\[[^\]]*chrome73/);
