@@ -9,6 +9,7 @@ import { ParagraphPanel } from "./body-actions.tsx";
 import { clickParagraphChrome, clickSurfaceChrome, closeChrome, selectChromeTab, type ReadingChrome, type ReadingTab } from "./chrome.ts";
 import { quoteBetween, selectionPreview } from "./quote-slice.ts";
 import { ReaderDialog } from "./dialog.tsx";
+import { RelatedDialog } from "./related-dialog.tsx";
 import type { TokenRange } from "./tokenize.ts";
 import { LoadingStatus } from "./loading.tsx";
 import { articleQuery, listKey, listQuery, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, revalidateReader, updateArticleCache, type ReaderAction } from "./queries.ts";
@@ -95,6 +96,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
   const pathname = useLocation({ select: location => location.pathname });
   const searchStr = useLocation({ select: location => location.searchStr });
   const hash = useLocation({ select: location => location.hash });
+  const [relatedOpen, setRelatedOpen] = useState(false);
   const [chrome, setChrome] = useState<ReadingChrome>({ open: false });
   const { progress, syncError, remoteProgress, syncToRemote, dismissRemote, gutter, mainRef } = useReaderScroll(actions ? item.code : undefined, true, Boolean(hash), signedIn, () => {
     if (!chrome.open) return false;
@@ -295,7 +297,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
       const scroller = () => surface.querySelector<HTMLElement>(":scope > .reader-scroll");
       const scrollY = () => scroller()?.scrollTop ?? window.scrollY;
       const actionBar = () => surface.querySelector(":scope > .reading-actions");
-      const chromeContains = (node: Node) => bar.contains(node);
+      const chromeContains = (node: Node) => bar.contains(node) || Boolean(surface.querySelector(".related-menu-bar")?.contains(node)) || (node instanceof Element && Boolean(node.closest("#search-dialog")));
       const tabs = () => [...surface.querySelectorAll<HTMLButtonElement>(".reading-tabs button")];
       const rows = () => [...surface.querySelectorAll(".reading-actions .reading-actions-row")];
       const rowItems = (row: Element) => [...row.querySelectorAll<HTMLElement>("button, a")];
@@ -476,6 +478,26 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
   return (
     <div className="reader-surface" {...gutter}>
       <title>{item.title}</title>
+      {actions && chrome.open && (
+        <div className="related-menu-bar">
+          <button type="button" className="related-menu-button" aria-label="相关文章" aria-haspopup="dialog" onClick={() => setRelatedOpen(true)}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+        </div>
+      )}
+      {relatedOpen && (
+        <RelatedDialog
+          keyword={[item.source, item.author]
+            .map(part => part.trim())
+            .filter(Boolean)
+            .join(" ")}
+          category={category}
+          listPage={listPage}
+          dismiss={() => setRelatedOpen(false)}
+        />
+      )}
       <main className="reader-scroll" ref={setMain}>
         {syncError && <p role="status">阅读进度暂未同步，请检查网络后继续阅读。</p>}
         <div onClick={actions ? showReadingActions : undefined}>
