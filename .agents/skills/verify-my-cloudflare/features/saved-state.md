@@ -1,36 +1,37 @@
 # Authorization and saved state
 
-Authorization enables saving favorites, collecting later-reading articles, and syncing the furthest reading position across devices. Public reading remains available while signed out.
+Authorization enables favorites and private paragraph/progress tools. Favorites update Notion, while highlights and furthest reading progress use D1. Public reading remains available while signed out.
 
 ## Sub-features
 
 - `auth-login`: six-digit PIN submits and creates a session.
 - `auth-logout`: logout clears the session while keeping public reading available.
 - `favorite-toggle`: favorite/unfavorite is reflected in the 收藏 category.
-- `save-later`: 加入待读 reports completion and appears in 稍后阅读.
+- `save-later`: the `/read/add-later/{code}` API adds an Instapaper bookmark when configured; current article UI has no 加入待读 control.
 - `remote-progress`: newer remote progress is offered, only 同步 jumps, 忽略 dismisses.
 
 ## How to get to it (user POV)
 
-Use the list's 登录 link or `/auth?next=/read`; logout through `/logout`. Article controls expose saved-state actions. 收藏 and 稍后阅读 are category links. The remote-progress prompt appears on a normal article when another authorized device has progressed farther.
+Use the list's 登录 link or `/auth?next=/reader`; logout through `/logout`, which returns to `/reader`. Open article chrome and 文章操作 for 收藏. 收藏 and 稍后阅读 are category links; 稍后阅读 independently lists Notion records with 提取来源=稍后阅读, not live Instapaper results. The remote-progress prompt appears on a normal article when another authorized session has progressed farther.
 
 ## Driving it with Orca
 
 Preconditions:
 
-- Success journeys require a separately owned disposable Notion sandbox, update permission, local PIN/session secrets, migrated D1, and for remote progress two independent browser sessions. The default helper intentionally omits these secrets. Attempt `/auth?next=/read`, record its unavailable response and missing prerequisite, then report success paths unreachable. Do not guess a PIN or use production writes.
-- In a configured sandbox, seed one known article and record its initial favorite/later state. Keep PIN and cookies out of evidence.
+- Login requires local PIN/session secrets: use the parent helper's `--with-auth --vars-file` launch. Default mode omits these secrets; its `/auth?next=/reader` returns unavailable. Do not guess a PIN or use example placeholders.
+- Progress requires migrated isolated local D1 and two independent browser storage contexts for the remote offer. It does not update Notion. Highlights have the same local D1 boundary.
+- Favorite success needs a disposable Notion seed or explicit permission with its original `已收藏` value independently recorded and safely restorable. Instapaper success needs separate credentials and disposable/restorable bookmark state; these are omitted by the helper. Keep all secrets out of evidence.
 
-- **Login.** Navigate through 登录, snapshot `#pin`, and use the browser fill command with secret input supplied through stdin as documented by Orca. Six digits should submit once. Require the requested reading URL and a read-only `/api/session` result of true in that browser. Do not record raw request headers.
-- **Logout.** Navigate `/logout` as a user navigation; require `/read` and session false. Reopen a public article and confirm it remains readable.
-- **Favorites.** Open sandbox article controls, choose 收藏, then enter the 收藏 category and reopen the saved item. Inspect the sandbox Notion 已收藏 property independently. Toggle back and prove removal with a fresh read.
-- **Later.** Choose 加入待读, observe completion, then find the article in 稍后阅读 and independently inspect the sandbox property. A disabled/completed button alone is insufficient.
+- **Login.** Navigate through 登录, snapshot empty `#pin`, and use Orca `fill --element <fresh-ref> --value-stdin` with the secret read by a local subprocess. Six digits should auto-submit once. Require `/reader` or the requested valid `/r/{code}` URL and a read-only `/api/session` result of true in that browser. Discard the raw fill output; save only action success, destination, and session boolean. `/read` is not a supported `next` destination.
+- **Logout.** Navigate `/logout` as a user navigation; require `/reader` and session false. Reopen a public article and confirm it remains readable.
+- **Favorites.** Open permitted article chrome → 文章操作 → 收藏, then enter 收藏 and reopen the saved item. Inspect Notion 已收藏 independently. Restore the exact original value and prove restoration with a fresh read; do not assume every seed began unstarred. Without that prerequisite, record the menu/route and leave success unproved.
+- **Later.** Current article menu does not offer 加入待读. The API requires Instapaper credentials and adds a bookmark; any subsequent Notion ingestion is external to this app. Capture missing configuration as unreachable, without claiming immediate appearance in 稍后阅读 or changing a Notion property. Successful bookmark creation needs a separately authorized restorable sandbox.
 - **Progress.** In session A scroll farther and wait for the save; inspect local D1 `reading_progress`. In session B stay behind and open the same article. Require an offer without an automatic jump. Test 忽略, then a new farther position and 同步. Confirm rereading backward never reduces stored remote progress.
 
 ## Gotchas
 
-- Missing PIN/session configuration makes authorization unavailable, not a passing login test. The fresh baseline has no successful auth or saved-state seeds.
+- Missing PIN/session configuration makes authorization unavailable, not a passing login test. The fresh baseline has no successful auth or saved-state seeds; opt-in local auth must be proved separately.
 - Valid-format PIN attempts, including successful ones, share the five-per-15-minute limiter. Do not brute force around it.
-- Baseline D1 is isolated, but Notion is external. All successful write journeys require disposable sandbox records and their own cleanup.
+- Local D1 writes disappear with the owned workspace. Notion and Instapaper are external; successful external writes require their own recorded restoration/cleanup.
 - AI and favorites share authorization infrastructure; being able to read an article does not grant save permission.
-- A saved-state run needs its own launch/doctor/cleanup record; do not add secrets to the read-only baseline while it is running.
+- Choose local auth at launch and retain its launch/doctor/cleanup record; never modify a running baseline's credentials.

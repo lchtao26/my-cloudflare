@@ -1,11 +1,11 @@
 # my-cloudflare verification map
 
-Use the parent skill's isolated launch and doctor first. Drive one instance serially; retain evidence outside the checkout. The default baseline reads real Notion content, has fresh local D1 tables, and is signed out. Protected success paths require a disposable sandbox and are unreachable in that baseline.
+Use the parent skill's isolated launch and doctor first. The UI is `/reader`; `/api/read` is its data API. Drive one instance serially; retain evidence outside the checkout. The default baseline reads real Notion content, has fresh local D1 tables, and is signed out. Opt-in local auth enables paragraph tools and isolated D1 saves. External writes need separate permission and restorable state.
 
 | Feature | Journeys |
 | --- | --- |
-| [List navigation](list-navigation.md) | categories, pagination, touch gutters, browser Back and article return positions |
-| [Article reading and sharing](article-reading.md) | detail, original/translation, local reading position, article navigation, public share |
+| [List navigation](list-navigation.md) | categories, pagination, touch gutters, browser Back and list return positions |
+| [Article reading and sharing](article-reading.md) | detail, original/translation, local reading position, neighbor links, related search, share menu and public share |
 | [Authorization and saved state](saved-state.md) | PIN, logout, favorites, later reading, remote progress |
 | [Paragraph tools](paragraph-tools.md) | paragraph selection, token selection, highlights, original matching, explanation |
 | [RSS and images](feeds.md) | book/excerpt/Instapaper subscriptions, item links, image proxies |

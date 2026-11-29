@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Own an isolated read-only reader instance and retain its proof artifacts."""
+"""Own an isolated reader instance and retain its proof artifacts."""
 import argparse
 import hashlib
 import json
@@ -21,16 +21,22 @@ def run(args, **kwargs):
     return subprocess.run(args, check=True, text=True, **kwargs)
 
 
-def token():
-    if os.environ.get("NOTION_TOKEN"):
-        return os.environ["NOTION_TOKEN"]
-    path = REPO / ".dev.vars"
+def credentials(path, with_auth):
+    values = {}
     if path.exists():
         for line in path.read_text().splitlines():
             key, sep, value = line.partition("=")
-            if sep and key.strip() == "NOTION_TOKEN":
-                return value.strip().strip('"\'')
-    raise RuntimeError("NOTION_TOKEN is required in the environment or repository .dev.vars; no credentials are printed")
+            if sep and key.strip() in ("NOTION_TOKEN", "FAVORITE_PIN", "FAVORITE_SESSION_SECRET"):
+                values[key.strip()] = value.strip().strip('"\'')
+    names = ["NOTION_TOKEN"] + (["FAVORITE_PIN", "FAVORITE_SESSION_SECRET"] if with_auth else [])
+    selected = {name: os.environ.get(name) or values.get(name, "") for name in names}
+    if not selected["NOTION_TOKEN"]:
+        raise RuntimeError("NOTION_TOKEN is required in the environment or --vars-file; no credentials are printed")
+    if with_auth:
+        pin = selected["FAVORITE_PIN"]
+        if len(pin) != 6 or not pin.isascii() or not pin.isdecimal() or len(selected["FAVORITE_SESSION_SECRET"]) < 32:
+            raise RuntimeError("--with-auth requires a six-digit FAVORITE_PIN and FAVORITE_SESSION_SECRET of at least 32 characters")
+    return selected
 
 
 def stamp(pid):
@@ -66,6 +72,9 @@ def doctor(evidence):
     workspace = Path(m["workspace"])
     if digest(workspace, m["source_files"]) != m["source_sha256"]:
         raise RuntimeError("Running source differs from launch snapshot")
+    _, _, shell = get(m["base"], "/reader")
+    if b"<html" not in shell.lower():
+        raise RuntimeError("Reader UI shell is not usable at /reader")
     status, headers, body = get(m["base"], "/api/read")
     data = json.loads(body)
     if status != 200 or data.get("kind") != "articles" or not data.get("items"):
@@ -78,7 +87,7 @@ def doctor(evidence):
     article = json.loads(body)
     if not article.get("body"):
         raise RuntimeError("First article has no usable body")
-    result = {"healthy": True, "base": m["base"], "revision": m["revision"], "source_sha256": m["source_sha256"], "list_cache_control": headers.get("Cache-Control"), "list_items": len(data["items"]), "article_code": first["code"], "authenticated": False, "mode": "real Notion reads; no action or AI credentials"}
+    result = {"healthy": True, "base": m["base"], "revision": m["revision"], "source_sha256": m["source_sha256"], "list_cache_control": headers.get("Cache-Control"), "list_items": len(data["items"]), "article_code": first["code"], "authenticated": False, "auth_configured": m.get("auth_configured", False), "mode": "real Notion reads; optional local auth; no Instapaper or AI credentials"}
     (evidence / "doctor.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 
@@ -125,10 +134,12 @@ def cleanup(evidence):
     return {"stopped": True, "evidence_retained": str(evidence), "workspace_removed": not root.exists()}
 
 
-def launch(evidence, port):
+def launch(evidence, port, vars_path, with_auth):
     if evidence.exists() and any(evidence.iterdir()):
         raise RuntimeError("Use a new empty evidence directory for each launch")
-    secret = token()
+    if port == 8787:
+        raise RuntimeError("Port 8787 is reserved for the user's development instance")
+    selected = credentials(vars_path, with_auth)
     with socket.socket() as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", port))  # Refuse to reuse another instance.
@@ -147,10 +158,11 @@ def launch(evidence, port):
         raise RuntimeError("Run npm ci in the repository first")
     (workspace / "node_modules").symlink_to(REPO / "node_modules", target_is_directory=True)
     vars_file = workspace / ".dev.vars"
-    vars_file.write_text("NOTION_TOKEN=" + json.dumps(secret) + '\nSENTRY_DSN=""\n')
+    vars_file.touch(mode=0o600)
     vars_file.chmod(0o600)
+    vars_file.write_text("".join(name + "=" + json.dumps(value) + "\n" for name, value in selected.items()) + 'SENTRY_DSN=""\n')
     (workspace / "vite.verify.config.ts").write_text('import base from "./vite.config";\nimport { defineConfig, mergeConfig } from "vite";\nexport default defineConfig(async env => mergeConfig(await (typeof base === "function" ? base(env) : base), { cacheDir: ".verify-vite-cache" }));\n')
-    m = {"workspace": str(workspace), "base": f"http://127.0.0.1:{port}", "port": port, "revision": run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True).stdout.strip(), "source_files": names, "source_sha256": digest(workspace, names)}
+    m = {"workspace": str(workspace), "base": f"http://127.0.0.1:{port}", "port": port, "auth_configured": with_auth, "revision": run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True).stdout.strip(), "source_files": names, "source_sha256": digest(workspace, names)}
     (evidence / "run.json").write_text(json.dumps(m, indent=2) + "\n")
     env = dict(os.environ)
     # Do not inherit mutation, deployment, telemetry or AI credentials.
@@ -183,12 +195,14 @@ def main():
     parser.add_argument("command", choices=["launch", "doctor", "cleanup"])
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8799)
+    parser.add_argument("--vars-file", type=Path, default=REPO / ".dev.vars", help="Ignored local credentials file; only allowlisted keys are copied")
+    parser.add_argument("--with-auth", action="store_true", help="Opt in to local PIN/session configuration; does not authorize Notion writes")
     args = parser.parse_args()
     evidence = args.evidence.resolve()
     if evidence == REPO or REPO in evidence.parents:
         parser.error("Evidence must be outside the checkout")
     try:
-        result = launch(evidence, args.port) if args.command == "launch" else doctor(evidence) if args.command == "doctor" else cleanup(evidence)
+        result = launch(evidence, args.port, args.vars_file, args.with_auth) if args.command == "launch" else doctor(evidence) if args.command == "doctor" else cleanup(evidence)
         print(json.dumps(result, indent=2))
     except Exception as error:
         print(f"verification failed: {error}", file=sys.stderr)
