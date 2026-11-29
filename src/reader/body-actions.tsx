@@ -11,6 +11,7 @@ function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act 
   const lines = useMemo(() => resolveParagraphLines(selected.paragraph), [selected.paragraph]);
   const [chooser, setChooser] = useState<ChooserState>(() => createChooserState(lines));
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const linesScrollTopRef = useRef(0);
   const pressRef = useRef<PressHandle | null>(null);
   const releaseGuardRef = useRef<(() => void) | null>(null);
   const lastTouchRef = useRef(-Infinity);
@@ -48,6 +49,7 @@ function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act 
         window.getSelection()?.removeAllRanges();
         releaseGuardRef.current?.();
         releaseGuardRef.current = installReleaseGuard();
+        linesScrollTopRef.current = previewScrollRef.current?.scrollTop ?? 0;
         setChooser(current => refineLineChoice(current, lines, lineIndex));
       },
     });
@@ -55,6 +57,9 @@ function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act 
 
   useEffect(() => {
     if (chooser.kind !== "lines") clearPress();
+    const scroller = previewScrollRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = chooser.kind === "chars" ? 0 : linesScrollTopRef.current;
   }, [chooser.kind]);
 
   useEffect(
@@ -123,6 +128,7 @@ function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act 
                     data-line-refine={index}
                     onClick={event => {
                       clearPress();
+                      linesScrollTopRef.current = previewScrollRef.current?.scrollTop ?? 0;
                       setChooser(current => refineLineChoice(current, lines, index));
                       if (event.detail === 0) {
                         requestAnimationFrame(() => document.querySelector<HTMLElement>("#body-actions button.token, #body-back")?.focus({ preventScroll: true }));
@@ -211,7 +217,7 @@ function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act 
 export function ParagraphPanel({ selected, mode, showOriginalButton, pending, enterSplit, dismiss, act }: { selected: ParagraphSelection; mode: ParagraphDepth; showOriginalButton: boolean; pending: boolean; enterSplit: () => void; dismiss: () => void; act: ParagraphAction }) {
   const marking = selected.highlightId !== null;
   if (mode === "split" && !marking && canSelectParagraphText(selected)) {
-    return <ParagraphChooser selected={selected} showOriginalButton={showOriginalButton} pending={pending} dismiss={dismiss} act={act} />;
+    return <ParagraphChooser key={`${selected.field}:${selected.paragraph.start}:${selected.paragraph.end}`} selected={selected} showOriginalButton={showOriginalButton} pending={pending} dismiss={dismiss} act={act} />;
   }
   const allowSplit = canSelectParagraphText(selected);
 
