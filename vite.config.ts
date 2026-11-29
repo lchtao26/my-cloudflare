@@ -24,6 +24,11 @@ export default defineConfig(({ mode }) => {
         sourcemaps: { disable: !uploadSourceMaps },
       }),
     ],
+    environments: {
+      client: {
+        build: { target: ["chrome80", "edge111", "firefox114", "safari16.4", "ios16.4"] },
+      },
+    },
     server: { host: "127.0.0.1", port: 8787, strictPort: true },
   };
 });
