@@ -1,7 +1,7 @@
 {
   "name": "Reader",
   "short_name": "Reader",
-  "start_url": "/read",
+  "start_url": "/reader",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#ffffff",

@@ -8,7 +8,7 @@ import { LoadingStatus } from "../reader/loading.tsx";
 import { usePullToRefresh } from "../reader/pull-to-refresh.ts";
 import { useReaderScroll } from "../reader/reading.ts";
 
-export const Route = createFileRoute("/read")({
+export const Route = createFileRoute("/reader")({
   ssr: false,
   validateSearch: validateReaderSearch,
   component: ReadingList,
@@ -101,7 +101,7 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
         </div>
         <nav className="categories" aria-label="阅读分类">
           {READ_CATEGORIES.map(item => (
-            <Link key={item.id} to="/read" search={readerSearch(item.id)} activeOptions={{ exact: true }} aria-current={item.id === category ? "page" : undefined}>
+            <Link key={item.id} to="/reader" search={readerSearch(item.id)} activeOptions={{ exact: true }} aria-current={item.id === category ? "page" : undefined}>
               {item.label}
             </Link>
           ))}

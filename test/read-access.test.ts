@@ -18,7 +18,7 @@ function environment() {
 
 test("reading access requires the existing session and login rejects forged requests", async () => {
   const env = environment();
-  for (const path of ["/read?tab=weekly", `/r/${code}`, "/api/read", "/api/read/search?q=test", `/api/r/${code}`, `/s/${code}`, `/api/s/${code}`]) {
+  for (const path of ["/reader?tab=weekly", `/r/${code}`, "/api/read", "/api/read/search?q=test", `/api/r/${code}`, `/s/${code}`, `/api/s/${code}`]) {
     assert.equal(await protectRead(new Request(origin + path), env), null);
   }
   const progress = await protectRead(new Request(`${origin}/api/progress/${code}`), env);
@@ -51,7 +51,7 @@ test("reading access requires the existing session and login rejects forged requ
   assert.equal((await readSession(new Request(`${origin}/api/session`, { method: "POST", headers: { Origin: origin, Cookie: session } }), env)).status, 405);
   const logout = readLogout(new Request(`${origin}/logout`, { headers: { Cookie: session, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none" } }));
   assert.equal(logout.status, 303);
-  assert.equal(logout.headers.get("Location"), "/read");
+  assert.equal(logout.headers.get("Location"), "/reader");
   assert.equal(logout.headers.get("Cache-Control"), "no-store");
   assert.match(logout.headers.get("Set-Cookie")!, /^__Host-read-session=;/);
   assert.match(logout.headers.get("Set-Cookie")!, /Max-Age=0/);
@@ -60,7 +60,7 @@ test("reading access requires the existing session and login rejects forged requ
   const directNoFetchMeta = readLogout(new Request(`${origin}/logout`, { headers: { Cookie: session } }));
   assert.equal(directNoFetchMeta.status, 303);
   assert.match(directNoFetchMeta.headers.get("Set-Cookie")!, /^__Host-read-session=;/);
-  const sameOriginReferer = readLogout(new Request(`${origin}/logout`, { headers: { Cookie: session, Referer: `${origin}/read` } }));
+  const sameOriginReferer = readLogout(new Request(`${origin}/logout`, { headers: { Cookie: session, Referer: `${origin}/reader` } }));
   assert.equal(sameOriginReferer.status, 303);
   for (const header of [{ Referer: "https://evil.example/page" }, { Origin: "https://evil.example" }, { Origin: "null" }] as Array<Record<string, string>>) {
     const crossOrigin = readLogout(new Request(`${origin}/logout`, { headers: { Cookie: session, ...header } }));
@@ -82,7 +82,7 @@ test("reading access requires the existing session and login rejects forged requ
 
 test("refreshes, other tabs and reading actions do not expire an open login form", async () => {
   const env = environment();
-  const loginUrl = `${origin}/auth?next=%2Fread`;
+  const loginUrl = `${origin}/auth?next=%2Freader`;
   const first = await readLogin(new Request(loginUrl), env);
   const firstHtml = await first.text();
   const token = firstHtml.match(/name="csrf" value="([a-f0-9]+)"/)![1]!;
@@ -124,11 +124,11 @@ test("refreshes, other tabs and reading actions do not expire an open login form
   assert.equal((await wrong.text()).match(/name="csrf" value="([a-f0-9]+)"/)?.[1], token);
   const success = await submit("012345");
   assert.equal(success.status, 303);
-  assert.equal(success.headers.get("Location"), "/read");
+  assert.equal(success.headers.get("Location"), "/reader");
 });
 
 test("login page reuses the PIN input and submits once when six digits are entered", async () => {
-  const response = await readLogin(new Request(`${origin}/auth?next=%2Fread`), environment());
+  const response = await readLogin(new Request(`${origin}/auth?next=%2Freader`), environment());
   assert.equal(response.headers.get("Referrer-Policy"), "same-origin");
   const html = await response.text();
   const nonce = html.match(/<script nonce="([a-f0-9]+)">/)?.[1];
@@ -140,8 +140,8 @@ test("login page reuses the PIN input and submits once when six digits are enter
   const manifest = JSON.parse(readFileSync("public/manifest.webmanifest", "utf8")) as { name: string; short_name: string; start_url: string };
   assert.equal(manifest.name, "Reader");
   assert.equal(manifest.short_name, "Reader");
-  assert.equal(manifest.start_url, "/read");
-  assert.match(html, /<form id="auth-form" method="post" action="\/auth\?next=%2Fread">/);
+  assert.equal(manifest.start_url, "/reader");
+  assert.match(html, /<form id="auth-form" method="post" action="\/auth\?next=%2Freader">/);
   assert.match(html, /<button class="btn" type="submit">进入阅读<\/button>/);
   assert.equal((html.match(/<span(?: class="active")?><\/span>/g) ?? []).length, 6);
   const handlers = new Map<string, (event: { isComposing?: boolean }) => void>();

@@ -9,13 +9,13 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as ReadRouteImport } from './routes/read'
+import { Route as ReaderRouteImport } from './routes/reader'
 import { Route as RCodeRouteImport } from './routes/r.$code'
 import { Route as SCodeRouteImport } from './routes/s.$code'
 
-const ReadRoute = ReadRouteImport.update({
-  id: '/read',
-  path: '/read',
+const ReaderRoute = ReaderRouteImport.update({
+  id: '/reader',
+  path: '/reader',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RCodeRoute = RCodeRouteImport.update({
@@ -30,42 +30,42 @@ const SCodeRoute = SCodeRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/read': typeof ReadRoute
+  '/reader': typeof ReaderRoute
   '/r/$code': typeof RCodeRoute
   '/s/$code': typeof SCodeRoute
 }
 export interface FileRoutesByTo {
-  '/read': typeof ReadRoute
+  '/reader': typeof ReaderRoute
   '/r/$code': typeof RCodeRoute
   '/s/$code': typeof SCodeRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/read': typeof ReadRoute
+  '/reader': typeof ReaderRoute
   '/r/$code': typeof RCodeRoute
   '/s/$code': typeof SCodeRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/read' | '/r/$code' | '/s/$code'
+  fullPaths: '/reader' | '/r/$code' | '/s/$code'
   fileRoutesByTo: FileRoutesByTo
-  to: '/read' | '/r/$code' | '/s/$code'
-  id: '__root__' | '/read' | '/r/$code' | '/s/$code'
+  to: '/reader' | '/r/$code' | '/s/$code'
+  id: '__root__' | '/reader' | '/r/$code' | '/s/$code'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  ReadRoute: typeof ReadRoute
+  ReaderRoute: typeof ReaderRoute
   RCodeRoute: typeof RCodeRoute
   SCodeRoute: typeof SCodeRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/read': {
-      id: '/read'
-      path: '/read'
-      fullPath: '/read'
-      preLoaderRoute: typeof ReadRouteImport
+    '/reader': {
+      id: '/reader'
+      path: '/reader'
+      fullPath: '/reader'
+      preLoaderRoute: typeof ReaderRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/r/$code': {
@@ -86,7 +86,7 @@ declare module '@tanstack/react-router' {
 }
 
 const rootRouteChildren: RootRouteChildren = {
-  ReadRoute: ReadRoute,
+  ReaderRoute: ReaderRoute,
   RCodeRoute: RCodeRoute,
   SCodeRoute: SCodeRoute,
 }

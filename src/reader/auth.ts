@@ -41,20 +41,20 @@ export function readLogout(request: Request): Response {
       return new Response("请求无效，请重试。", { status: 403, headers: { "Cache-Control": "no-store" } });
     }
   }
-  return new Response(null, { status: 303, headers: { Location: "/read", "Cache-Control": "no-store", "Set-Cookie": clearedSessionCookie(request) } });
+  return new Response(null, { status: 303, headers: { Location: "/reader", "Cache-Control": "no-store", "Set-Cookie": clearedSessionCookie(request) } });
 }
 
 function destination(url: URL): string {
-  const value = url.searchParams.get("next") || "/read";
+  const value = url.searchParams.get("next") || "/reader";
   try {
     const target = new URL(value, url.origin);
-    if (target.origin === url.origin && (/^\/read\/?$/.test(target.pathname) || /^\/r\/[A-Za-z0-9]{6}\/?$/.test(target.pathname))) {
+    if (target.origin === url.origin && (/^\/reader\/?$/.test(target.pathname) || /^\/r\/[A-Za-z0-9]{6}\/?$/.test(target.pathname))) {
       return target.pathname + target.search + target.hash;
     }
   } catch {
     /* Use the list if the destination is invalid. */
   }
-  return "/read";
+  return "/reader";
 }
 
 export async function readLogin(request: Request, env: FavoriteBindings): Promise<Response> {

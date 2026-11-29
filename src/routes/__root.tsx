@@ -26,7 +26,7 @@ export const Route = createRootRoute({
         </button>
       </p>
       <p>
-        <a href="/read">返回列表</a>
+        <a href="/reader">返回列表</a>
       </p>
     </main>
   ),
@@ -60,7 +60,7 @@ function useReadSession(active: boolean) {
 function ReadBar() {
   const pathname = useLocation({ select: location => location.pathname });
   const search = useLocation({ select: location => location.searchStr });
-  const active = /^\/read\/?$/.test(pathname);
+  const active = /^\/reader\/?$/.test(pathname);
   const authenticated = useReadSession(active);
   if (!active) return null;
   return <ReadBarHeader pathname={pathname} search={search} authenticated={authenticated} />;

@@ -35,7 +35,7 @@ export function ArticleRoute({ code, category, page, shared }: { code: string; c
           </button>
         )}
         <p>
-          <Link to="/read" search={readerSearch(category, listPage)}>
+          <Link to="/reader" search={readerSearch(category, listPage)}>
             返回
           </Link>
         </p>
@@ -485,7 +485,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
       <title>{item.title}</title>
       {actions && chrome.open && (
         <div className="reading-top reading-actions-row" role="toolbar" aria-label="页面" ref={readingActionsRef}>
-          <Link to="/read" search={listSearch}>
+          <Link to="/reader" search={listSearch}>
             返回
           </Link>
           <button type="button" onClick={() => scrollReading(atPageBottom ? "top" : "bottom")}>
@@ -575,7 +575,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
               ) : (
                 <span className="is-disabled">上一篇</span>
               )}
-              <Link to="/read" search={listSearch}>
+              <Link to="/reader" search={listSearch}>
                 返回
               </Link>
               {neighbors?.nextCode ? (
