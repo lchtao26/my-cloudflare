@@ -474,13 +474,9 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
           </article>
           {actions && (
             <nav className="nav-row" aria-label="文章导航" ref={navRef}>
-              {neighbors?.prevCode ? (
-                <Link to="/r/$code" params={{ code: neighbors.prevCode }} search={search} state={{ readerListPage: listPage }}>
-                  上一篇
-                </Link>
-              ) : (
-                <span className="is-disabled">上一篇</span>
-              )}
+              <Link to="/reader" search={readerSearch(category, listPage)}>
+                返回
+              </Link>
               {neighbors?.nextCode ? (
                 <Link to="/r/$code" params={{ code: neighbors.nextCode }} search={search} state={{ readerListPage: listPage }}>
                   下一篇
