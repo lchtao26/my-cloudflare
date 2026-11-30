@@ -1,11 +1,28 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent } from "react";
 import type { ParagraphSelection } from "./body.tsx";
 import { canSelectParagraphText, type ParagraphDepth } from "./chrome.ts";
-import { chooserLeftAction, chooserReturnFocusIndex, chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoice, resolveLineSentences, resolveParagraphLines, returnToParentChoice, toggleCharChoice, toggleLineChoice, toggleSentenceChoice, type ChooserState } from "./paragraph-lines.ts";
+import {
+  chooserCanShowOriginal,
+  chooserLeftAction,
+  chooserOriginalScope,
+  chooserReturnFocusIndex,
+  chooserSubmit,
+  createChooserState,
+  refineLineChoice,
+  refineSentenceChoice,
+  resolveLineSentences,
+  resolveParagraphLines,
+  returnToParentChoice,
+  toggleCharChoice,
+  toggleLineChoice,
+  toggleSentenceChoice,
+  type ChooserState,
+  type OriginalMatchScope,
+} from "./paragraph-lines.ts";
 import { beginPress, installReleaseGuard, type PressHandle } from "./press-hold.ts";
 import { tokenizeGraphemes, type TokenRange } from "./tokenize.ts";
 
-type ParagraphAction = (type: "highlight" | "delete" | "explain" | "original", ranges?: TokenRange[]) => void;
+type ParagraphAction = (type: "highlight" | "delete" | "explain" | "original", ranges?: TokenRange[], scope?: OriginalMatchScope) => void;
 type ChoiceMode = "lines" | "sentences";
 
 function previewLabel(kind: ChooserState["kind"]) {
@@ -31,7 +48,7 @@ function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act 
   const submit = chooserSubmit(chooser, selected.paragraph, lines, charTokens);
   const submitDisabled = pending || submit.kind === "disabled";
   const leftAction = chooserLeftAction(chooser);
-  const showOriginal = showOriginalButton && leftAction === "close";
+  const showOriginal = showOriginalButton && chooserCanShowOriginal(chooser);
 
   function clearPress() {
     pressRef.current?.cancel();
@@ -126,9 +143,10 @@ function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act 
     }
   }
 
-  function runSubmit(type: "explain" | "highlight") {
+  function runSubmit(type: "explain" | "highlight" | "original") {
     if (pending || submit.kind === "disabled") return;
     if (submit.kind === "paragraph") act(type);
+    else if (type === "original") act("original", submit.ranges, chooserOriginalScope(chooser, submit) ?? undefined);
     else act(type, submit.ranges);
   }
 
@@ -228,15 +246,7 @@ function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act 
           </button>
         )}
         {showOriginal && (
-          <button
-            id="body-toggle"
-            type="button"
-            aria-disabled={pending || undefined}
-            onClick={() => {
-              if (pending) return;
-              act("original");
-            }}
-          >
+          <button id="body-toggle" type="button" aria-disabled={submitDisabled || undefined} onClick={() => runSubmit("original")}>
             显示原文
           </button>
         )}

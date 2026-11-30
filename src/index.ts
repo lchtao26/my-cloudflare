@@ -1,6 +1,7 @@
 import { captureException, logger } from "@sentry/core";
 import { generateRssFeed, type RssFeed } from "feedsmith";
 import { canonicalText, hashText, resolveAnchor } from "./reader/highlight-anchor.ts";
+import { formatMatchedOriginalUnits, resolveOriginalUnits, type OriginalMatchScope } from "./reader/paragraph-lines.ts";
 import { formatText } from "./format-text.ts";
 import { addInstapaper, instapaperFeed } from "./reader/instapaper.ts";
 import { favoriteRequest, type FavoriteBindings } from "./reader/favorite.ts";
@@ -553,6 +554,39 @@ function highlightError(message: string, status: number): Response {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }
 
+function logOriginalRefineFailure(metadata: Record<string, string | number | boolean>) {
+  logger.error("Original fragment match failed", metadata);
+  console.error("Original fragment match failed", metadata);
+}
+
+function throwIfClientAborted(signal: AbortSignal) {
+  if (!signal.aborted) return;
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) throw reason;
+  throw new DOMException("The operation was aborted.", "AbortError");
+}
+
+function originalFragmentIndices(text: string, count: number): number[] | null {
+  const trimmed = text.trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  const source = fenced ? fenced[1]! : trimmed;
+  const start = source.indexOf("{");
+  const end = source.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(source.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { indices?: unknown }).indices)) return null;
+  const indices: number[] = [];
+  for (const value of (parsed as { indices: unknown[] }).indices) {
+    if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value < count) indices.push(value);
+  }
+  return indices.length > 0 ? indices : null;
+}
+
 async function fetchHighlightExcerpts(env: ConfiguredBindings, ids: number[]): Promise<Map<number, Excerpt>> {
   const found = new Map<number, Excerpt>();
   for (let offset = 0; offset < ids.length; offset += 50) {
@@ -1076,6 +1110,8 @@ const worker = {
             return { explanation, markdown: explanationMarkdown(explanation), ...(highlights ? { highlights } : {}) };
           }
           if (matchingOriginal) {
+            const rawScope = data.get("scope");
+            const originalScope: OriginalMatchScope = rawScope === "lines" || rawScope === "sentences" ? rawScope : "paragraph";
             if (!env.AI302_API_KEY) throw highlightError("原文匹配服务未配置，请设置 AI302_API_KEY。", 503);
             if (excerpt.chinese || !excerpt.originalBody) throw highlightError("这篇文章没有可匹配的原文。", 400);
             const allCandidates = einkParagraphTexts(excerpt.originalBody, excerpt.id)
@@ -1087,6 +1123,15 @@ const worker = {
             const lastCandidate = Math.min(allCandidates.length, estimatedIndex + JEV_CANDIDATE_RADIUS + 1);
             const candidates = allCandidates.slice(firstCandidate, lastCandidate);
             const criteria = Object.fromEntries(candidates.map((paragraph, index) => [`p${index}`, Array.from(paragraph).slice(0, JEV_CANDIDATE_TEXT_LIMIT).join("")]));
+            const selectedQuote = ranges.map(range => range.quote).join("\n");
+            const jevState: Record<string, string> = { title: excerpt.originalTitle || excerpt.title, selected_paragraph: selectedQuote, estimated_source_position: `${estimatedIndex + 1} / ${allCandidates.length}` };
+            if (originalScope !== "paragraph") {
+              const containingParagraph = readerParagraphs(fieldSource(excerpt, field), excerpt.id, "")
+                .filter(paragraph => paragraph.end > paragraph.start)
+                .find(paragraph => paragraph.start <= start && start < paragraph.end);
+              jevState.selected_paragraph = containingParagraph?.quote.trim() || selectedQuote;
+              jevState.selected_excerpt = selectedQuote;
+            }
             const timeout = AbortSignal.timeout(30000);
             let result: { answers?: { match?: { type?: string; choice?: string; confidence?: number } } };
             try {
@@ -1095,7 +1140,7 @@ const worker = {
                 headers: { Authorization: `Bearer ${env.AI302_API_KEY}`, "Content-Type": "application/json" },
                 body: JSON.stringify({
                   model: "jev-latest",
-                  state: JSON.stringify({ title: excerpt.originalTitle || excerpt.title, selected_paragraph: ranges.map(range => range.quote).join("\n"), estimated_source_position: `${estimatedIndex + 1} / ${allCandidates.length}` }),
+                  state: JSON.stringify(jevState),
                   questions: { match: { type: "choice", instructions: "从原文候选段落中，选择与所选译文段落内容最对应的原文。依据语义、实体、细节和段落主旨匹配，不要只按关键词匹配。若都不匹配，也选择最可能的一段。", criteria } },
                 }),
                 signal: AbortSignal.any([request.signal, timeout]),
@@ -1128,7 +1173,65 @@ const worker = {
             const confidence = answer?.confidence;
             const index = /^p(?:0|[1-9]\d{0,2})$/.test(choice) ? Number(choice.slice(1)) : -1;
             if (index < 0 || index >= candidates.length || typeof confidence !== "number") throw highlightError("未能匹配原文段落，请稍后再试。", 502);
-            return { paragraph: candidates[index], confidence };
+            const matchedRaw = candidates[index]!;
+            if (originalScope === "paragraph") return { paragraph: matchedRaw, confidence };
+            const matchedParagraph = readerParagraphs(matchedRaw, excerpt.id, "").find(paragraph => paragraph.end > paragraph.start);
+            const units = matchedParagraph ? resolveOriginalUnits(matchedParagraph, originalScope) : [];
+            if (!matchedParagraph || units.length <= 1) return { paragraph: matchedRaw, confidence };
+            const refineTimeout = AbortSignal.timeout(30000);
+            try {
+              const response = await fetch("https://api.302.ai/v1/responses", {
+                method: "POST",
+                headers: { Authorization: `Bearer ${env.AI302_API_KEY}`, "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  model: "gpt-6-luna",
+                  store: false,
+                  reasoning: { effort: "low" },
+                  max_output_tokens: 256,
+                  input: `选中的译文：\n${selectedQuote}\n\n原文候选片段（按 0 开始编号）：\n${units.map((unit, unitIndex) => `${unitIndex}: ${unit.quote}`).join("\n")}\n\n只返回 JSON {"indices":[...]}，indices 是与选中译文对应的原文片段从 0 开始的下标。译文跨多个片段时可以返回多个下标。`,
+                }),
+                signal: AbortSignal.any([request.signal, refineTimeout]),
+              });
+              throwIfClientAborted(request.signal);
+              if (!response.ok) {
+                const failure = (await response.json().catch(error => {
+                  if (request.signal.aborted) throw error;
+                  return null;
+                })) as { error?: { type?: unknown; code?: unknown; err_code?: unknown } } | null;
+                throwIfClientAborted(request.signal);
+                const metadata: Record<string, string | number | boolean> = { status: response.status };
+                for (const key of ["type", "code", "err_code"] as const) {
+                  const value = failure?.error?.[key];
+                  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") metadata[key] = value;
+                }
+                const requestId = response.headers.get("request-id");
+                if (requestId) metadata.request_id = requestId;
+                logOriginalRefineFailure(metadata);
+                return { paragraph: matchedRaw, confidence };
+              }
+              const refinedResult = (await response.json()) as { output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> } | null;
+              throwIfClientAborted(request.signal);
+              const refinedText = refinedResult?.output
+                ?.flatMap(item => (item.type === "message" ? item.content || [] : []))
+                .filter(part => part.type === "output_text" && typeof part.text === "string")
+                .map(part => part.text)
+                .join("\n")
+                .trim();
+              const indices = refinedText ? originalFragmentIndices(refinedText, units.length) : null;
+              const refined = indices ? formatMatchedOriginalUnits(matchedParagraph, units, indices) : "";
+              if (!refined) {
+                logOriginalRefineFailure({ reason: indices ? "empty_match" : "invalid_json" });
+                return { paragraph: matchedRaw, confidence };
+              }
+              return { paragraph: refined, confidence };
+            } catch (error) {
+              if (error instanceof Response) throw error;
+              throwIfClientAborted(request.signal);
+              const metadata: Record<string, string | number | boolean> = { reason: refineTimeout.aborted || (error instanceof Error && error.name === "TimeoutError") ? "timeout" : "request_failed" };
+              if (error instanceof Error && error.name) metadata.name = error.name;
+              logOriginalRefineFailure(metadata);
+              return { paragraph: matchedRaw, confidence };
+            }
           }
           const highlights = await saveHighlights(db, id, excerpt.id, field, text, ranges);
           return data.get("ranges") === null ? { highlight: highlights[0], highlights } : { highlights };

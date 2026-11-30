@@ -924,3 +924,206 @@ test("reconcileArticleOnError marks article for revalidation on ambiguous errors
   assert.match(calls[1]?.input ?? "", new RegExp(`^/api/r/${networkCode}\\?_=\\d+$`));
   assert.equal(calls[1]?.cache, "no-store");
 });
+
+function articleFixture(original: string, translation: string) {
+  const fixture = structuredClone(page);
+  fixture.properties["正文"].rich_text[0]!.plain_text = original;
+  fixture.properties["正文翻译"].rich_text[0]!.plain_text = translation;
+  return fixture;
+}
+
+function modelOutput(text: string) {
+  return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text }] }] });
+}
+
+test("line and sentence original matching asks Jev for the paragraph, then returns the verbatim fragments", async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const list = "- Alpha item\n- Beta item\n- Gamma item";
+  const listFixture = articleFixture(list, "开头。\n\n甲行\n乙行\n丙行");
+  const sentenceFixture = articleFixture("First. Second. Third.", "甲。乙。丙。");
+  let fixture = listFixture;
+  const calls: Array<{ url: string; body: { model?: string; store?: boolean; reasoning?: { effort?: string }; max_output_tokens?: number; input?: string; state?: string } }> = [];
+  const answers: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const target = String(input);
+    if (target.includes("/data_sources/source/query")) return Response.json({ results: [fixture] });
+    if (init?.signal?.aborted) throw init.signal.reason instanceof Error ? init.signal.reason : new DOMException("The operation was aborted.", "AbortError");
+    if (target === "https://api.302.ai/typesafeai/v1/systemone" || target === "https://api.302.ai/v1/responses") {
+      calls.push({ url: target, body: JSON.parse(String(init?.body)) });
+      if (target === "https://api.302.ai/typesafeai/v1/systemone") return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 0.8 } } });
+      return modelOutput(answers.shift() ?? '{"indices":[0]}');
+    }
+    throw new Error(`unexpected fetch ${target}`);
+  });
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "test-key" };
+  const { csrf, cookie } = await highlightSession(env);
+  function post(body: Record<string, string>) {
+    return worker.fetch(new Request(url, { method: "POST", headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, action: "original", field: "translation", ...body }) }), env);
+  }
+
+  answers.push('{"indices":[2]}', '{"indices":[1,2]}');
+  const oneLine = await post({ scope: "lines", ranges: JSON.stringify([{ start: 7, end: 9, quote: "丙行" }]) });
+  assert.equal(oneLine.status, 200);
+  assert.equal(((await oneLine.json()) as { paragraph: string }).paragraph, "Gamma item");
+  const severalLines = await post({ scope: "lines", ranges: JSON.stringify([{ start: 5, end: 9, quote: "乙行\n丙行" }]) });
+  assert.equal(severalLines.status, 200);
+  assert.equal(((await severalLines.json()) as { paragraph: string }).paragraph, "Beta item\nGamma item");
+  assert.deepEqual(
+    calls.filter(call => call.url.endsWith("/systemone")).map(call => JSON.parse(call.body.state || "")),
+    [
+      { title: "测试", selected_paragraph: "甲行\n乙行\n丙行", selected_excerpt: "丙行", estimated_source_position: "1 / 1" },
+      { title: "测试", selected_paragraph: "甲行\n乙行\n丙行", selected_excerpt: "乙行\n丙行", estimated_source_position: "1 / 1" },
+    ],
+  );
+  const refine = calls.filter(call => call.url.endsWith("/v1/responses"));
+  assert.equal(refine.length, 2);
+  assert.equal(refine[0]!.body.model, "gpt-6-luna");
+  assert.equal(refine[0]!.body.store, false);
+  assert.deepEqual(refine[0]!.body.reasoning, { effort: "low" });
+  assert.equal(refine[0]!.body.max_output_tokens, 256);
+  assert.match(String(refine[0]!.body.input), /选中的译文：\n丙行\n\n原文候选片段（按 0 开始编号）：\n0: Alpha item\n1: Beta item\n2: Gamma item/);
+  assert.match(String(refine[1]!.body.input), /选中的译文：\n乙行\n丙行\n\n原文候选片段（按 0 开始编号）：\n0: Alpha item\n1: Beta item\n2: Gamma item/);
+
+  fixture = sentenceFixture;
+  calls.length = 0;
+  answers.push('{"indices":[1]}', '```json\n{"indices":[0, 1]}\n```', 'The match is {"indices":[0, 2]}.');
+  const oneSentence = await post({ scope: "sentences", ranges: JSON.stringify([{ start: 2, end: 4, quote: "乙。" }]) });
+  assert.equal(oneSentence.status, 200);
+  assert.equal(((await oneSentence.json()) as { paragraph: string }).paragraph, "Second.");
+  const adjacent = await post({ scope: "sentences", ranges: JSON.stringify([{ start: 0, end: 4, quote: "甲。乙。" }]) });
+  assert.equal(adjacent.status, 200);
+  assert.equal(((await adjacent.json()) as { paragraph: string }).paragraph, "First. Second.");
+  const disjoint = await post({
+    scope: "sentences",
+    ranges: JSON.stringify([
+      { start: 0, end: 2, quote: "甲。" },
+      { start: 4, end: 6, quote: "丙。" },
+    ]),
+  });
+  assert.equal(disjoint.status, 200);
+  assert.equal(((await disjoint.json()) as { paragraph: string }).paragraph, "First.\nThird.");
+  assert.deepEqual(
+    calls
+      .filter(call => call.url.endsWith("/systemone"))
+      .map(call => {
+        const state = JSON.parse(call.body.state || "") as { selected_paragraph?: string; selected_excerpt?: string };
+        return { selected_paragraph: state.selected_paragraph, selected_excerpt: state.selected_excerpt };
+      }),
+    [
+      { selected_paragraph: "甲。乙。丙。", selected_excerpt: "乙。" },
+      { selected_paragraph: "甲。乙。丙。", selected_excerpt: "甲。乙。" },
+      { selected_paragraph: "甲。乙。丙。", selected_excerpt: "甲。\n丙。" },
+    ],
+  );
+  assert.equal(calls.filter(call => call.url.endsWith("/v1/responses")).length, 3);
+});
+
+test("a single original fragment skips the second model call", async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const fixture = articleFixture("Only one.", "甲 重复乙<br>丙重复丁<script>");
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const target = String(input);
+    if (target.includes("/data_sources/source/query")) return Response.json({ results: [fixture] });
+    if (target === "https://api.302.ai/typesafeai/v1/systemone") {
+      calls.push(target);
+      const state = JSON.parse(JSON.parse(String(init?.body)).state);
+      assert.equal(state.selected_paragraph, "甲 重复乙\n丙重复丁 <script>");
+      assert.equal(state.selected_excerpt, "甲");
+      return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 0.9 } } });
+    }
+    if (target === "https://api.302.ai/v1/responses") calls.push(target);
+    throw new Error(`unexpected fetch ${target}`);
+  });
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "test-key" };
+  const { csrf, cookie } = await highlightSession(env);
+  const response = await worker.fetch(
+    new Request(url, {
+      method: "POST",
+      headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ csrf, action: "original", field: "translation", scope: "lines", ranges: JSON.stringify([{ start: 0, end: 1, quote: "甲" }]) }),
+    }),
+    env,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(((await response.json()) as { paragraph: string }).paragraph, "Only one.");
+  assert.deepEqual(calls, ["https://api.302.ai/typesafeai/v1/systemone"]);
+});
+
+test("fragment matching falls back to the original paragraph when the second call fails", async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const secret = "super-secret-original-key";
+  const list = "- Alpha item\n- Beta item\n- Gamma item";
+  const fixture = articleFixture(list, "开头。\n\n甲行\n乙行\n丙行");
+  const failures: Array<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>> = [
+    async () => Response.json({ error: { type: "api_error", code: "upstream_failure", message: secret } }, { status: 500, headers: { "Request-Id": "req-refine", Authorization: secret } }),
+    async () => modelOutput(secret),
+    async () => {
+      throw new Error(secret);
+    },
+  ];
+  let failure = failures[0]!;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const target = String(input);
+    if (target.includes("/data_sources/source/query")) return Response.json({ results: [fixture] });
+    if (target === "https://api.302.ai/typesafeai/v1/systemone") return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 0.4 } } });
+    if (target === "https://api.302.ai/v1/responses") return failure(input, init);
+    throw new Error(`unexpected fetch ${target}`);
+  });
+  const consoleLog = t.mock.method(console, "error", () => {});
+  const sentryLog = t.mock.method(logger, "error", () => {});
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: secret };
+  const { csrf, cookie } = await highlightSession(env);
+  for (const next of failures) {
+    failure = next;
+    consoleLog.mock.resetCalls();
+    sentryLog.mock.resetCalls();
+    const response = await worker.fetch(
+      new Request(url, {
+        method: "POST",
+        headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ csrf, action: "original", field: "translation", scope: "lines", ranges: JSON.stringify([{ start: 7, end: 9, quote: "丙行" }]) }),
+      }),
+      env,
+    );
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { paragraph: string; confidence: number };
+    assert.equal(body.paragraph, list);
+    assert.equal(body.confidence, 0.4);
+    const logged = JSON.stringify([...consoleLog.mock.calls, ...sentryLog.mock.calls]);
+    assert.equal(logged.includes(secret), false);
+    assert.match(logged, /Original fragment match failed/);
+  }
+});
+
+test("aborting fragment matching is not turned into the whole original paragraph", async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const fixture = articleFixture("- Alpha item\n- Beta item\n- Gamma item", "开头。\n\n甲行\n乙行\n丙行");
+  const controller = new AbortController();
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const target = String(input);
+    if (target.includes("/data_sources/source/query")) return Response.json({ results: [fixture] });
+    if (target === "https://api.302.ai/typesafeai/v1/systemone") return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 0.4 } } });
+    if (target === "https://api.302.ai/v1/responses") {
+      controller.abort();
+      throw new DOMException("The operation was aborted.", "AbortError");
+    }
+    throw new Error(`unexpected fetch ${target}`);
+  });
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "test-key" };
+  const { csrf, cookie } = await highlightSession(env);
+  const response = await worker.fetch(
+    new Request(url, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ csrf, action: "original", field: "translation", scope: "sentences", ranges: JSON.stringify([{ start: 7, end: 9, quote: "丙行" }]) }),
+    }),
+    env,
+  );
+  assert.equal(response.status, 499);
+});

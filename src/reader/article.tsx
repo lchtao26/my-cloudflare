@@ -11,6 +11,7 @@ import { quoteBetween } from "./quote-slice.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { RelatedDialog } from "./related-dialog.tsx";
 import { ArticleMenu } from "./article-menu.tsx";
+import type { OriginalMatchScope } from "./paragraph-lines.ts";
 import type { TokenRange } from "./tokenize.ts";
 import { LoadingStatus } from "./loading.tsx";
 import { articleQuery, listKey, listQuery, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
@@ -216,7 +217,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
     );
   }
 
-  function paragraphAction(type: "highlight" | "delete" | "explain" | "original", ranges?: TokenRange[]) {
+  function paragraphAction(type: "highlight" | "delete" | "explain" | "original", ranges?: TokenRange[], scope?: OriginalMatchScope) {
     const selected = chrome.open ? chrome.selection : null;
     if (!selected) return;
     if (ranges) {
@@ -232,6 +233,12 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
         run({
           type,
           data: { action: "explain", field, ranges: JSON.stringify(ranges), save: "1", context: "paragraph" },
+          quote: ranges.map(range => range.quote).join("\n"),
+        });
+      else if (type === "original")
+        run({
+          type,
+          data: { action: "original", field, ranges: JSON.stringify(ranges), ...(scope && scope !== "paragraph" ? { scope } : {}) },
           quote: ranges.map(range => range.quote).join("\n"),
         });
       return;

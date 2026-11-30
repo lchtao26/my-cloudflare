@@ -4,14 +4,18 @@ import type { ReaderParagraph } from "../src/reader/data.ts";
 import { explanationMarkdown, type MarkdownNode } from "../src/reader/explanation-markdown.ts";
 import { canonicalText } from "../src/reader/highlight-anchor.ts";
 import {
+  chooserCanShowOriginal,
   chooserLeftAction,
+  chooserOriginalScope,
   chooserReturnFocusIndex,
   chooserSubmit,
   createChooserState,
+  formatMatchedOriginalUnits,
   mergeSelectedLines,
   refineLineChoice,
   refineSentenceChoice,
   resolveLineSentences,
+  resolveOriginalUnits,
   resolveParagraphLines as paragraphLines,
   returnToParentChoice,
   toggleCharChoice,
@@ -524,4 +528,97 @@ test("a single sentence with terminal punctuation skips both lists and submits t
   assert.equal(chooserLeftAction(state), "close");
   assert.deepEqual(chooserSubmit(state, p, lines), { kind: "paragraph" });
   assert.equal(returnToParentChoice(state), state);
+});
+
+test("original text is offered for lines and sentences, including a drilled-in sentence list, and omitted for characters", () => {
+  const multi = paragraph("甲。乙！\n丙。\n丁", 30);
+  const lines = paragraphLines(multi);
+  let state = createChooserState(lines);
+  assert.equal(state.kind, "lines");
+  assert.equal(chooserCanShowOriginal(state), true);
+  assert.equal(chooserOriginalScope(state, chooserSubmit(state, multi, lines)), "paragraph");
+  state = toggleLineChoice(state, 2, lines.length);
+  assert.equal(chooserOriginalScope(state, chooserSubmit(state, multi, lines)), "lines");
+
+  let drilled = refineLineChoice(createChooserState(lines), lines, 0);
+  assert.equal(drilled.kind, "sentences");
+  assert.equal(chooserCanShowOriginal(drilled), true);
+  assert.equal(chooserOriginalScope(drilled, chooserSubmit(drilled, multi, lines)), null);
+  drilled = toggleSentenceChoice(drilled, 1);
+  assert.equal(chooserOriginalScope(drilled, chooserSubmit(drilled, multi, lines)), "sentences");
+
+  const entry = paragraph("甲。乙。", 8);
+  const entryLines = paragraphLines(entry);
+  let sentences = createChooserState(entryLines);
+  assert.equal(sentences.kind, "sentences");
+  assert.equal(chooserCanShowOriginal(sentences), true);
+  assert.equal(chooserOriginalScope(sentences, chooserSubmit(sentences, entry, entryLines)), "paragraph");
+  sentences = toggleSentenceChoice(sentences, 0);
+  assert.equal(chooserOriginalScope(sentences, chooserSubmit(sentences, entry, entryLines)), "sentences");
+
+  const charsParagraph = paragraph("只有一句。", 4);
+  const charsLines = paragraphLines(charsParagraph);
+  const chars = createChooserState(charsLines);
+  assert.equal(chars.kind, "chars");
+  assert.equal(chooserCanShowOriginal(chars), false);
+  assert.equal(chooserOriginalScope(chars, chooserSubmit(chars, charsParagraph, charsLines)), null);
+
+  let drilledChars = refineLineChoice(createChooserState(lines), lines, 1);
+  assert.equal(drilledChars.kind, "chars");
+  assert.equal(chooserCanShowOriginal(drilledChars), false);
+  assert.equal(chooserOriginalScope(drilledChars, chooserSubmit(drilledChars, multi, lines)), null);
+  drilledChars = toggleCharChoice(drilledChars, 0, 2);
+  assert.equal(chooserSubmit(drilledChars, multi, lines).kind, "ranges");
+  assert.equal(chooserCanShowOriginal(drilledChars), false);
+  assert.equal(chooserOriginalScope(drilledChars, chooserSubmit(drilledChars, multi, lines)), null);
+});
+
+test("original units follow lines, fall back to sentences on one line, and keep each sentence's line", () => {
+  const list = markdownParagraph("- 第一项\n- 第二项\n- 第三项", "第一项第二项第三项", 20);
+  const lineUnits = resolveOriginalUnits(list, "lines");
+  assert.deepEqual(
+    lineUnits.map(unit => ({ quote: unit.quote, lineIndex: unit.lineIndex })),
+    [
+      { quote: "第一项", lineIndex: 0 },
+      { quote: "第二项", lineIndex: 1 },
+      { quote: "第三项", lineIndex: 2 },
+    ],
+  );
+
+  const oneLine = paragraph("First. Second. Third.", 50);
+  assert.equal(paragraphLines(oneLine).length, 1);
+  assert.deepEqual(
+    resolveOriginalUnits(oneLine, "lines").map(unit => ({ quote: unit.quote, lineIndex: unit.lineIndex })),
+    [
+      { quote: "First.", lineIndex: 0 },
+      { quote: "Second.", lineIndex: 0 },
+      { quote: "Third.", lineIndex: 0 },
+    ],
+  );
+
+  const mixed = paragraph("甲。乙！\n丙。丁。", 0);
+  assert.deepEqual(
+    resolveOriginalUnits(mixed, "sentences").map(unit => ({ quote: unit.quote, lineIndex: unit.lineIndex })),
+    [
+      { quote: "甲。", lineIndex: 0 },
+      { quote: "乙！", lineIndex: 0 },
+      { quote: "丙。", lineIndex: 1 },
+      { quote: "丁。", lineIndex: 1 },
+    ],
+  );
+});
+
+test("matched original units keep spaces inside a line and break distinct lines", () => {
+  const english = paragraph("First. Second. Third.", 50);
+  const units = resolveOriginalUnits(english, "sentences");
+  assert.equal(formatMatchedOriginalUnits(english, units, [1]), "Second.");
+  assert.equal(formatMatchedOriginalUnits(english, units, [0, 1]), "First. Second.");
+  assert.equal(formatMatchedOriginalUnits(english, units, [2, 0]), "First.\nThird.");
+  assert.equal(formatMatchedOriginalUnits(english, units, [0, 0, 1, 99, -1, 1.5]), "First. Second.");
+  assert.equal(formatMatchedOriginalUnits(english, units, []), "");
+
+  const list = markdownParagraph("- 第一项\n- 第二项\n- 第三项", "第一项第二项第三项", 20);
+  const lineUnits = resolveOriginalUnits(list, "lines");
+  assert.equal(formatMatchedOriginalUnits(list, lineUnits, [0, 1]), "第一项\n第二项");
+  assert.equal(formatMatchedOriginalUnits(list, lineUnits, [0, 2]), "第一项\n第三项");
 });
