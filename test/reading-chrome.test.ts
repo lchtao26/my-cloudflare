@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ParagraphSelection } from "../src/reader/body.tsx";
 import { canSelectParagraphText, clickParagraphChrome, clickSurfaceChrome, closeChrome, enterSplitChrome, type ReadingChrome } from "../src/reader/chrome.ts";
-import { chooserLeftAction, createChooserState, refineLineChoice, resolveParagraphLines, returnToLineChoices, toggleLineChoice } from "../src/reader/paragraph-lines.ts";
+import { chooserLeftAction, chooserReturnFocusIndex, createChooserState, refineLineChoice, refineSentenceChoice, resolveParagraphLines, returnToParentChoice, toggleLineChoice, toggleSentenceChoice } from "../src/reader/paragraph-lines.ts";
 
 const selection: ParagraphSelection = {
   field: "translation",
@@ -112,12 +112,52 @@ test("a click stays on the whole paragraph until split, and switching paragraphs
   chooser = refineLineChoice(chooser, lines, 1);
   assert.equal(chooser.kind, "chars");
   assert.equal(chooserLeftAction(chooser), "back");
-  const restored = returnToLineChoices(chooser);
+  const restored = returnToParentChoice(chooser);
   assert.equal(restored.kind, "lines");
+  if (restored.kind !== "lines") assert.fail("expected lines");
   assert.deepEqual([...restored.selectedLines], [0]);
 
   const next = clickParagraphChrome(split, other);
   assert.equal(next.open && next.depth, "paragraph");
   assert.equal(createChooserState(resolveParagraphLines(other.paragraph)).kind, "chars");
   assert.deepEqual(clickParagraphChrome(split, selection), { open: false });
+});
+
+test("chooser drills from lines through sentences to characters and restores each parent", () => {
+  const rich: ParagraphSelection = {
+    field: "translation",
+    paragraph: { parts: [{ text: "甲。乙。\n丙" }], quote: "甲。乙。\n丙", start: 0, end: 5 },
+    highlightId: null,
+  };
+  const lines = resolveParagraphLines(rich.paragraph);
+  assert.equal(lines.length, 2);
+
+  let chooser = createChooserState(lines);
+  assert.equal(chooser.kind, "lines");
+  chooser = toggleLineChoice(chooser, 1, lines.length);
+  chooser = refineLineChoice(chooser, lines, 0);
+  assert.equal(chooser.kind, "sentences");
+  assert.equal(chooserLeftAction(chooser), "back");
+  if (chooser.kind !== "sentences") assert.fail("expected sentences");
+  chooser = toggleSentenceChoice(chooser, 0);
+  chooser = refineSentenceChoice(chooser, 1);
+  assert.equal(chooser.kind, "chars");
+  assert.equal(chooserLeftAction(chooser), "back");
+  assert.equal(chooserReturnFocusIndex(chooser), 1);
+
+  let parent = returnToParentChoice(chooser);
+  assert.equal(parent.kind, "sentences");
+  if (parent.kind !== "sentences") assert.fail("expected sentences");
+  assert.deepEqual([...parent.selectedSentences], [0]);
+  assert.equal(chooserLeftAction(parent), "back");
+  parent = returnToParentChoice(parent);
+  assert.equal(parent.kind, "lines");
+  if (parent.kind !== "lines") assert.fail("expected lines");
+  assert.deepEqual([...parent.selectedLines], [1]);
+
+  let skipped = createChooserState(lines);
+  skipped = refineLineChoice(skipped, lines, 1);
+  assert.equal(skipped.kind, "chars");
+  assert.equal(skipped.kind === "chars" ? skipped.parent?.kind : "", "lines");
+  assert.equal(returnToParentChoice(skipped).kind, "lines");
 });
