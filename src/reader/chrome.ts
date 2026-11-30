@@ -20,10 +20,17 @@ export function clickSurfaceChrome(current: ReadingChrome): ReadingChrome {
   return current.open ? closeChrome() : { open: true, selection: null, depth: "paragraph" };
 }
 
+function currentPlainParagraph(current: ReadingChrome, selection: ParagraphSelection): ParagraphSelection | null {
+  if (!current.open || current.selection === null || !canSelectParagraphText(current.selection) || !canSelectParagraphText(selection)) return null;
+  if (current.selection.field !== selection.field || current.selection.paragraph.start !== selection.paragraph.start || current.selection.paragraph.end !== selection.paragraph.end) return null;
+  return current.selection;
+}
+
 export function enterSplitChrome(current: ReadingChrome, selection: ParagraphSelection): ReadingChrome {
-  if (!canSelectParagraphText(selection)) return current;
-  if (current.open && current.depth === "split" && sameSelection(current, selection)) return current;
-  return { open: true, selection, depth: "split" };
+  const selected = currentPlainParagraph(current, selection);
+  if (!selected) return current;
+  if (current.open && current.depth === "split") return current;
+  return { open: true, selection: selected, depth: "split" };
 }
 
 export function closeChrome(): ReadingChrome {

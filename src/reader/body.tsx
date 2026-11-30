@@ -1,5 +1,5 @@
 import { Fragment, createElement, useEffect, useRef, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent } from "react";
-import { canSelectParagraphText, type ParagraphDepth } from "./chrome.ts";
+import { canSelectParagraphText, enterSplitChrome, type ParagraphDepth, type ReadingChrome } from "./chrome.ts";
 import type { MarkdownNode } from "./explanation-markdown.ts";
 import { VOID_MARKDOWN_TAGS } from "./markdown-elements.ts";
 import type { ReaderField, ReaderParagraph, ResolvedHighlight } from "./data.ts";
@@ -117,13 +117,13 @@ export function ReadingBody({
   }
 
   function gestureSelection(target: EventTarget | null): ParagraphSelection | null {
-    if (!holdParagraph) return null;
+    if (!holdParagraph || !selected) return null;
     const index = targetParagraphIndex(target);
     if (index === null || (target instanceof Element && target.closest("mark[data-hl]"))) return null;
     const selection = holdableSelection(index);
     if (!selection) return null;
-    const alreadySplit = paragraphDepth === "split" && selectedIndex === index && (selected?.highlightId ?? null) === null;
-    return alreadySplit ? null : selection;
+    const current: ReadingChrome = { open: true, selection: selected, depth: paragraphDepth };
+    return enterSplitChrome(current, selection) === current ? null : selection;
   }
 
   function arm(selection: ParagraphSelection, x: number, y: number) {
@@ -198,8 +198,9 @@ export function ReadingBody({
   }
 
   function onContextMenu(event: MouseEvent<HTMLDivElement>) {
+    if (!holdParagraph || !selected || selected.highlightId !== null) return;
     const index = targetParagraphIndex(event.target);
-    if (!holdParagraph || index === null || (event.target instanceof Element && event.target.closest("mark[data-hl]"))) return;
+    if (index === null || index !== selectedIndex || (event.target instanceof Element && event.target.closest("mark[data-hl]"))) return;
     if (holdableSelection(index)) event.preventDefault();
   }
 
