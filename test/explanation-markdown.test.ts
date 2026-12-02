@@ -28,3 +28,18 @@ test("renderMarkdown safely renders void elements such as hr, br, and img", () =
   assert.match(html, /<hr\/>/);
   assert.match(html, /<img src="https:\/\/example\.com\/a\.png" alt="图片"\/>/);
 });
+
+test("asterisk emphasis closes after punctuation when immediately followed by text", () => {
+  for (const allowImages of [false, true]) {
+    const html = (input: string) => renderToStaticMarkup(createElement("div", null, renderMarkdown(explanationMarkdown(input, allowImages))));
+    assert.equal(html("1.   **厘清问题。**智能体会在受影响的系统中运行。"), "<div><ol><li><strong>厘清问题。</strong>智能体会在受影响的系统中运行。</li></ol></div>");
+    assert.equal(html("**教程：**通过"), "<div><p><strong>教程：</strong>通过</p></div>");
+    assert.equal(html("**Ground the problem.**The agent"), "<div><p><strong>Ground the problem.</strong>The agent</p></div>");
+    assert.equal(html("**Tutorial:**Learning"), "<div><p><strong>Tutorial:</strong>Learning</p></div>");
+    assert.equal(html("***label.***Next"), "<div><p><em><strong>label.</strong></em>Next</p></div>");
+    assert.equal(html("** 厘清问题。**智能体"), "<div><p>** 厘清问题。**智能体</p></div>");
+    assert.equal(html("**说明：从较高层面"), "<div><p>**说明：从较高层面</p></div>");
+    assert.equal(html("_a._b"), "<div><p>_a._b</p></div>");
+    assert.equal(html("2*(3+4)*5"), "<div><p>2*(3+4)*5</p></div>");
+  }
+});

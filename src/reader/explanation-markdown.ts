@@ -1,8 +1,38 @@
 import MarkdownIt from "markdown-it";
 
 export type MarkdownNode = { type: "text"; text: string } | { type: "element"; tag: string; children: MarkdownNode[]; href?: string; src?: string; alt?: string; start?: number };
-const parser = new MarkdownIt({ html: false, linkify: false }).disable("image");
-const bodyParser = new MarkdownIt({ html: false, linkify: false });
+function codePointBefore(source: string, index: number): number {
+  const previous = source.charCodeAt(index - 1);
+  if (index >= 2 && (previous & 0xfc00) === 0xdc00) {
+    const high = source.charCodeAt(index - 2);
+    if ((high & 0xfc00) === 0xd800) return ((high - 0xd800) << 10) + (previous - 0xdc00) + 0x10000;
+  }
+  return previous;
+}
+
+function createMarkdownParser(allowImages: boolean) {
+  const md = new MarkdownIt({ html: false, linkify: false });
+  if (!allowImages) md.disable("image");
+  const BaseState = md.inline.State;
+  md.inline.State = class extends BaseState {
+    override scanDelims(start: number, canSplitWord: boolean) {
+      const scanned = super.scanDelims(start, canSplitWord);
+      if (scanned.can_close || !canSplitWord || this.src.charCodeAt(start) !== 0x2a || start === 0) return scanned;
+      const after = start + scanned.length;
+      if (after >= this.posMax) return scanned;
+      const last = codePointBefore(this.src, start);
+      const next = this.src.codePointAt(after)!;
+      if (!md.utils.isWhiteSpace(last) && md.utils.isPunctChar(String.fromCodePoint(last)) && !md.utils.isWhiteSpace(next) && !md.utils.isPunctChar(String.fromCodePoint(next))) {
+        return { ...scanned, can_close: true };
+      }
+      return scanned;
+    }
+  };
+  return md;
+}
+
+const parser = createMarkdownParser(false);
+const bodyParser = createMarkdownParser(true);
 type Token = ReturnType<typeof parser.parse>[number];
 const allowedTags = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li", "em", "strong", "s", "a", "table", "thead", "tbody", "tr", "th", "td", "hr", "br"]);
 
