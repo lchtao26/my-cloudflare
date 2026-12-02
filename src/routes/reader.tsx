@@ -1,9 +1,10 @@
-import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import { READ_CATEGORIES, readCategory } from "../reader/data.ts";
-import type { ReaderList } from "../reader/data.ts";
-import { articleQuery, listKey, listQuery, readerSearch, revalidateReader, validateReaderSearch } from "../reader/queries.ts";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { READ_CATEGORIES, readCategory, type ReaderHighlight, type ReaderList } from "../reader/data.ts";
+import { ReaderDialog } from "../reader/dialog.tsx";
+import { PinForm } from "../reader/pin-dialog.tsx";
+import { articleQuery, listKey, listQuery, performAction, ReaderError, readerSearch, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader, validateReaderSearch } from "../reader/queries.ts";
 import { LoadingStatus } from "../reader/loading.tsx";
 import { usePullToRefresh } from "../reader/pull-to-refresh.ts";
 import { useReaderScroll } from "../reader/reading.ts";
@@ -93,6 +94,58 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
     observer.observe(target);
     return () => observer.disconnect();
   }, [query.hasNextPage, query.isFetching, query.isFetchNextPageError, query.fetchNextPage]);
+  const [deleteTarget, setDeleteTarget] = useState<ReaderHighlight | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [pinPrompt, setPinPrompt] = useState<ReaderHighlight | null>(null);
+  const [pinError, setPinError] = useState<string | undefined>(undefined);
+  const deleteMutation = useMutation({
+    mutationFn: ({ item, pin }: { item: ReaderHighlight; pin?: string }) => performAction(item.code, { type: "delete", data: { action: "delete", id: item.id } }, pin),
+  });
+
+  function openDeleteConfirm(item: ReaderHighlight) {
+    if (deleteMutation.isPending) return;
+    setDeleteError(null);
+    setPinPrompt(null);
+    setPinError(undefined);
+    setDeleteTarget(item);
+  }
+
+  function closeDeleteDialogs() {
+    setDeleteTarget(null);
+    setDeleteError(null);
+    setPinPrompt(null);
+    setPinError(undefined);
+  }
+
+  function confirmDelete(item: ReaderHighlight, pin?: string) {
+    if (deleteMutation.isPending) return;
+    setDeleteError(null);
+    deleteMutation.mutate(
+      { item, pin },
+      {
+        async onSuccess() {
+          setPinPrompt(null);
+          setPinError(undefined);
+          setDeleteTarget(null);
+          setDeleteError(null);
+          await removeHighlightFromListCaches(queryClient, item.id, item.code);
+        },
+        onError(error) {
+          reconcileArticleOnError(queryClient, item.code, { type: "delete", data: { action: "delete", id: item.id } }, error);
+          if (error instanceof ReaderError && error.requiresPin) {
+            setPinPrompt(item);
+            setPinError(error.message === "请输入 6 位密码。" ? "" : error.message);
+          } else {
+            setPinPrompt(null);
+            setPinError(undefined);
+            setDeleteTarget(item);
+            setDeleteError(error instanceof Error && error.message ? error.message : "操作失败，请稍后重试。");
+          }
+        },
+      },
+    );
+  }
+
   const search = readerSearch(category, currentPage);
 
   return (
@@ -180,6 +233,21 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
                       <>
                         {item.quote}
                         {meta}
+                        <div className="highlight-orphan-actions">
+                          {article && (
+                            <>
+                              <Link className="other-link" to="/r/$code" params={{ code: item.code }} search={itemSearch} state={{ readerListPage: page }}>
+                                打开文章
+                              </Link>
+                              <Link className="other-link" to="/r/$code" params={{ code: item.code }} search={{ ...itemSearch, relocate: item.id }} state={{ readerListPage: page }}>
+                                重新定位
+                              </Link>
+                            </>
+                          )}
+                          <button type="button" className="other-link" onClick={() => openDeleteConfirm(item)}>
+                            删除
+                          </button>
+                        </div>
                       </>
                     )}
                   </li>
@@ -204,6 +272,26 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
           )}
         </div>
       </main>
+      {deleteTarget && !pinPrompt && (
+        <ReaderDialog id="highlight-delete-dialog" label="删除划线" dismiss={closeDeleteDialogs}>
+          <p className="highlight-delete-title">删除这条划线？</p>
+          <p className="highlight-delete-quote">{deleteTarget.quote}</p>
+          {deleteError && <p role="alert">{deleteError}</p>}
+          <div className="dialog-actions">
+            <button type="button" disabled={deleteMutation.isPending} onClick={closeDeleteDialogs}>
+              取消
+            </button>
+            <button type="button" disabled={deleteMutation.isPending} onClick={() => confirmDelete(deleteTarget)}>
+              确认删除
+            </button>
+          </div>
+        </ReaderDialog>
+      )}
+      {pinPrompt && (
+        <ReaderDialog id="favorite-dialog" label="删除验证" dismiss={closeDeleteDialogs}>
+          <PinForm pending={deleteMutation.isPending} error={pinError} submit={pin => confirmDelete(pinPrompt, pin)} cancel={closeDeleteDialogs} />
+        </ReaderDialog>
+      )}
     </div>
   );
 }

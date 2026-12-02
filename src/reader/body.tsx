@@ -84,6 +84,7 @@ export function ReadingBody({
   select,
   paragraphDepth = "paragraph",
   holdParagraph,
+  ignoreMarks = false,
 }: {
   id?: string;
   field: ReaderField;
@@ -95,6 +96,7 @@ export function ReadingBody({
   select?: (selection: ParagraphSelection) => void;
   paragraphDepth?: ParagraphDepth;
   holdParagraph?: (selection: ParagraphSelection) => void;
+  ignoreMarks?: boolean;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const pressRef = useRef<PressHandle | null>(null);
@@ -119,7 +121,7 @@ export function ReadingBody({
   function gestureSelection(target: EventTarget | null): ParagraphSelection | null {
     if (!holdParagraph || !selected) return null;
     const index = targetParagraphIndex(target);
-    if (index === null || (target instanceof Element && target.closest("mark[data-hl]"))) return null;
+    if (index === null || (!ignoreMarks && target instanceof Element && target.closest("mark[data-hl]"))) return null;
     const selection = holdableSelection(index);
     if (!selection) return null;
     const current: ReadingChrome = { open: true, selection: selected, depth: paragraphDepth };
@@ -163,7 +165,7 @@ export function ReadingBody({
     if (index === null) return;
     const paragraph = paragraphs[index];
     if (!paragraph) return;
-    const highlightId = event.target instanceof Element ? (event.target.closest("mark[data-hl]")?.getAttribute("data-hl") ?? null) : null;
+    const highlightId = !ignoreMarks && event.target instanceof Element ? (event.target.closest("mark[data-hl]")?.getAttribute("data-hl") ?? null) : null;
     event.stopPropagation();
     select({ field, paragraph, highlightId });
   }
@@ -200,7 +202,7 @@ export function ReadingBody({
   function onContextMenu(event: MouseEvent<HTMLDivElement>) {
     if (!holdParagraph || !selected || selected.highlightId !== null) return;
     const index = targetParagraphIndex(event.target);
-    if (index === null || index !== selectedIndex || (event.target instanceof Element && event.target.closest("mark[data-hl]"))) return;
+    if (index === null || index !== selectedIndex || (!ignoreMarks && event.target instanceof Element && event.target.closest("mark[data-hl]"))) return;
     if (holdableSelection(index)) event.preventDefault();
   }
 

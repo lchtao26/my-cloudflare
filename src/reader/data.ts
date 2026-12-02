@@ -22,11 +22,19 @@ export type ReaderItem = {
   author: string;
 };
 
-type ReaderHighlight = {
+export type ReaderHighlight = {
   id: string;
+  code: string;
+  field: ReaderField;
   quote: string;
   article: ReaderItem | null;
   located: boolean;
+};
+
+export type UnlocatedHighlight = {
+  id: string;
+  field: ReaderField;
+  quote: string;
 };
 
 export type ReaderList = { kind: "articles"; items: ReaderItem[]; hasMore: boolean } | { kind: "highlights"; items: ReaderHighlight[]; hasMore: boolean; available: boolean };
@@ -63,6 +71,7 @@ export type ReaderArticle = {
     notionUrl: string;
     highlightsEnabled: boolean;
     highlights: ResolvedHighlight[];
+    unlocatedHighlights: UnlocatedHighlight[];
   };
 };
 

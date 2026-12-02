@@ -902,9 +902,9 @@ test("reading API applies category filters without loading article neighbors", a
         hasMore: false,
         available: true,
         items: [
-          { id: "a", quote: "", located: true, article: { ...item, code } },
-          { id: "b", quote: "", located: true, article: { ...item, code } },
-          { id: "c", quote: "", located: true, article: { ...item, code: nextCode } },
+          { id: "a", code, field: "translation", quote: "", located: true, article: { ...item, code } },
+          { id: "b", code, field: "translation", quote: "", located: true, article: { ...item, code } },
+          { id: "c", code: nextCode, field: "translation", quote: "", located: true, article: { ...item, code: nextCode } },
         ],
       },
       code,

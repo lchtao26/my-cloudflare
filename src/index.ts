@@ -7,7 +7,7 @@ import { addInstapaper, instapaperFeed } from "./reader/instapaper.ts";
 import { favoriteRequest, type FavoriteBindings } from "./reader/favorite.ts";
 import { explanationMarkdown } from "./reader/explanation-markdown.ts";
 import { EINK_STYLE } from "./reader/style.ts";
-import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderItem, type ReaderList, type ReaderParagraph, type ReaderSearchResult, type ResolvedHighlight } from "./reader/data.ts";
+import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderItem, type ReaderList, type ReaderParagraph, type ReaderSearchResult, type ResolvedHighlight, type UnlocatedHighlight } from "./reader/data.ts";
 
 const NOTION_VERSION = "2026-03-11";
 const FEED_TITLE = "书籍推荐";
@@ -1039,8 +1039,9 @@ const worker = {
         env,
         code,
         async (_desired, data) => {
-          if (data.get("action") === "verify") return { verified: true };
-          if (data.get("action") === "delete") {
+          const action = data.get("action") || "";
+          if (action === "verify") return { verified: true };
+          if (action === "delete") {
             const highlightId = data.get("id") || "";
             if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(highlightId)) throw highlightError("划线无效。", 400);
             try {
@@ -1051,11 +1052,15 @@ const worker = {
               throw highlightError("取消划线失败，请稍后再试。", 502);
             }
           }
+          const relocating = action === "relocate";
+          const relocateId = relocating ? data.get("id") || "" : "";
+          if (relocating && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(relocateId)) throw highlightError("划线无效。", 400);
           const field = data.get("field") || "";
-          const explaining = data.get("action") === "explain";
-          const matchingOriginal = data.get("action") === "original";
+          const explaining = action === "explain";
+          const matchingOriginal = action === "original";
           if (!/^(original|translation|terms)$/.test(field)) throw highlightError("选区无效。", 400);
           const ranges = highlightRanges(data);
+          if (relocating && ranges.length !== 1) throw highlightError("重新定位仅支持单个连续选区。", 400);
           const { start } = ranges[0]!;
           if (!env.NOTION_TOKEN || !env.NOTION_EXCERPTS_DATA_SOURCE_ID) throw highlightError("文章服务未配置。", 503);
           const excerpt = await fetchExcerptByShortId({ NOTION_TOKEN: env.NOTION_TOKEN, NOTION_DATA_SOURCE_ID: env.NOTION_EXCERPTS_DATA_SOURCE_ID }, id);
@@ -1063,6 +1068,27 @@ const worker = {
           const text = bodyText(excerpt, field);
           if (text === null) throw highlightError("划线内容不存在。", 400);
           if (ranges.some(range => text.slice(range.start, range.end) !== canonicalText(range.quote))) throw highlightError("正文已更新，请刷新后重试。", 409);
+          if (relocating) {
+            const range = ranges[0]!;
+            const hash = await hashText(text);
+            const quote = Array.from(range.quote).length <= 1500 ? range.quote : canonicalText(range.quote);
+            const prefix = text.slice(Math.max(0, range.start - 32), range.start);
+            const suffix = text.slice(range.end, range.end + 32);
+            try {
+              const duplicate = await db.prepare(`SELECT id FROM highlights WHERE excerpt_number=?1 AND excerpt_page_id=?2 AND field=?3 AND start=?4 AND "end"=?5 AND body_hash=?6 AND id!=?7 LIMIT 1`).bind(id, excerpt.id, field, range.start, range.end, hash, relocateId).first<{ id: string }>();
+              if (duplicate) throw highlightError("该位置已有相同划线，请直接删除旧划线。", 409);
+              const result = await db.prepare(`UPDATE highlights SET excerpt_page_id=?1, field=?2, start=?3, "end"=?4, quote=?5, prefix=?6, suffix=?7, body_hash=?8 WHERE id=?9 AND excerpt_number=?10`).bind(excerpt.id, field, range.start, range.end, quote, prefix, suffix, hash, relocateId, id).run();
+              if ((result.meta?.changes ?? 0) === 0) throw highlightError("未找到要更新的划线。", 404);
+            } catch (error) {
+              if (error instanceof Response) throw error;
+              if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message)) {
+                throw highlightError("该位置已有相同划线，请直接删除旧划线。", 409);
+              }
+              throw highlightError("更新划线失败，请稍后再试。", 502);
+            }
+            const highlight: ResolvedHighlight = { id: relocateId, field, start: range.start, end: range.end };
+            return { highlight, highlights: [highlight] };
+          }
           if (explaining) {
             if (!env.AI302_API_KEY) throw highlightError("解释服务未配置，请设置 AI302_API_KEY。", 503);
             const highlights = data.get("save") === "1" ? await saveHighlights(db, id, excerpt.id, field, text, ranges) : undefined;
@@ -1347,6 +1373,8 @@ const worker = {
         // Cache misses too, so probing unused codes does not reach Notion on every request.
         if (!excerpt) return readerApi ? highlightError("未找到文章。", 404) : new Response("Not found", { status: 404, headers: { "Cache-Control": "public, max-age=300" } });
         const highlights = showNavigation ? await resolveHighlights(excerpt, highlightRows) : [];
+        const resolvedIds = new Set(highlights.map(mark => mark.id));
+        const unlocatedHighlights: UnlocatedHighlight[] = showNavigation ? highlightRows.filter(row => !resolvedIds.has(row.id)).map(row => ({ id: row.id, field: row.field, quote: row.quote })) : [];
         const paragraphs = (text: string) => readerParagraphs(text, excerpt.id, READ_ASSET_PREFIX);
         return readerResponse(
           {
@@ -1368,6 +1396,7 @@ const worker = {
                   notionUrl: excerpt.link,
                   highlightsEnabled: Boolean(env.HIGHLIGHTS_DB),
                   highlights,
+                  unlocatedHighlights,
                 }
               : null,
           },
@@ -1394,7 +1423,7 @@ const worker = {
             available: Boolean(env.HIGHLIGHTS_DB),
             items: rows.map(row => {
               const excerpt = excerpts.get(row.excerpt_number);
-              return { id: row.id, quote: row.quote, located: resolved.has(row.id), article: excerpt ? readerItem(excerpt) : null };
+              return { id: row.id, code: shareCode(row.excerpt_number), field: row.field, quote: row.quote, located: resolved.has(row.id), article: excerpt ? readerItem(excerpt) : null };
             }),
           },
           request.method,

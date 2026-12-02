@@ -22,7 +22,7 @@ import {
 import { beginPress, installReleaseGuard, type PressHandle } from "./press-hold.ts";
 import { tokenizeGraphemes, type TokenRange } from "./tokenize.ts";
 
-type ParagraphAction = (type: "highlight" | "delete" | "explain" | "original", ranges?: TokenRange[], scope?: OriginalMatchScope) => void;
+type ParagraphAction = (type: "highlight" | "relocate" | "delete" | "explain" | "original", ranges?: TokenRange[], scope?: OriginalMatchScope) => void;
 type ChoiceMode = "lines" | "sentences";
 
 function previewLabel(kind: ChooserState["kind"]) {
@@ -31,7 +31,7 @@ function previewLabel(kind: ChooserState["kind"]) {
   return "选择文字";
 }
 
-function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act }: { selected: ParagraphSelection; showOriginalButton: boolean; pending: boolean; dismiss: () => void; act: ParagraphAction }) {
+function ParagraphChooser({ selected, showOriginalButton, relocating, pending, dismiss, act }: { selected: ParagraphSelection; showOriginalButton: boolean; relocating: boolean; pending: boolean; dismiss: () => void; act: ParagraphAction }) {
   const lines = useMemo(() => resolveParagraphLines(selected.paragraph), [selected.paragraph]);
   const lineSentenceCounts = useMemo(() => lines.map(line => resolveLineSentences(line).length), [lines]);
   const [chooser, setChooser] = useState<ChooserState>(() => createChooserState(lines));
@@ -46,9 +46,10 @@ function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act 
   const charTokens = useMemo(() => (activeTarget ? tokenizeGraphemes(activeTarget.quote, activeTarget.start) : []), [activeTarget]);
   const selectableCharCount = useMemo(() => charTokens.reduce((count, token) => count + (token.kind === "token" ? 1 : 0), 0), [charTokens]);
   const submit = chooserSubmit(chooser, selected.paragraph, lines, charTokens);
-  const submitDisabled = pending || submit.kind === "disabled";
+  const multiRange = relocating && submit.kind === "ranges" && submit.ranges.length > 1;
+  const submitDisabled = pending || submit.kind === "disabled" || multiRange;
   const leftAction = chooserLeftAction(chooser);
-  const showOriginal = showOriginalButton && chooserCanShowOriginal(chooser);
+  const showOriginal = !relocating && showOriginalButton && chooserCanShowOriginal(chooser);
 
   function clearPress() {
     pressRef.current?.cancel();
@@ -143,8 +144,8 @@ function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act 
     }
   }
 
-  function runSubmit(type: "explain" | "highlight" | "original") {
-    if (pending || submit.kind === "disabled") return;
+  function runSubmit(type: "explain" | "highlight" | "relocate" | "original") {
+    if (pending || multiRange || submit.kind === "disabled") return;
     if (submit.kind === "paragraph") act(type);
     else if (type === "original") act("original", submit.ranges, chooserOriginalScope(chooser, submit) ?? undefined);
     else act(type, submit.ranges);
@@ -245,33 +246,80 @@ function ParagraphChooser({ selected, showOriginalButton, pending, dismiss, act 
             关闭
           </button>
         )}
-        {showOriginal && (
-          <button id="body-toggle" type="button" aria-disabled={submitDisabled || undefined} onClick={() => runSubmit("original")}>
-            显示原文
-          </button>
+        {relocating ? (
+          <>
+            {multiRange && (
+              <span className="relocate-hint" role="status">
+                请选择连续内容
+              </span>
+            )}
+            <button id="body-highlight" type="button" aria-disabled={submitDisabled || undefined} onClick={() => runSubmit("relocate")}>
+              更新划线
+            </button>
+          </>
+        ) : (
+          <>
+            {showOriginal && (
+              <button id="body-toggle" type="button" aria-disabled={submitDisabled || undefined} onClick={() => runSubmit("original")}>
+                显示原文
+              </button>
+            )}
+            <button id="body-explain" type="button" aria-disabled={submitDisabled || undefined} onClick={() => runSubmit("explain")}>
+              解释
+            </button>
+            <button id="body-highlight" type="button" aria-disabled={submitDisabled || undefined} onClick={() => runSubmit("highlight")}>
+              划线
+            </button>
+          </>
         )}
-        <button id="body-explain" type="button" aria-disabled={submitDisabled || undefined} onClick={() => runSubmit("explain")}>
-          解释
-        </button>
-        <button id="body-highlight" type="button" aria-disabled={submitDisabled || undefined} onClick={() => runSubmit("highlight")}>
-          划线
-        </button>
       </div>
     </div>
   );
 }
 
-export function ParagraphPanel({ selected, mode, showOriginalButton, pending, enterSplit, dismiss, act }: { selected: ParagraphSelection; mode: ParagraphDepth; showOriginalButton: boolean; pending: boolean; enterSplit: () => void; dismiss: () => void; act: ParagraphAction }) {
-  const marking = selected.highlightId !== null;
+export function ParagraphPanel({ selected, mode, showOriginalButton, relocating = false, pending, enterSplit, dismiss, act }: { selected: ParagraphSelection; mode: ParagraphDepth; showOriginalButton: boolean; relocating?: boolean; pending: boolean; enterSplit: () => void; dismiss: () => void; act: ParagraphAction }) {
+  const marking = !relocating && selected.highlightId !== null;
   if (mode === "split" && !marking && canSelectParagraphText(selected)) {
-    return <ParagraphChooser key={`${selected.field}:${selected.paragraph.start}:${selected.paragraph.end}`} selected={selected} showOriginalButton={showOriginalButton} pending={pending} dismiss={dismiss} act={act} />;
+    return <ParagraphChooser key={`${selected.field}:${selected.paragraph.start}:${selected.paragraph.end}`} selected={selected} showOriginalButton={showOriginalButton} relocating={relocating} pending={pending} dismiss={dismiss} act={act} />;
   }
   const allowSplit = canSelectParagraphText(selected);
 
   return (
     <div id="body-actions" data-mode={marking ? "mark" : "body"}>
       <div id="body-actions-buttons" className="reading-actions-row" role="toolbar" aria-label="段落">
-        {marking ? (
+        {relocating ? (
+          <>
+            <button id="body-close" type="button" onClick={dismiss}>
+              关闭
+            </button>
+            {allowSplit && (
+              <button
+                id="body-split"
+                className="keyboard-only"
+                type="button"
+                onClick={event => {
+                  enterSplit();
+                  if (event.detail === 0) {
+                    requestAnimationFrame(() => document.querySelector<HTMLElement>("#body-actions button.line-item, #body-actions button.token")?.focus({ preventScroll: true }));
+                  }
+                }}
+              >
+                拆分
+              </button>
+            )}
+            <button
+              id="body-highlight"
+              type="button"
+              aria-disabled={pending || !allowSplit || undefined}
+              onClick={() => {
+                if (pending || !allowSplit) return;
+                act("relocate");
+              }}
+            >
+              更新划线
+            </button>
+          </>
+        ) : marking ? (
           <>
             <button
               id="body-explain"

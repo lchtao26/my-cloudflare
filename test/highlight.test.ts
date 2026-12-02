@@ -5,8 +5,8 @@ import test from "node:test";
 import { logger } from "@sentry/core";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import worker, { shareCode } from "../src/index.ts";
-import type { ReaderArticle, ResolvedHighlight } from "../src/reader/data.ts";
-import { articleQuery, ReaderError, reconcileArticleOnError, revalidateReader, updateArticleCache } from "../src/reader/queries.ts";
+import type { ReaderArticle, ReaderList, ResolvedHighlight } from "../src/reader/data.ts";
+import { articleQuery, listKey, ReaderError, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader, updateArticleCache, validateArticleSearch } from "../src/reader/queries.ts";
 
 const origin = "https://example.com",
   code = shareCode(42),
@@ -826,7 +826,7 @@ test("updateArticleCache cancels in-flight inactive prefetches and refetches act
     field: "translation",
     original: [],
     terms: [],
-    actions: { favorite: false, notionUrl: "https://notion.so/test", highlightsEnabled: true, highlights },
+    actions: { favorite: false, notionUrl: "https://notion.so/test", highlightsEnabled: true, highlights, unlocatedHighlights: [] },
   });
 
   const originalFetch = globalThis.fetch;
@@ -1126,4 +1126,269 @@ test("aborting fragment matching is not turned into the whole original paragraph
     env,
   );
   assert.equal(response.status, 499);
+});
+
+test("highlight list returns code and field for located, unlocated, and unavailable-article items, and deleting an unavailable article highlight succeeds", async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const activePage = structuredClone(page);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/data_sources/source/query")) {
+      const body = JSON.parse(String(init?.body || "{}")) as { filter?: { or?: Array<{ unique_id?: { equals?: number } }>; unique_id?: { equals?: number } } };
+      const requestedIds = body.filter?.or ? body.filter.or.map(item => item.unique_id?.equals) : [body.filter?.unique_id?.equals];
+      return Response.json({ results: requestedIds.includes(42) ? [activePage] : [] });
+    }
+    throw new Error(`unexpected fetch ${input}`);
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db };
+  const { csrf, cookie } = await highlightSession(env);
+  const saved = await worker.fetch(new Request(url, { method: "POST", headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, field: "translation", start: "5", end: "7", quote: "重复" }) }), env);
+  assert.equal(saved.status, 200);
+  const locatedId = ((await saved.json()) as { highlight: { id: string } }).highlight.id;
+
+  const unlocatedId = "33333333-3333-4333-8333-333333333333";
+  const unavailableId = "44444444-4444-4444-8444-444444444444";
+  const unavailableNumber = 99;
+  const unavailableCode = shareCode(unavailableNumber);
+  const insert = sql.prepare('INSERT INTO highlights (id,excerpt_number,excerpt_page_id,field,start,"end",quote,prefix,suffix,body_hash,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+  insert.run(unlocatedId, 42, pageId, "original", 0, 4, "Gone", "", "", "stale-hash", "2026-01-02T00:00:00.000Z");
+  insert.run(unavailableId, unavailableNumber, "99999999-9999-4999-8999-999999999999", "translation", 0, 2, "缺失", "", "", "missing-hash", "2026-01-03T00:00:00.000Z");
+
+  const listResponse = await worker.fetch(new Request(`${origin}/api/read?tab=highlights`), env);
+  assert.equal(listResponse.status, 200);
+  const list = await listResponse.json<ReaderList>();
+  assert.equal(list.kind, "highlights");
+  if (list.kind !== "highlights") return;
+
+  const locatedItem = list.items.find(item => item.id === locatedId);
+  assert.equal(locatedItem?.code, code);
+  assert.equal(locatedItem?.field, "translation");
+  assert.equal(locatedItem?.located, true);
+  assert.equal(locatedItem?.article?.code, code);
+
+  const unlocatedItem = list.items.find(item => item.id === unlocatedId);
+  assert.equal(unlocatedItem?.code, code);
+  assert.equal(unlocatedItem?.field, "original");
+  assert.equal(unlocatedItem?.located, false);
+  assert.equal(unlocatedItem?.article?.code, code);
+
+  const unavailableItem = list.items.find(item => item.id === unavailableId);
+  assert.equal(unavailableItem?.code, unavailableCode);
+  assert.equal(unavailableItem?.field, "translation");
+  assert.equal(unavailableItem?.located, false);
+  assert.equal(unavailableItem?.article, null);
+
+  const missingEndpoint = `${origin}/read/highlight/${unavailableCode}`;
+  const opened = await worker.fetch(new Request(missingEndpoint, { headers: { Accept: "application/json", Cookie: cookie } }), env);
+  assert.equal(opened.status, 200);
+  const missingCsrf = ((await opened.json()) as { csrf: string }).csrf;
+  const missingCsrfCookie = opened.headers.get("set-cookie")!.split(";")[0]!;
+  const sessionOnly = cookie.split("; ")[1]!;
+  const deleted = await worker.fetch(
+    new Request(missingEndpoint, {
+      method: "POST",
+      headers: { Origin: origin, Cookie: `${missingCsrfCookie}; ${sessionOnly}`, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ csrf: missingCsrf, action: "delete", id: unavailableId }),
+    }),
+    env,
+  );
+  assert.equal(deleted.status, 200);
+  const deletedBody = (await deleted.json()) as { id: string; deleted: boolean };
+  assert.equal(deletedBody.id, unavailableId);
+  assert.equal(deletedBody.deleted, true);
+  assert.equal((sql.prepare("SELECT count(*) AS n FROM highlights WHERE id=?").get(unavailableId) as { n: number }).n, 0);
+});
+
+test("relocating a highlight updates it in-place, validates errors, and updates unlocatedHighlights", async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const activePage = structuredClone(page);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json({ results: [activePage] })) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db };
+  const opened = await worker.fetch(new Request(url, { headers: { Accept: "application/json" } }), env);
+  const csrfCookie = opened.headers.get("set-cookie")!.split(";")[0]!;
+  const { csrf } = (await opened.json()) as { csrf: string };
+  const verified = await worker.fetch(new Request(url, { method: "POST", headers: { Origin: origin, Cookie: csrfCookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, action: "verify", pin: "012345" }) }), env);
+  const sessionCookie = verified.headers.get("set-cookie")!.split(";")[0]!;
+  const authedCookie = `${csrfCookie}; ${sessionCookie}`;
+
+  function post(body: Record<string, string>, requestOrigin = origin, cookieHeader = authedCookie) {
+    return worker.fetch(
+      new Request(url, {
+        method: "POST",
+        headers: { Origin: requestOrigin, Cookie: cookieHeader, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ csrf, action: "relocate", ...body }),
+      }),
+      env,
+    );
+  }
+
+  const createdAt = "2025-11-11T11:11:11.000Z";
+  const orphanId = "55555555-5555-4555-8555-555555555555";
+  const otherArticleId = "66666666-6666-4666-8666-666666666666";
+  const insert = sql.prepare('INSERT INTO highlights (id,excerpt_number,excerpt_page_id,field,start,"end",quote,prefix,suffix,body_hash,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+  insert.run(orphanId, 42, "old-page-id", "translation", 0, 2, "旧句", "", "", "stale-hash", createdAt);
+  insert.run(otherArticleId, 43, pageId, "translation", 0, 1, "甲", "", "", "stale-hash", createdAt);
+
+  const existingSaved = await worker.fetch(new Request(url, { method: "POST", headers: { Origin: origin, Cookie: authedCookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, field: "translation", start: "0", end: "1", quote: "甲" }) }), env);
+  assert.equal(existingSaved.status, 200);
+
+  const beforeDetail = await (await worker.fetch(new Request(`${origin}/api/r/${code}`), env)).json<ReaderArticle>();
+  assert.deepEqual(beforeDetail.actions?.unlocatedHighlights, [{ id: orphanId, field: "translation", quote: "旧句" }]);
+
+  assert.equal((await post({ id: orphanId, field: "translation", start: "5", end: "7", quote: "重复" }, "https://evil.example", csrfCookie)).status, 403);
+  assert.equal((await post({ csrf: "0".repeat(64), id: orphanId, field: "translation", start: "5", end: "7", quote: "重复" }, origin, csrfCookie)).status, 403);
+  assert.equal((await post({ id: orphanId, field: "translation", start: "5", end: "7", quote: "重复" }, origin, csrfCookie)).status, 401);
+  assert.equal((await post({ id: "bad-id", field: "translation", start: "5", end: "7", quote: "重复" })).status, 400);
+  assert.equal((await post({ id: orphanId, field: "translation", ranges: JSON.stringify(disjointRanges) })).status, 400);
+  assert.equal((await post({ id: orphanId, field: "translation", start: "5", end: "7", quote: "伪造" })).status, 409);
+  assert.equal((await post({ id: orphanId, field: "translation", start: "0", end: "1", quote: "甲" })).status, 409);
+  assert.equal((await post({ id: "77777777-7777-4777-8777-777777777777", field: "translation", start: "5", end: "7", quote: "重复" })).status, 404);
+  assert.equal((await post({ id: otherArticleId, field: "translation", start: "5", end: "7", quote: "重复" })).status, 404);
+
+  const relocated = await post({ id: orphanId, field: "original", ranges: JSON.stringify([{ start: 0, end: 8, quote: "Original" }]) });
+  assert.equal(relocated.status, 200);
+  const relocatedBody = (await relocated.json()) as { highlight: ResolvedHighlight; highlights: ResolvedHighlight[] };
+  assert.deepEqual(relocatedBody.highlight, { id: orphanId, field: "original", start: 0, end: 8 });
+  assert.deepEqual(relocatedBody.highlights, [{ id: orphanId, field: "original", start: 0, end: 8 }]);
+
+  const row = sql.prepare('SELECT id, excerpt_page_id, field, start, "end", quote, prefix, suffix, body_hash, created_at FROM highlights WHERE id=?').get(orphanId) as {
+    id: string;
+    excerpt_page_id: string;
+    field: string;
+    start: number;
+    end: number;
+    quote: string;
+    prefix: string;
+    suffix: string;
+    body_hash: string;
+    created_at: string;
+  };
+  assert.equal(row.id, orphanId);
+  assert.equal(row.excerpt_page_id, pageId);
+  assert.equal(row.field, "original");
+  assert.equal(row.start, 0);
+  assert.equal(row.end, 8);
+  assert.equal(row.quote, "Original");
+  assert.equal(row.prefix, "");
+  assert.equal(row.suffix, "text");
+  assert.notEqual(row.body_hash, "stale-hash");
+  assert.equal(row.created_at, createdAt);
+
+  const retrySame = await post({ id: orphanId, field: "original", start: "0", end: "8", quote: "Original" });
+  assert.equal(retrySame.status, 200);
+  const retryBody = (await retrySame.json()) as { highlight: ResolvedHighlight; highlights: ResolvedHighlight[] };
+  assert.deepEqual(retryBody.highlight, { id: orphanId, field: "original", start: 0, end: 8 });
+  assert.deepEqual(retryBody.highlights, [{ id: orphanId, field: "original", start: 0, end: 8 }]);
+
+  const afterDetail = await (await worker.fetch(new Request(`${origin}/api/r/${code}`), env)).json<ReaderArticle>();
+  assert.deepEqual(afterDetail.actions?.unlocatedHighlights, []);
+  assert.ok(afterDetail.actions?.highlights.some(mark => mark.id === orphanId && mark.field === "original" && mark.start === 0 && mark.end === 8));
+
+  const unlocatedToDelete = "88888888-8888-4888-8888-888888888888";
+  insert.run(unlocatedToDelete, 42, pageId, "translation", 0, 2, "待删", "", "", "stale-hash", createdAt);
+  const withSecondOrphan = await (await worker.fetch(new Request(`${origin}/api/r/${code}`), env)).json<ReaderArticle>();
+  assert.deepEqual(withSecondOrphan.actions?.unlocatedHighlights, [{ id: unlocatedToDelete, field: "translation", quote: "待删" }]);
+  const deletedOrphan = await post({ action: "delete", id: unlocatedToDelete });
+  assert.equal(deletedOrphan.status, 200);
+  const afterDelete = await (await worker.fetch(new Request(`${origin}/api/r/${code}`), env)).json<ReaderArticle>();
+  assert.deepEqual(afterDelete.actions?.unlocatedHighlights, []);
+});
+
+test("validateArticleSearch, removeHighlightFromListCaches, and relocate error reconciliation behave as expected", async t => {
+  const upperId = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE";
+  assert.deepEqual(validateArticleSearch({ tab: "highlights", page: "2", relocate: upperId }), {
+    tab: "highlights",
+    page: 2,
+    relocate: upperId.toLowerCase(),
+  });
+  assert.deepEqual(validateArticleSearch({ tab: "all", relocate: "not-a-uuid" }), {
+    tab: undefined,
+    page: undefined,
+  });
+
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ input: string; cache?: RequestCache }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ input: String(input), cache: init?.cache });
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } } });
+  const targetCode = shareCode(83);
+  const keepId = "11111111-1111-4111-8111-111111111111";
+  const dropId = "22222222-2222-4222-8222-222222222222";
+  const pageData: ReaderList = {
+    kind: "highlights",
+    hasMore: false,
+    available: true,
+    items: [
+      { id: keepId, code: targetCode, field: "translation", quote: "保留", located: true, article: null },
+      { id: dropId, code: targetCode, field: "translation", quote: "删除", located: false, article: null },
+    ],
+  };
+  queryClient.setQueryData([...listKey("highlights"), 1], pageData);
+  queryClient.setQueryData(["reader", "infinite", "highlights", 1], { pages: [pageData], pageParams: [1] });
+  const articleKeyQuery = articleQuery(targetCode, false, "highlights", 1);
+  queryClient.setQueryData<ReaderArticle>(articleKeyQuery.queryKey, {
+    item: { code: targetCode, title: "测试", titleLang: "zh-CN", source: "", author: "" },
+    lang: "zh-CN",
+    originalLang: "en",
+    originalTitle: "",
+    originalUrl: null,
+    publisher: "",
+    chapter: "",
+    date: "",
+    body: [],
+    field: "translation",
+    original: [],
+    terms: [],
+    actions: {
+      favorite: false,
+      notionUrl: "https://notion.so/test",
+      highlightsEnabled: true,
+      highlights: [{ id: keepId, field: "translation", start: 0, end: 2 }],
+      unlocatedHighlights: [{ id: dropId, field: "translation", quote: "删除" }],
+    },
+  });
+
+  await removeHighlightFromListCaches(queryClient, dropId, targetCode);
+
+  const updatedPage = queryClient.getQueryData<ReaderList>([...listKey("highlights"), 1]);
+  assert.equal(updatedPage?.kind, "highlights");
+  if (updatedPage?.kind === "highlights") {
+    assert.deepEqual(
+      updatedPage.items.map(item => item.id),
+      [keepId],
+    );
+  }
+  const updatedInfinite = queryClient.getQueryData<{ pages: ReaderList[]; pageParams: number[] }>(["reader", "infinite", "highlights", 1]);
+  assert.equal(updatedInfinite?.pages[0]?.kind, "highlights");
+  if (updatedInfinite?.pages[0]?.kind === "highlights") {
+    assert.deepEqual(
+      updatedInfinite.pages[0].items.map(item => item.id),
+      [keepId],
+    );
+  }
+  const updatedArticle = queryClient.getQueryData<ReaderArticle>(articleKeyQuery.queryKey);
+  assert.deepEqual(updatedArticle?.actions?.unlocatedHighlights, []);
+  assert.equal(updatedArticle?.actions?.highlights.length, 1);
+
+  const relocateCode = shareCode(84);
+  reconcileArticleOnError(queryClient, relocateCode, { type: "relocate", data: {} }, new ReaderError("更新划线失败，请稍后再试。", 502));
+  const relocateQuery = articleQuery(relocateCode, false, "all", 1);
+  await relocateQuery.queryFn!({ client: undefined as never, queryKey: relocateQuery.queryKey, signal: new AbortController().signal, meta: undefined });
+  assert.match(calls.at(-1)?.input ?? "", new RegExp(`^/api/r/${relocateCode}\\?_=\\d+$`));
+  assert.equal(calls.at(-1)?.cache, "no-store");
 });

@@ -1,6 +1,8 @@
-import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import { queryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderSearchResult, type ResolvedHighlight } from "./data.ts";
 import type { MarkdownNode } from "./explanation-markdown.ts";
+
+const HIGHLIGHT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function readerSearch(category: ReadCategory = "all", page = 1) {
   return {
@@ -11,6 +13,12 @@ export function readerSearch(category: ReadCategory = "all", page = 1) {
 
 export function validateReaderSearch(search: Record<string, unknown>) {
   return readerSearch(readCategory(search.tab ?? search.category), readPage(search.page));
+}
+
+export function validateArticleSearch(search: Record<string, unknown>): { tab: string | undefined; page: number | undefined; relocate?: string } {
+  const base = validateReaderSearch(search);
+  const raw = typeof search.relocate === "string" ? search.relocate.trim() : "";
+  return HIGHLIGHT_UUID.test(raw) ? { ...base, relocate: raw.toLowerCase() } : base;
 }
 
 function searchParams(category: ReadCategory, page: number) {
@@ -98,9 +106,38 @@ export async function updateArticleCache(queryClient: QueryClient, code: string,
   void queryClient.invalidateQueries({ queryKey: listKey(listCategory), refetchType: "none" }).then(() => queryClient.invalidateQueries({ queryKey: ["reader", "infinite", listCategory] }));
 }
 
+export async function removeHighlightFromListCaches(queryClient: QueryClient, id: string, code: string) {
+  revalidateReader("highlights");
+  revalidateReader(code);
+  await Promise.all([queryClient.cancelQueries({ queryKey: articleKey(code) }), queryClient.cancelQueries({ queryKey: listKey("highlights") }), queryClient.cancelQueries({ queryKey: ["reader", "infinite", "highlights"] })]);
+  queryClient.setQueriesData<ReaderList>({ queryKey: listKey("highlights") }, current => (current && current.kind === "highlights" ? { ...current, items: current.items.filter(item => item.id !== id) } : current));
+  queryClient.setQueriesData<InfiniteData<ReaderList, number>>({ queryKey: ["reader", "infinite", "highlights"] }, current =>
+    current
+      ? {
+          ...current,
+          pages: current.pages.map(page => (page.kind === "highlights" ? { ...page, items: page.items.filter(item => item.id !== id) } : page)),
+        }
+      : current,
+  );
+  queryClient.setQueriesData<ReaderArticle>({ queryKey: articleKey(code) }, current =>
+    current?.actions
+      ? {
+          ...current,
+          actions: {
+            ...current.actions,
+            highlights: current.actions.highlights.filter(mark => mark.id !== id),
+            unlocatedHighlights: current.actions.unlocatedHighlights.filter(mark => mark.id !== id),
+          },
+        }
+      : current,
+  );
+  void queryClient.invalidateQueries({ queryKey: articleKey(code) });
+  void queryClient.invalidateQueries({ queryKey: listKey("highlights"), refetchType: "none" }).then(() => queryClient.invalidateQueries({ queryKey: ["reader", "infinite", "highlights"] }));
+}
+
 export function reconcileArticleOnError(queryClient: QueryClient, code: string, action: ReaderAction, error: unknown) {
   const clientRejected = error instanceof ReaderError && (error.requiresPin || (error.status >= 400 && error.status < 500));
-  if (clientRejected || !(action.data.save === "1" || action.type === "highlight" || action.type === "delete")) return;
+  if (clientRejected || !(action.data.save === "1" || action.type === "highlight" || action.type === "relocate" || action.type === "delete")) return;
   revalidateReader(code);
   revalidateReader("highlights");
   void queryClient
@@ -214,7 +251,7 @@ type ReaderActionResult = {
 };
 
 export type ReaderAction = {
-  type: "favorite" | "add-later" | "highlight" | "delete" | "explain" | "original";
+  type: "favorite" | "add-later" | "highlight" | "relocate" | "delete" | "explain" | "original";
   data: Record<string, string>;
   quote?: string;
 };

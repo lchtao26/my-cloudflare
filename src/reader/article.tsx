@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type RefCallback } from "react";
 import { renderMarkdown } from "./markdown-elements.ts";
 import { canonicalText } from "./highlight-anchor.ts";
@@ -9,6 +9,7 @@ import { ParagraphPanel } from "./body-actions.tsx";
 import { clickParagraphChrome, clickSurfaceChrome, closeChrome, enterSplitChrome, type ReadingChrome } from "./chrome.ts";
 import { quoteBetween } from "./quote-slice.ts";
 import { ReaderDialog } from "./dialog.tsx";
+import { PinForm } from "./pin-dialog.tsx";
 import { RelatedDialog } from "./related-dialog.tsx";
 import { ArticleMenu } from "./article-menu.tsx";
 import type { OriginalMatchScope } from "./paragraph-lines.ts";
@@ -18,7 +19,7 @@ import { articleQuery, listKey, listQuery, performAction, ReaderError, readerSea
 import { useReaderScroll } from "./reading.ts";
 import { elementIsReadingScrollport } from "./scroll-target.ts";
 
-export function ArticleRoute({ code, category, page, shared }: { code: string; category: ReadCategory; page: number; shared: boolean }) {
+export function ArticleRoute({ code, category, page, shared, relocateId }: { code: string; category: ReadCategory; page: number; shared: boolean; relocateId?: string }) {
   const listPage = useLocation({ select: location => location.state.readerListPage ?? page });
   const query = useQuery(articleQuery(code, shared, category, page));
   if (query.isPending)
@@ -46,7 +47,7 @@ export function ArticleRoute({ code, category, page, shared }: { code: string; c
       </main>
     );
   }
-  return <Article data={query.data} category={category} page={page} listPage={listPage} />;
+  return <Article data={query.data} category={category} page={page} listPage={listPage} relocateId={relocateId} />;
 }
 
 function isModelAction(action: ReaderAction) {
@@ -91,16 +92,18 @@ function useArticleNeighbors(code: string, category: ReadCategory, page: number,
   return { neighbors, navRef: setNav };
 }
 
-function Article({ data, category, page, listPage }: { data: ReaderArticle; category: ReadCategory; page: number; listPage: number }) {
+function Article({ data, category, page, listPage, relocateId }: { data: ReaderArticle; category: ReadCategory; page: number; listPage: number; relocateId?: string }) {
   const { item, actions } = data;
   const { neighbors, navRef } = useArticleNeighbors(item.code, category, page, Boolean(actions));
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const session = useQuery({ ...readSessionQuery(), enabled: Boolean(actions) });
   const signedIn = session.data === true;
   const pathname = useLocation({ select: location => location.pathname });
   const searchStr = useLocation({ select: location => location.searchStr });
   const hash = useLocation({ select: location => location.hash });
   const [relatedOpen, setRelatedOpen] = useState(false);
+  const [relocateDeleteOpen, setRelocateDeleteOpen] = useState(false);
   const [chrome, setChrome] = useState<ReadingChrome>({ open: false });
   const { progress, syncError, remoteProgress, syncToRemote, dismissRemote, gutter, mainRef } = useReaderScroll(actions ? item.code : undefined, true, Boolean(hash), signedIn, () => {
     if (!chrome.open) return false;
@@ -108,9 +111,11 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
     return true;
   });
   const highlights = actions?.highlights ?? [];
+  const unlocatedHighlights = actions?.unlocatedHighlights ?? [];
+  const relocating = relocateId ? (unlocatedHighlights.find(mark => mark.id === relocateId) ?? null) : null;
   const anchoredMark = highlights.find(mark => hash === `hl-${mark.id}`);
   const hasOriginal = data.original.length > 0;
-  const [showOriginal, setShowOriginal] = useState(anchoredMark?.field === "original" && hasOriginal);
+  const [showOriginal, setShowOriginal] = useState((anchoredMark?.field === "original" || relocating?.field === "original") && hasOriginal);
   const [pinPrompt, setPinPrompt] = useState<ReaderAction | null>(null);
   const [resultPanel, setResultPanel] = useState<ReaderAction | null>(null);
   const [failure, setFailure] = useState<{ message: string; retry?: ReaderAction } | null>(null);
@@ -122,6 +127,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
     return () => window.clearTimeout(timer);
   }, [toast]);
   const syncedAnchor = useRef<string | null>(null);
+  const syncedRelocate = useRef<string | null>(null);
   const scrolledAnchor = useRef<string | null>(null);
   const modelAbort = useRef<AbortController | null>(null);
 
@@ -131,6 +137,27 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
       const next = anchoredMark.field === "original" && hasOriginal;
       if (showOriginal !== next) setShowOriginal(next);
     }
+  }
+
+  if (relocating && syncedRelocate.current !== relocating.id) {
+    syncedRelocate.current = relocating.id;
+    if (relocating.field !== "terms") {
+      const next = relocating.field === "original" && hasOriginal;
+      if (showOriginal !== next) setShowOriginal(next);
+    }
+  }
+
+  function exitRelocate(targetHash?: string) {
+    setChrome(closeChrome());
+    setRelocateDeleteOpen(false);
+    void navigate({
+      to: "/r/$code",
+      params: { code: item.code },
+      search: { ...readerSearch(category, page), relocate: undefined },
+      state: { readerListPage: listPage },
+      hash: targetHash,
+      replace: true,
+    });
   }
 
   const setMain = useCallback<RefCallback<HTMLElement>>(
@@ -163,12 +190,35 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
         await updateArticleCache(queryClient, item.code, "favorites", current => (current.actions ? { ...current, actions: { ...current.actions, favorite: Boolean(result.favorite) } } : current));
       }
       if (action.type === "delete") {
+        const deletedId = result.id ?? action.data.id;
         await updateArticleCache(queryClient, item.code, "highlights", current => {
           if (!current.actions) return current;
-          return { ...current, actions: { ...current.actions, highlights: current.actions.highlights.filter(mark => mark.id !== result.id) } };
+          return {
+            ...current,
+            actions: {
+              ...current.actions,
+              highlights: current.actions.highlights.filter(mark => mark.id !== deletedId),
+              unlocatedHighlights: current.actions.unlocatedHighlights.filter(mark => mark.id !== deletedId),
+            },
+          };
         });
       }
-      if (result.highlights?.length) {
+      if (action.type === "relocate" && result.highlight) {
+        const updatedMark = result.highlight;
+        await updateArticleCache(queryClient, item.code, "highlights", current => {
+          if (!current.actions) return current;
+          const updated = current.actions.highlights.filter(mark => mark.id !== updatedMark.id);
+          updated.push(updatedMark);
+          return {
+            ...current,
+            actions: {
+              ...current.actions,
+              highlights: updated,
+              unlocatedHighlights: current.actions.unlocatedHighlights.filter(mark => mark.id !== updatedMark.id),
+            },
+          };
+        });
+      } else if (result.highlights?.length) {
         const savedIds = new Set(result.highlights.map(mark => mark.id));
         await updateArticleCache(queryClient, item.code, "highlights", current => {
           if (!current.actions) return current;
@@ -206,10 +256,23 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
             }
           }
         },
-        onSuccess() {
+        onSuccess(result) {
           setPinPrompt(null);
-          if (action.type === "delete" && hash === `hl-${action.data.id}`) {
-            history.replaceState(history.state, "", location.pathname + location.search);
+          if (action.type === "relocate") {
+            const targetId = result.highlight?.id ?? action.data.id;
+            exitRelocate(targetId ? `hl-${targetId}` : undefined);
+            setToast({ message: "已更新划线" });
+            return;
+          }
+          if (action.type === "delete") {
+            if (relocateId && action.data.id === relocateId) {
+              exitRelocate();
+              setToast({ message: "已删除划线" });
+              return;
+            }
+            if (hash === `hl-${action.data.id}`) {
+              history.replaceState(history.state, "", location.pathname + location.search);
+            }
           }
           if (pin && isModelAction(action)) setResultPanel(action);
         },
@@ -217,13 +280,19 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
     );
   }
 
-  function paragraphAction(type: "highlight" | "delete" | "explain" | "original", ranges?: TokenRange[], scope?: OriginalMatchScope) {
+  function paragraphAction(type: "highlight" | "relocate" | "delete" | "explain" | "original", ranges?: TokenRange[], scope?: OriginalMatchScope) {
     const selected = chrome.open ? chrome.selection : null;
     if (!selected) return;
     if (ranges) {
       const length = ranges.reduce((total, range) => total + range.end - range.start, 0);
       if (!ranges.length || length > 1500) {
         if (length > 1500) setFailure({ message: "最多选择 1500 字。" });
+        return;
+      }
+      if (type === "relocate") {
+        if (!relocating || ranges.length !== 1) return;
+        setChrome(closeChrome());
+        run({ type: "relocate", data: { action: "relocate", id: relocating.id, field: selected.field, ranges: JSON.stringify(ranges) } });
         return;
       }
       setChrome(closeChrome());
@@ -244,6 +313,17 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
       return;
     }
     setChrome(closeChrome());
+    if (type === "relocate") {
+      if (!relocating) return;
+      const { start, end, quote } = selected.paragraph;
+      if (end === start) return;
+      if (end - start > 1500) {
+        setFailure({ message: "段落最多 1500 字。" });
+        return;
+      }
+      run({ type: "relocate", data: { action: "relocate", id: relocating.id, field: selected.field, start: String(start), end: String(end), quote } });
+      return;
+    }
     if (type === "delete") {
       if (selected.highlightId) run({ type, data: { action: "delete", id: selected.highlightId } });
       return;
@@ -380,7 +460,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
   return (
     <div className={["reader-surface reader-article", remoteProgress !== null ? "has-progress-sync" : "", toast ? "has-toast" : ""].filter(Boolean).join(" ")} {...gutter}>
       <title>{item.title}</title>
-      {actions && chrome.open && (
+      {actions && chrome.open && (!relocating || !chrome.selection) && (
         <header className="related-menu-bar">
           <button type="button" className="related-menu-button" aria-label="相关文章" aria-haspopup="dialog" onClick={() => setRelatedOpen(true)}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -405,6 +485,32 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
           }}
         />
       )}
+      {actions && relocating && (
+        <div className="relocate-bar" role="region" aria-label="重新定位划线">
+          <div className="relocate-bar-row">
+            <div className="relocate-bar-copy">
+              <p className="relocate-bar-quote">重新定位：{relocating.quote}</p>
+              <p className="relocate-bar-note">{signedIn ? "点选段落或长按选字，然后点击「更新划线」" : session.isSuccess ? "请先登录后再重新定位" : "正在确认登录状态…"}</p>
+            </div>
+            <div className="relocate-bar-actions">
+              {!signedIn && session.isSuccess && <a href={`/auth?next=${encodeURIComponent(pathname + searchStr + hash)}`}>登录</a>}
+              <button
+                type="button"
+                disabled={mutation.isPending}
+                onClick={() => {
+                  setChrome(closeChrome());
+                  setRelocateDeleteOpen(true);
+                }}
+              >
+                删除
+              </button>
+              <button type="button" disabled={mutation.isPending} onClick={() => exitRelocate()}>
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <main className="reader-scroll" ref={setMain}>
         {syncError && <p role="status">阅读进度暂未同步，请检查网络后继续阅读。</p>}
         <div onClick={actions ? showReadingActions : undefined}>
@@ -427,6 +533,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
               select={canSelectParagraph ? selectParagraph : undefined}
               paragraphDepth={paragraphDepth}
               holdParagraph={canSelectParagraph ? holdParagraph : undefined}
+              ignoreMarks={Boolean(relocating)}
             />
             {hasOriginal && (
               <ReadingBody
@@ -440,6 +547,7 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
                 select={canSelectParagraph ? selectParagraph : undefined}
                 paragraphDepth={paragraphDepth}
                 holdParagraph={canSelectParagraph ? holdParagraph : undefined}
+                ignoreMarks={Boolean(relocating)}
               />
             )}
             <hr />
@@ -475,7 +583,17 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
               <>
                 <hr />
                 <p>名词解释</p>
-                <ReadingBody id="terms-body" field="terms" paragraphs={data.terms} highlights={highlights} selected={selectedParagraph} select={canSelectParagraph ? selectParagraph : undefined} paragraphDepth={paragraphDepth} holdParagraph={canSelectParagraph ? holdParagraph : undefined} />
+                <ReadingBody
+                  id="terms-body"
+                  field="terms"
+                  paragraphs={data.terms}
+                  highlights={highlights}
+                  selected={selectedParagraph}
+                  select={canSelectParagraph ? selectParagraph : undefined}
+                  paragraphDepth={paragraphDepth}
+                  holdParagraph={canSelectParagraph ? holdParagraph : undefined}
+                  ignoreMarks={Boolean(relocating)}
+                />
               </>
             )}
           </article>
@@ -501,10 +619,11 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
           <div className="reading-actions" hidden={!chrome.selection} ref={readingActionsRef}>
             {actions.highlightsEnabled && chrome.selection && (
               <ParagraphPanel
-                key={`${chrome.selection.field}:${chrome.selection.paragraph.start}:${chrome.selection.paragraph.end}:${chrome.selection.highlightId ?? ""}`}
+                key={`${chrome.selection.field}:${chrome.selection.paragraph.start}:${chrome.selection.paragraph.end}:${chrome.selection.highlightId ?? ""}:${relocating?.id ?? ""}`}
                 selected={chrome.selection}
                 mode={chrome.depth}
                 showOriginalButton={hasOriginal && chrome.selection.field === "translation"}
+                relocating={Boolean(relocating)}
                 pending={mutation.isPending}
                 enterSplit={enterSplit}
                 dismiss={() => setChrome(closeChrome())}
@@ -539,6 +658,27 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
       <div className="progress" aria-hidden="true">
         <span className="progress-bar" style={{ width: `${progress * 100}%` }} />
       </div>
+      {relocating && relocateDeleteOpen && (
+        <ReaderDialog id="highlight-delete-dialog" label="删除划线" dismiss={() => setRelocateDeleteOpen(false)}>
+          <p className="highlight-delete-title">删除这条划线？</p>
+          <p className="highlight-delete-quote">{relocating.quote}</p>
+          <div className="dialog-actions">
+            <button type="button" disabled={mutation.isPending} onClick={() => setRelocateDeleteOpen(false)}>
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={mutation.isPending}
+              onClick={() => {
+                setRelocateDeleteOpen(false);
+                run({ type: "delete", data: { action: "delete", id: relocating.id } });
+              }}
+            >
+              确认删除
+            </button>
+          </div>
+        </ReaderDialog>
+      )}
       {pinPrompt && (
         <ReaderDialog id="favorite-dialog" label="收藏验证" dismiss={() => setPinPrompt(null)}>
           <PinForm pending={mutation.isPending} error={mutation.isError && mutation.error instanceof ReaderError && mutation.error.requiresPin ? (mutation.error.message === "请输入 6 位密码。" ? "" : mutation.error.message) : undefined} submit={pin => run(pinPrompt, pin)} cancel={() => setPinPrompt(null)} />
@@ -603,59 +743,6 @@ function Article({ data, category, page, listPage }: { data: ReaderArticle; cate
           </ReaderDialog>
         ))}
     </div>
-  );
-}
-
-function PinForm({ pending, error, submit, cancel }: { pending: boolean; error?: string; submit: (pin: string) => void; cancel: () => void }) {
-  // Remount when the error text changes so the field clears and autoFocus runs again.
-  return <PinFields key={error ?? "ready"} pending={pending} error={error} submit={submit} cancel={cancel} />;
-}
-
-function PinFields({ pending, error, submit, cancel }: { pending: boolean; error?: string; submit: (pin: string) => void; cancel: () => void }) {
-  const [pin, setPin] = useState("");
-  return (
-    <>
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          if (!pending && /^[0-9]{6}$/.test(pin)) submit(pin);
-        }}
-      >
-        <p>
-          <label htmlFor="pin">请输入 6 位密码</label>
-        </p>
-        <div className="pin-wrap pin-enhanced">
-          <input
-            id="pin"
-            name="pin"
-            type="password"
-            autoFocus
-            inputMode="numeric"
-            autoComplete="current-password"
-            maxLength={6}
-            value={pin}
-            disabled={pending}
-            onChange={event => {
-              const value = event.currentTarget.value.replace(/\D/g, "");
-              setPin(value);
-              if (value.length === 6) submit(value);
-            }}
-          />
-          <div className="pin-slots" aria-hidden="true">
-            {Array.from({ length: 6 }, (_, index) => (
-              <span key={index} className={index < pin.length ? "filled" : index === pin.length ? "active" : undefined} />
-            ))}
-          </div>
-        </div>
-        <p id="favorite-error" role="alert">
-          {error}
-        </p>
-        {pending && <p role="status">正在验证…</p>}
-      </form>
-      <button type="button" className="favorite-close" onClick={cancel}>
-        取消
-      </button>
-    </>
   );
 }
 
