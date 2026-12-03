@@ -77,7 +77,7 @@ test("favorites require a valid PIN and CSRF token, then reuse a secure session"
   assert.equal((slots?.match(/<span/g) || []).length, 6);
   assert.doesNotMatch(page.html, /返回文章/);
   assert.match(page.response.headers.get("Content-Security-Policy") || "", new RegExp(`script-src 'nonce-${page.nonce}'`));
-  assert.match(page.html, /tab=weekly&amp;page=2/);
+  assert.match(page.html, /tab=reading&amp;page=2/);
   assert.equal((await worker.fetch(submit(page.csrf, page.token, "012345", "", "https://evil.example"), env)).status, 403);
   assert.equal((await worker.fetch(submit(page.csrf, "0".repeat(64), "012345"), env)).status, 403);
   const wrong = await worker.fetch(submit(page.csrf, page.token, "999999"), env);
@@ -95,7 +95,7 @@ test("favorites require a valid PIN and CSRF token, then reuse a secure session"
   assert.equal(success.status, 200);
   const successHtml = await success.text();
   assert.match(successHtml, /已收藏/);
-  assert.ok(successHtml.includes(`href="/r/${code}?tab=weekly&amp;page=2"`));
+  assert.ok(successHtml.includes(`href="/r/${code}?tab=reading&amp;page=2"`));
   assert.equal(calls.length, 2);
   assert.equal(calls[1]?.init?.method, "PATCH");
   assert.deepEqual(JSON.parse(String(calls[1]?.init?.body)), { properties: { 已收藏: { checkbox: true } } });

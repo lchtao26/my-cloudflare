@@ -693,14 +693,14 @@ test("revalidated article queries bypass both browser and edge caches", async t 
   });
 
   const targetCode = shareCode(77);
-  const query = articleQuery(targetCode, false, "weekly", 1);
+  const query = articleQuery(targetCode, false, "reading", 1);
   await query.queryFn!({ client: undefined as never, queryKey: query.queryKey, signal: new AbortController().signal, meta: undefined });
-  assert.equal(calls[0]?.input, `/api/r/${targetCode}?tab=weekly`);
+  assert.equal(calls[0]?.input, `/api/r/${targetCode}?tab=reading`);
   assert.equal(calls[0]?.cache, undefined);
 
   revalidateReader(targetCode);
   await query.queryFn!({ client: undefined as never, queryKey: query.queryKey, signal: new AbortController().signal, meta: undefined });
-  assert.match(calls[1]?.input ?? "", new RegExp(`^/api/r/${targetCode}\\?tab=weekly&_=\\d+$`));
+  assert.match(calls[1]?.input ?? "", new RegExp(`^/api/r/${targetCode}\\?tab=reading&_=\\d+$`));
   assert.equal(calls[1]?.cache, "no-store");
 });
 
@@ -835,7 +835,7 @@ test("updateArticleCache cancels in-flight inactive prefetches and refetches act
   const pendingResponses: Array<{ resolve: () => void; signal?: AbortSignal | null }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const requestUrl = String(input);
-    if (requestUrl.includes("tab=weekly") && !requestUrl.includes("_=")) {
+    if (requestUrl.includes("tab=reading") && !requestUrl.includes("_=")) {
       const stale = [...serverHighlights];
       return new Promise<Response>(resolve => {
         pendingResponses.push({ resolve: () => resolve(Response.json(articleSnapshot(stale))), signal: init?.signal });
@@ -850,7 +850,7 @@ test("updateArticleCache cancels in-flight inactive prefetches and refetches act
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } } });
   const activeQuery = articleQuery(targetCode, false, "all", 1);
-  const inactiveQuery = articleQuery(targetCode, false, "weekly", 1);
+  const inactiveQuery = articleQuery(targetCode, false, "reading", 1);
 
   queryClient.setQueryData(activeQuery.queryKey, articleSnapshot([]));
   queryClient.setQueryData(inactiveQuery.queryKey, articleSnapshot([]));
@@ -874,7 +874,7 @@ test("updateArticleCache cancels in-flight inactive prefetches and refetches act
   assert.deepEqual(queryClient.getQueryData<ReaderArticle>(activeQuery.queryKey)?.actions?.highlights, [mark]);
   assert.deepEqual(queryClient.getQueryData<ReaderArticle>(inactiveQuery.queryKey)?.actions?.highlights, [mark]);
 
-  const inactivePage2 = articleQuery(targetCode, false, "weekly", 2);
+  const inactivePage2 = articleQuery(targetCode, false, "reading", 2);
   queryClient.setQueryData(inactivePage2.queryKey, articleSnapshot([mark]));
   const deletePrefetch = queryClient.fetchQuery({
     queryKey: inactivePage2.queryKey,

@@ -23,7 +23,7 @@ test("the client restores Chrome 80 APIs and preserves category and page request
         assert.equal(Object.hasOwn(Object.create({ code: "abc123" }), "code"), false);
         const error = new Error("failed");
         assert.deepEqual(new AggregateError([error], "request failed").errors, [error]);
-        assert.equal(new URLSearchParams("tab=weekly&page=2").size, 2);
+        assert.equal(new URLSearchParams("tab=reading&page=2").size, 2);
 
         const { QueryClient } = await import("@tanstack/react-query");
         const { listQuery } = await import(${JSON.stringify(new URL("../src/reader/queries.ts", import.meta.url).href)});
@@ -33,9 +33,9 @@ test("the client restores Chrome 80 APIs and preserves category and page request
           return Response.json({ items: [] });
         };
         const client = new QueryClient();
-        await client.fetchQuery(listQuery("weekly", 2));
+        await client.fetchQuery(listQuery("reading", 2));
         await client.fetchQuery(listQuery("all", 1));
-        assert.deepEqual(requests, ["/api/read?tab=weekly&page=2", "/api/read"]);
+        assert.deepEqual(requests, ["/api/read?tab=reading&page=2", "/api/read"]);
         client.clear();
         console.log("Chrome 80 runtime compatibility passed");
       `,

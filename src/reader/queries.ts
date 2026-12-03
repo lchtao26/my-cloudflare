@@ -1,12 +1,12 @@
 import { queryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
-import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderSearchResult, type ResolvedHighlight } from "./data.ts";
+import { categoryTab, readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderSearchResult, type ResolvedHighlight } from "./data.ts";
 import type { MarkdownNode } from "./explanation-markdown.ts";
 
 const HIGHLIGHT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function readerSearch(category: ReadCategory = "all", page = 1) {
   return {
-    tab: category === "all" ? undefined : category === "favorites" ? "likes" : category,
+    tab: categoryTab(category),
     page: page === 1 ? undefined : page,
   };
 }

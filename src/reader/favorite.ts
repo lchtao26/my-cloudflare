@@ -1,4 +1,5 @@
 import { captureException } from "@sentry/core";
+import { categoryTab, readCategory } from "./data.ts";
 export type FavoriteBindings = {
   FAVORITE_PIN?: string;
   FAVORITE_SESSION_SECRET?: string;
@@ -129,10 +130,10 @@ async function readForm(request: Request, maxBytes = 4096): Promise<URLSearchPar
 export async function favoriteRequest(request: Request, env: FavoriteBindings, code: string, favorite: (desired: boolean, data: URLSearchParams) => Promise<boolean | Record<string, unknown>>, render: DocumentRenderer, options: { maxBytes?: number; errorMessage?: string } = {}): Promise<Response> {
   const url = new URL(request.url);
   const params = new URLSearchParams();
-  const tab = url.searchParams.get("tab");
   const page = url.searchParams.get("page");
   const requested = url.searchParams.get("favorite");
-  if (tab && ["likes", "highlights", "later", "news", "weekly", "bunshun", "novel"].includes(tab)) params.set("tab", tab);
+  const tab = categoryTab(readCategory(url.searchParams.get("tab")));
+  if (tab) params.set("tab", tab);
   if (page && /^[1-9]\d{0,2}$/.test(page) && page !== "1") params.set("page", page);
   const returnQuery = params.size ? `?${params.toString().replaceAll("&", "&amp;")}` : "";
   if (requested === "0" || requested === "1") params.set("favorite", requested);

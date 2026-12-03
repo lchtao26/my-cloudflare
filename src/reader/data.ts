@@ -1,17 +1,21 @@
 export const READ_CATEGORIES = [
   { id: "all", label: "全部" },
-  { id: "weekly", label: "周刊" },
-  { id: "bunshun", label: "文春" },
-  { id: "novel", label: "小说" },
-  { id: "news", label: "IT" },
+  { id: "reading", label: "阅读" },
   { id: "favorites", label: "收藏" },
   { id: "highlights", label: "划线" },
-  { id: "later", label: "稍后阅读" },
 ] as const;
 export type ReadCategory = (typeof READ_CATEGORIES)[number]["id"];
 
 export function readCategory(value: unknown): ReadCategory {
-  return READ_CATEGORIES.find(category => category.id === (value === "likes" ? "favorites" : value))?.id ?? "all";
+  if (value === "likes") return "favorites";
+  if (value === "weekly" || value === "novel") return "reading";
+  return READ_CATEGORIES.find(category => category.id === value)?.id ?? "all";
+}
+
+export function categoryTab(category: ReadCategory): string | undefined {
+  if (category === "all") return undefined;
+  if (category === "favorites") return "likes";
+  return category;
 }
 
 export type ReaderItem = {

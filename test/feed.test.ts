@@ -844,35 +844,33 @@ test("reading API applies category filters without loading article neighbors", a
     NOTION_EXCERPTS_VIEW_ID: "view",
     NOTION_EXCERPTS_FAVORITES_VIEW_ID: "saved-view",
   };
-  for (const [category, marker] of [
-    ["weekly", "bunshun.jp/denshiban/articles/"],
-    ["bunshun", "bunshun.jp/articles/"],
-    ["novel", "epub"],
-    ["news", "news.ycombinator.com"],
-  ]) {
-    const response = await worker.fetch(new Request(`https://example.com/api/read?tab=${category}`), env);
-    assert.equal(response.status, 200);
-    assert.match(JSON.stringify(queries.at(-1)?.filter), new RegExp(marker.replaceAll(".", "\\.")));
-    assert.match(JSON.stringify(queries.at(-1)?.filter), /正文翻译/);
-    if (category === "weekly" || category === "bunshun") {
-      assert.deepEqual(queries.at(-1)?.filter, {
-        and: [
-          viewFilter,
-          {
-            or: [
-              { property: "原文链接", url: { contains: marker } },
-              { property: "备注", rich_text: { contains: marker } },
-            ],
-          },
+  const readingFilter = {
+    and: [
+      viewFilter,
+      {
+        or: [
+          { property: "原文链接", url: { contains: "bunshun.jp/denshiban/articles/" } },
+          { property: "备注", rich_text: { contains: "bunshun.jp/denshiban/articles/" } },
+          { property: "提取来源", select: { equals: "epub" } },
         ],
-      });
-    }
+      },
+    ],
+  };
+  const reading = await worker.fetch(new Request("https://example.com/api/read?tab=reading"), env);
+  assert.equal(reading.status, 200);
+  assert.deepEqual(queries.at(-1)?.filter, readingFilter);
+  for (const category of ["weekly", "novel"]) {
+    const aliased = await worker.fetch(new Request(`https://example.com/api/read?tab=${category}`), env);
+    assert.equal(aliased.status, 200);
+    assert.deepEqual(queries.at(-1)?.filter, readingFilter);
   }
-  const later = await worker.fetch(new Request("https://example.com/api/read?tab=later"), env);
-  assert.equal(later.status, 200);
-  assert.deepEqual(queries.at(-1)?.filter, { property: "提取来源", select: { equals: "稍后阅读" } });
+  for (const category of ["bunshun", "news", "later"]) {
+    const dropped = await worker.fetch(new Request(`https://example.com/api/read?tab=${category}`), env);
+    assert.equal(dropped.status, 200);
+    assert.deepEqual(queries.at(-1)?.filter, viewFilter);
+  }
   const beforeDetails = queries.length;
-  for (const category of ["later", "weekly", "likes"]) {
+  for (const category of ["reading", "likes"]) {
     const detail = await worker.fetch(new Request(`https://example.com/api/r/${code}?tab=${category}`), env);
     const article = await detail.json<import("../src/reader/data.ts").ReaderArticle>();
     assert.equal(detail.headers.get("Cache-Control"), "public, max-age=300, must-revalidate");
@@ -955,15 +953,15 @@ test("reading list API expands pages within its category", async context => {
     [2, 20, true],
     [7, 65, false],
   ] as const) {
-    const response = await worker.fetch(new Request(`https://example.com/api/read?tab=weekly&page=${page}`), env);
+    const response = await worker.fetch(new Request(`https://example.com/api/read?tab=reading&page=${page}`), env);
     const list = await response.json<import("../src/reader/data.ts").ReaderList>();
     assert.equal(list.items.length, count);
     assert.equal(list.hasMore, hasMore);
   }
-  const listed = await (await worker.fetch(new Request("https://example.com/api/read?tab=weekly&page=5"), env)).json<import("../src/reader/data.ts").ReaderList>();
+  const listed = await (await worker.fetch(new Request("https://example.com/api/read?tab=reading&page=5"), env)).json<import("../src/reader/data.ts").ReaderList>();
   const { listNeighborCodes } = await import("../src/reader/data.ts");
   assert.equal(listNeighborCodes(listed, code(40))?.nextCode, code(41));
-  const detail = await worker.fetch(new Request(`https://example.com/api/r/${code(40)}?tab=weekly&page=2`), env);
+  const detail = await worker.fetch(new Request(`https://example.com/api/r/${code(40)}?tab=reading&page=2`), env);
   const article = await detail.json<import("../src/reader/data.ts").ReaderArticle>();
   assert.equal(article.actions && "nextCode" in article.actions, false);
 });

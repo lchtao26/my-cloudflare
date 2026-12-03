@@ -4,7 +4,7 @@ Readers browse categories, load subsequent items, open an article, and return to
 
 ## Sub-features
 
-- `list-categories`: 全部、周刊、文春、小说、IT、收藏、划线、稍后阅读.
+- `list-categories`: 全部、阅读、收藏、划线.
 - `list-pages`: subsequent articles load near the list end; highlights accumulate pages.
 - `list-return`: browser Back preserves list identity and position, including after a long article visit.
 - `list-gutters`: on touch devices, right/left outer whitespace moves down/up with overlapping visible content.
@@ -12,7 +12,7 @@ Readers browse categories, load subsequent items, open an article, and return to
 
 ## How to get to it (user POV)
 
-Open `/reader` or select a category from 阅读分类. Direct category/page URLs such as `/reader?tab=weekly` and `/reader?page=2` are also entry points. 收藏 uses `tab=likes`; 划线 uses `tab=highlights`. Normal details return through browser Back; their footer offers 上一篇/下一篇 only.
+Open `/reader` or select a category from 阅读分类. Direct category/page URLs such as `/reader?tab=reading` and `/reader?page=2` are also entry points. `tab=weekly` and `tab=novel` open 阅读. 收藏 uses `tab=likes`; 划线 uses `tab=highlights`. Normal details return through browser Back; their footer offers 上一篇/下一篇 only.
 
 ## Driving it with Orca
 
@@ -21,7 +21,7 @@ Preconditions:
 - Parent skill doctor passes. At least one category has enough articles for scrolling; pagination needs more than one upstream page. Highlights need auth and saved rows in the isolated local D1.
 - Use a new owned tab. For each entry point, preserve before/after snapshots and action JSON.
 
-- **Browse.** Run `orca goto --page "$VERIFY_PAGE" --url "$VERIFY_BASE/reader" --json`, then `orca snapshot --page "$VERIFY_PAGE" --json`. Click the snapshot ref named 周刊 using `orca click --page "$VERIFY_PAGE" --element <snapshot-ref> --json`. Require the category URL and selected `aria-current=page`; record a visible title. Repeat the other category entries with their actual content preconditions.
+- **Browse.** Run `orca goto --page "$VERIFY_PAGE" --url "$VERIFY_BASE/reader" --json`, then `orca snapshot --page "$VERIFY_PAGE" --json`. Click the snapshot ref named 阅读 using `orca click --page "$VERIFY_PAGE" --element <snapshot-ref> --json`. Require the category URL and selected `aria-current=page`; record a visible title. Repeat the other category entries with their actual content preconditions.
 - **Load more.** Run `orca scroll --page "$VERIFY_PAGE" --direction down --amount 600 --json` until the next page is requested. Record `a.item-link` titles, count, and hrefs before/after. Article data is a cumulative prefix (`page × 10`), and the UI displays the latest response rather than concatenating those overlapping responses. Highlights use separate pages that the UI accumulates. Require earlier article identities to remain without duplication; do not infer item loss from response replacement.
 - **Open and return.** In a scrolled list, record window offset and an item title plus its viewport position with read-only `orca eval`. Click that visible item's fresh ref. Require `/r/` detail and readable body, then `orca back --page "$VERIFY_PAGE" --json`. Wait for settled content; require the same category, item, and viewport position. Repeat with an item loaded from a later page. Avoid clicking a newly prefetched different article by stale ref.
 - **Long visit.** Repeat the preceding journey after more than five minutes in detail. Record timestamps and retain the source list tab/session. A unit clock override is diagnostic only; do not label it an actual long-duration browser run.

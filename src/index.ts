@@ -120,25 +120,14 @@ function pathCodeId(path: string, prefix: string): number | null {
 }
 
 function categoryFilter(category: ReadCategory): object | undefined {
-  if (category === "later") return { property: "提取来源", select: { equals: "稍后阅读" } };
-  if (category === "novel") return { property: "提取来源", select: { equals: "epub" } };
-  if (category === "weekly" || category === "bunshun") {
-    const path = category === "weekly" ? "bunshun.jp/denshiban/articles/" : "bunshun.jp/articles/";
-    return {
-      or: [
-        { property: "原文链接", url: { contains: path } },
-        { property: "备注", rich_text: { contains: path } },
-      ],
-    };
-  }
-  if (category === "news")
-    return {
-      or: [
-        { property: "原文链接", url: { contains: "news.ycombinator.com" } },
-        { property: "备注", rich_text: { starts_with: "HN " } },
-      ],
-    };
-  return undefined;
+  if (category !== "reading") return undefined;
+  return {
+    or: [
+      { property: "原文链接", url: { contains: "bunshun.jp/denshiban/articles/" } },
+      { property: "备注", rich_text: { contains: "bunshun.jp/denshiban/articles/" } },
+      { property: "提取来源", select: { equals: "epub" } },
+    ],
+  };
 }
 
 type RichText = { plain_text?: string; text?: { content?: string } };
@@ -814,8 +803,7 @@ async function fetchExcerptPages(env: ConfiguredBindings, viewId: string, catego
   if (!dataSourceId) throw new Error("Notion view is missing a data source");
 
   const pages: NotionPage[] = [];
-  // The read-later category includes entries outside the RSS view's filters.
-  const viewFilter = category === "later" ? undefined : viewQueryFilter(view);
+  const viewFilter = viewQueryFilter(view);
   const selectedFilter = categoryFilter(category);
   const filter = viewFilter && selectedFilter ? { and: [...("and" in viewFilter && Array.isArray(viewFilter.and) ? viewFilter.and : [viewFilter]), selectedFilter] } : (viewFilter ?? selectedFilter);
   let cursor: string | null | undefined;

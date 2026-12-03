@@ -12,7 +12,7 @@ Authorization enables favorites and private paragraph/progress tools. Favorites 
 
 ## How to get to it (user POV)
 
-Use the list's 登录 link or `/auth?next=/reader`; logout through `/logout`, which returns to `/reader`. Open article chrome and 文章操作 for 收藏. 收藏 and 稍后阅读 are category links; 稍后阅读 independently lists Notion records with 提取来源=稍后阅读, not live Instapaper results. The remote-progress prompt appears on a normal article when another authorized session has progressed farther.
+Use the list's 登录 link or `/auth?next=/reader`; logout through `/logout`, which returns to `/reader`. Open article chrome and 文章操作 for 收藏. 收藏 is a category link. The remote-progress prompt appears on a normal article when another authorized session has progressed farther.
 
 ## Driving it with Orca
 
@@ -25,7 +25,7 @@ Preconditions:
 - **Login.** Navigate through 登录, snapshot empty `#pin`, and use Orca `fill --element <fresh-ref> --value-stdin` with the secret read by a local subprocess. Six digits should auto-submit once. Require `/reader` or the requested valid `/r/{code}` URL and a read-only `/api/session` result of true in that browser. Discard the raw fill output; save only action success, destination, and session boolean. `/read` is not a supported `next` destination.
 - **Logout.** Navigate `/logout` as a user navigation; require `/reader` and session false. Reopen a public article and confirm it remains readable.
 - **Favorites.** Open permitted article chrome → 文章操作 → 收藏, then enter 收藏 and reopen the saved item. Inspect Notion 已收藏 independently. Restore the exact original value and prove restoration with a fresh read; do not assume every seed began unstarred. Without that prerequisite, record the menu/route and leave success unproved.
-- **Later.** Current article menu does not offer 加入待读. The API requires Instapaper credentials and adds a bookmark; any subsequent Notion ingestion is external to this app. Capture missing configuration as unreachable, without claiming immediate appearance in 稍后阅读 or changing a Notion property. Successful bookmark creation needs a separately authorized restorable sandbox.
+- **Later.** Current article menu does not offer 加入待读. The API requires Instapaper credentials and adds a bookmark; any subsequent Notion ingestion is external to this app. Capture missing configuration as unreachable, without claiming the bookmark appears in the reader list or changing a Notion property. Successful bookmark creation needs a separately authorized restorable sandbox.
 - **Progress.** In session A scroll farther and wait for the save; inspect local D1 `reading_progress`. In session B stay behind and open the same article. Require an offer without an automatic jump. Test 忽略, then a new farther position and 同步. Confirm rereading backward never reduces stored remote progress.
 
 ## Gotchas
