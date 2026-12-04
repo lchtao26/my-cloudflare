@@ -8,6 +8,26 @@ import { favoriteRequest, type FavoriteBindings } from "./reader/favorite.ts";
 import { explanationMarkdown } from "./reader/explanation-markdown.ts";
 import { EINK_STYLE } from "./reader/style.ts";
 import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderItem, type ReaderList, type ReaderParagraph, type ReaderSearchResult, type ResolvedHighlight, type UnlocatedHighlight } from "./reader/data.ts";
+import {
+  decodeOpenApiCursor,
+  encodeOpenApiCursor,
+  isValidNotionCursor,
+  OPEN_API_FAVORITES_PATH,
+  OPEN_API_FAVORITES_TAG,
+  OPEN_API_HIGHLIGHTS_PATH,
+  OPEN_API_HIGHLIGHTS_TAG,
+  openApiCanonicalRedirect,
+  openApiError,
+  openApiJsonResponse,
+  parseOpenApiRequest,
+  purgeOpenApiCache,
+  resolvePublicOrigin,
+  type HighlightsCursorPayload,
+  type OpenApiCacheContext,
+  type PublicArticleSummary,
+  type PublicFavoriteItem,
+  type PublicHighlightItem,
+} from "./reader/open-api.ts";
 
 const NOTION_VERSION = "2026-03-11";
 const FEED_TITLE = "书籍推荐";
@@ -163,6 +183,7 @@ type WorkerBindings = FavoriteBindings & {
   NOTION_EXCERPTS_DATA_SOURCE_ID?: string;
   NOTION_EXCERPTS_VIEW_ID?: string;
   NOTION_EXCERPTS_FAVORITES_VIEW_ID?: string;
+  PUBLIC_ORIGIN?: string;
 };
 
 type ConfiguredBindings = {
@@ -216,6 +237,7 @@ type Excerpt = {
   publishedDate: string;
   link: string;
   pubDate: Date | null;
+  updatedAt: string | null;
   /** Obfuscated Notion ID number used in detail and share URLs. */
   code: string;
   favorite?: boolean;
@@ -381,6 +403,7 @@ export function excerptFromPage(page: NotionPage): Excerpt | null {
   const originalLink = properties?.["原文链接"];
   const published = properties?.["发布日期"];
   const date = new Date(page.created_time ?? page.last_edited_time ?? "");
+  const edited = page.last_edited_time ? new Date(page.last_edited_time) : null;
   return {
     id: page.id,
     title: translatedTitle || originalTitle || "无标题",
@@ -400,6 +423,7 @@ export function excerptFromPage(page: NotionPage): Excerpt | null {
     publishedDate: published?.type === "date" ? (published.date?.start?.slice(0, 10) ?? "") : "",
     link,
     pubDate: Number.isNaN(date.getTime()) ? null : date,
+    updatedAt: edited && !Number.isNaN(edited.getTime()) ? edited.toISOString() : null,
     code: shareCode(shortId),
     favorite: properties?.["已收藏"]?.type === "checkbox" && properties["已收藏"]?.checkbox === true,
   };
@@ -937,6 +961,142 @@ function readerItem(excerpt: Excerpt): ReaderItem {
   };
 }
 
+function publicArticleSummary(excerpt: Excerpt, origin: string): PublicArticleSummary {
+  return {
+    code: excerpt.code,
+    title: formatText(excerpt.title),
+    titleLang: excerpt.titleLang,
+    originalTitle: formatText(excerpt.originalTitle),
+    originalLang: excerpt.originalLang,
+    source: formatText(excerpt.sourceTitle),
+    author: formatText(excerpt.author),
+    publisher: formatText(excerpt.publisher),
+    chapter: formatText(excerpt.chapter),
+    publishedDate: excerpt.publishedDate || null,
+    originalUrl: excerpt.originalUrl,
+    shareUrl: new URL(`${SHORT_SHARE_PREFIX}/${excerpt.code}`, origin).toString(),
+  };
+}
+
+function publicFavoriteItem(excerpt: Excerpt, origin: string): PublicFavoriteItem {
+  return {
+    ...publicArticleSummary(excerpt, origin),
+    updatedAt: excerpt.updatedAt,
+  };
+}
+
+type PublicHighlightRow = {
+  id: string;
+  excerpt_number: number;
+  field: "original" | "translation" | "terms";
+  quote: string;
+  created_at: string;
+};
+
+function isFavoriteCheckboxClause(clause: unknown): boolean {
+  if (!clause || typeof clause !== "object" || Array.isArray(clause)) return false;
+  const record = clause as { property?: unknown; checkbox?: { equals?: unknown } };
+  return record.property === "已收藏" && record.checkbox?.equals === true;
+}
+
+function favoritesPublicFilter(view: NotionView): object {
+  const guard = { property: "已收藏", checkbox: { equals: true } };
+  const viewFilter = viewQueryFilter(view);
+  if (!viewFilter) return guard;
+  if (isFavoriteCheckboxClause(viewFilter)) return viewFilter;
+  if ("and" in viewFilter && Array.isArray(viewFilter.and)) {
+    return viewFilter.and.some(isFavoriteCheckboxClause) ? viewFilter : { and: [...viewFilter.and, guard] };
+  }
+  return { and: [viewFilter, guard] };
+}
+
+async function isNotionCursorValidationError(response: Response): Promise<boolean> {
+  const body = (await response.json().catch(() => null)) as { code?: unknown; message?: unknown } | null;
+  if (!body || (body.code !== "validation_error" && body.code !== "invalid_request")) return false;
+  return typeof body.message === "string" && /start_cursor/i.test(body.message);
+}
+
+async function fetchPublicFavorites(env: ConfiguredBindings, viewId: string, origin: string, limit: number, startCursor?: string): Promise<{ ok: true; items: PublicFavoriteItem[]; nextNotionCursor: string | null } | { ok: false; invalidCursor: true }> {
+  const headers = {
+    Authorization: `Bearer ${env.NOTION_TOKEN}`,
+    "Notion-Version": NOTION_VERSION,
+  };
+  const viewResponse = await fetchNotionJson(`https://api.notion.com/v1/views/${encodeURIComponent(viewId)}`, { headers });
+  if (!viewResponse.ok) throw new Error(`Notion API returned ${viewResponse.status}`);
+  const view = (await viewResponse.json()) as NotionView;
+  const dataSourceId = view.data_source_id ?? env.NOTION_DATA_SOURCE_ID;
+  if (!dataSourceId) throw new Error("Notion view is missing a data source");
+
+  const filter = favoritesPublicFilter(view);
+  const items: PublicFavoriteItem[] = [];
+  let cursor: string | null | undefined = startCursor;
+  let batches = 0;
+
+  do {
+    const response = await fetchNotionJson(`https://api.notion.com/v1/data_sources/${encodeURIComponent(dataSourceId)}/query`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        page_size: Math.min(100, limit - items.length),
+        sorts: [{ timestamp: "last_edited_time", direction: "descending" }],
+        filter,
+        ...(cursor ? { start_cursor: cursor } : {}),
+      }),
+    });
+    if (response.status === 400 && startCursor && batches === 0) {
+      if (await isNotionCursorValidationError(response)) return { ok: false, invalidCursor: true };
+      throw new Error("Notion API returned 400");
+    }
+    const pages: NotionPage[] = [];
+    cursor = await appendNotionPage(response, pages);
+    if (cursor && !isValidNotionCursor(cursor)) throw new Error("Notion returned an invalid cursor");
+    for (const page of pages) {
+      const excerpt = excerptFromPage(page);
+      if (excerpt) items.push(publicFavoriteItem(excerpt, origin));
+    }
+    batches += 1;
+  } while (cursor && items.length < limit && batches < SEARCH_MAX_BATCHES);
+
+  return { ok: true, items, nextNotionCursor: cursor ?? null };
+}
+
+async function fetchPublicHighlights(db: D1Database, env: ConfiguredBindings, origin: string, limit: number, cursor: HighlightsCursorPayload | null): Promise<{ items: PublicHighlightItem[]; nextCursorPayload: HighlightsCursorPayload | null }> {
+  const result = cursor
+    ? await db
+        .prepare("SELECT id, excerpt_number, field, quote, created_at FROM highlights WHERE (created_at, id) < (?1, ?2) ORDER BY created_at DESC, id DESC LIMIT ?3")
+        .bind(cursor.t, cursor.i, limit + 1)
+        .all<PublicHighlightRow>()
+    : await db
+        .prepare("SELECT id, excerpt_number, field, quote, created_at FROM highlights ORDER BY created_at DESC, id DESC LIMIT ?1")
+        .bind(limit + 1)
+        .all<PublicHighlightRow>();
+
+  const hasMore = result.results.length > limit;
+  const rows = result.results.slice(0, limit);
+  const excerptIds = [...new Set(rows.map(row => row.excerpt_number))];
+  const excerpts = excerptIds.length ? await fetchHighlightExcerpts(env, excerptIds) : new Map<number, Excerpt>();
+
+  const items: PublicHighlightItem[] = rows.map(row => {
+    const code = shareCode(row.excerpt_number);
+    const excerpt = excerpts.get(row.excerpt_number);
+    return {
+      id: row.id,
+      code,
+      field: row.field,
+      quote: row.quote,
+      createdAt: row.created_at,
+      shareUrl: new URL(`${SHORT_SHARE_PREFIX}/${code}`, origin).toString(),
+      article: excerpt ? publicArticleSummary(excerpt, origin) : null,
+    };
+  });
+
+  const last = hasMore ? rows[rows.length - 1] : undefined;
+  return {
+    items,
+    nextCursorPayload: last ? { t: last.created_at, i: last.id } : null,
+  };
+}
+
 function readerResponse(data: ReaderList | ReaderArticle | ReaderSearchResult, method: string, cacheable: boolean): Response {
   return new Response(method === "HEAD" ? null : JSON.stringify(data), {
     headers: {
@@ -976,7 +1136,7 @@ function highlightRanges(data: URLSearchParams): Array<{ start: number; end: num
   return ranges;
 }
 
-async function saveHighlights(db: D1Database, excerptNumber: number, pageId: string, field: string, text: string, ranges: Array<{ start: number; end: number; quote: string }>): Promise<ResolvedHighlight[]> {
+async function saveHighlights(db: D1Database, excerptNumber: number, pageId: string, field: string, text: string, ranges: Array<{ start: number; end: number; quote: string }>, onCommitted?: () => void): Promise<ResolvedHighlight[]> {
   const hash = await hashText(text);
   const createdAt = new Date().toISOString();
   const json = JSON.stringify(
@@ -989,7 +1149,7 @@ async function saveHighlights(db: D1Database, excerptNumber: number, pageId: str
       suffix: text.slice(range.end, range.end + 32),
     })),
   );
-  await db
+  const insertResult = await db
     .prepare(`INSERT OR IGNORE INTO highlights (id,excerpt_number,excerpt_page_id,field,start,"end",quote,prefix,suffix,body_hash,created_at)
     SELECT json_extract(r.value,'$.id'), ?1, ?2, ?3, json_extract(r.value,'$.start'), json_extract(r.value,'$.end'),
       json_extract(r.value,'$.quote'), json_extract(r.value,'$.prefix'), json_extract(r.value,'$.suffix'), ?4, ?5
@@ -1000,6 +1160,9 @@ async function saveHighlights(db: D1Database, excerptNumber: number, pageId: str
           AND h.start=json_extract(n.value,'$.start') AND h."end"=json_extract(n.value,'$.end') AND h.body_hash=?4)) <= 200`)
     .bind(excerptNumber, pageId, field, hash, createdAt, json)
     .run();
+  if (insertResult.meta?.changes === undefined || insertResult.meta.changes > 0) {
+    onCommitted?.();
+  }
   const selected = await db
     .prepare(`SELECT id,field,start,"end" FROM highlights
     WHERE excerpt_number=?1 AND excerpt_page_id=?2 AND field=?3 AND body_hash=?4
@@ -1012,8 +1175,47 @@ async function saveHighlights(db: D1Database, excerptNumber: number, pageId: str
 }
 
 const worker = {
-  async fetch(request: Request, env: WorkerBindings): Promise<Response> {
+  async fetch(request: Request, env: WorkerBindings, ctx?: OpenApiCacheContext): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === OPEN_API_FAVORITES_PATH || url.pathname === OPEN_API_HIGHLIGHTS_PATH) {
+      const parsed = parseOpenApiRequest(request);
+      if (!parsed.ok) return parsed.response;
+      const scope = url.pathname === OPEN_API_FAVORITES_PATH ? "favorites" : "highlights";
+      const secret = env.FAVORITE_SESSION_SECRET;
+      const publicOrigin = resolvePublicOrigin(env.PUBLIC_ORIGIN);
+      if (!secret || secret.length < 32 || !publicOrigin || !env.NOTION_TOKEN || !env.NOTION_EXCERPTS_DATA_SOURCE_ID) {
+        return openApiError(request, "Public API is not configured.", 503);
+      }
+      if (scope === "favorites" && !env.NOTION_EXCERPTS_FAVORITES_VIEW_ID) {
+        return openApiError(request, "Favorites API is not configured.", 503);
+      }
+      if (scope === "highlights" && !env.HIGHLIGHTS_DB) {
+        return openApiError(request, "Highlights API is not configured.", 503);
+      }
+      const configured = { NOTION_TOKEN: env.NOTION_TOKEN, NOTION_DATA_SOURCE_ID: env.NOTION_EXCERPTS_DATA_SOURCE_ID };
+      try {
+        if (scope === "favorites") {
+          const decoded = parsed.cursor ? await decodeOpenApiCursor(secret, "favorites", parsed.cursor) : null;
+          if (parsed.cursor && !decoded) return openApiError(request, "Invalid cursor.", 400);
+          if (parsed.canonicalLocation) return openApiCanonicalRedirect(parsed.canonicalLocation);
+          const result = await fetchPublicFavorites(configured, env.NOTION_EXCERPTS_FAVORITES_VIEW_ID!, publicOrigin, parsed.limit, decoded?.c);
+          if (!result.ok) return openApiError(request, "Invalid or expired cursor.", 400);
+          const nextCursor = result.nextNotionCursor ? await encodeOpenApiCursor(secret, "favorites", { c: result.nextNotionCursor }) : null;
+          return openApiJsonResponse(request, "favorites", { items: result.items, hasMore: Boolean(nextCursor), nextCursor });
+        }
+        const decoded = parsed.cursor ? await decodeOpenApiCursor(secret, "highlights", parsed.cursor) : null;
+        if (parsed.cursor && !decoded) return openApiError(request, "Invalid cursor.", 400);
+        if (parsed.canonicalLocation) return openApiCanonicalRedirect(parsed.canonicalLocation);
+        const { items, nextCursorPayload } = await fetchPublicHighlights(env.HIGHLIGHTS_DB!, configured, publicOrigin, parsed.limit, decoded);
+        const nextCursor = nextCursorPayload ? await encodeOpenApiCursor(secret, "highlights", nextCursorPayload) : null;
+        return openApiJsonResponse(request, "highlights", { items, hasMore: Boolean(nextCursor), nextCursor });
+      } catch (error) {
+        logger.error("Failed to build public API response", { scope });
+        captureException(error);
+        console.error(`Failed to build public ${scope} API response`, error);
+        return openApiError(request, "Temporarily unavailable, please try again later.", 502);
+      }
+    }
     const readerApi = /^\/api\/(?:read(?:\/search)?|[rs]\/[0-9A-Za-z]{6})$/.test(url.pathname);
     if (readerApi) url.pathname = url.pathname.slice("/api".length);
     if (url.pathname.startsWith("/read/highlight/")) {
@@ -1034,7 +1236,9 @@ const worker = {
             if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(highlightId)) throw highlightError("划线无效。", 400);
             try {
               const result = await db.prepare("DELETE FROM highlights WHERE id=? AND excerpt_number=?").bind(highlightId, id).run();
-              return { id: highlightId, deleted: (result.meta?.changes ?? 0) > 0 };
+              const deleted = (result.meta?.changes ?? 0) > 0;
+              if (deleted) purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG]);
+              return { id: highlightId, deleted };
             } catch (error) {
               if (error instanceof Response) throw error;
               throw highlightError("取消划线失败，请稍后再试。", 502);
@@ -1075,11 +1279,12 @@ const worker = {
               throw highlightError("更新划线失败，请稍后再试。", 502);
             }
             const highlight: ResolvedHighlight = { id: relocateId, field, start: range.start, end: range.end };
+            purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG]);
             return { highlight, highlights: [highlight] };
           }
           if (explaining) {
             if (!env.AI302_API_KEY) throw highlightError("解释服务未配置，请设置 AI302_API_KEY。", 503);
-            const highlights = data.get("save") === "1" ? await saveHighlights(db, id, excerpt.id, field, text, ranges) : undefined;
+            const highlights = data.get("save") === "1" ? await saveHighlights(db, id, excerpt.id, field, text, ranges, () => purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG])) : undefined;
             const contextMode = data.get("context") === "paragraph" ? "paragraph" : data.get("context") === "around" ? "around" : "";
             const context = contextMode ? explainContext(excerpt, field, ranges, contextMode) : "";
             const timeout = AbortSignal.timeout(60000);
@@ -1247,7 +1452,7 @@ const worker = {
               return { paragraph: matchedRaw, confidence };
             }
           }
-          const highlights = await saveHighlights(db, id, excerpt.id, field, text, ranges);
+          const highlights = await saveHighlights(db, id, excerpt.id, field, text, ranges, () => purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG]));
           return data.get("ranges") === null ? { highlight: highlights[0], highlights } : { highlights };
         },
         einkDocument,
@@ -1291,6 +1496,7 @@ const worker = {
             body: JSON.stringify({ properties: { 已收藏: { checkbox: desired } } }),
           });
           if (!response.ok) throw new Error(`Notion returned ${response.status}`);
+          purgeOpenApiCache(ctx, [OPEN_API_FAVORITES_TAG]);
           return true;
         },
         einkDocument,

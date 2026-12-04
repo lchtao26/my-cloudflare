@@ -37,7 +37,7 @@ function noStore(response: Response): Response {
 }
 
 export default Sentry.withSentry(sentryOptions, {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/auth") return readLogin(request, env);
     if (url.pathname === "/logout" || url.pathname === "/logout/") return readLogout(request);
@@ -48,7 +48,7 @@ export default Sentry.withSentry(sentryOptions, {
     if (progressMatch) return readProgress(request, env.HIGHLIGHTS_DB, progressMatch[1]!);
     const isPrivatePage = /^\/(?:reader|r\/[A-Za-z0-9]{6})\/?$/.test(url.pathname);
     if (!isPrivatePage && !/^\/s\/[A-Za-z0-9]{6}\/?$/.test(url.pathname)) {
-      return worker.fetch(request, env);
+      return worker.fetch(request, env, ctx);
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });

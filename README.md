@@ -98,3 +98,18 @@ npm run dev -- --host 0.0.0.0
 列表页和详情页在触屏设备上仅点击正文栏两侧的空白处才会翻页，左侧向上、右侧向下；点击正文、图片或链接不会触发翻页。以鼠标或触控板为主要输入方式的设备不启用点击翻页，仍可正常滚动阅读。
 
 详情页可使用浏览器或设备的返回操作回到上一页。
+
+## 开放 JSON API
+
+提供两个无需密钥的只读开放 JSON 接口，支持游标分页、`GET` / `HEAD` / `OPTIONS` 与跨域访问（`Access-Control-Allow-Origin: *`、`Access-Control-Expose-Headers: ETag`、预检允许 `If-None-Match`）：
+
+- `GET /api/public/favorites`：读取 Notion「已收藏」视图（`NOTION_EXCERPTS_FAVORITES_VIEW_ID`）并强制兜底 `已收藏 = true` 筛选，按最后编辑时间倒序返回收藏文章元信息（`code`、`title`、`titleLang`、`originalTitle`、`originalLang`、`source`、`author`、`publisher`、`chapter`、`publishedDate`、`originalUrl`、`shareUrl`、`updatedAt`）。
+- `GET /api/public/highlights`：读取 D1 `highlights` 表，按保存时间与 ID 倒序（`(created_at DESC, id DESC)` keyset 分页）返回划线列表（`id`、`code`、`field`、`quote`、`createdAt`、`shareUrl`、`article`）。
+
+查询参数仅允许 `limit`（可选，默认 `20`，范围 `1`–`50`）和 `cursor`（可选，由上一页响应的 `nextCursor` 提供），响应格式统一为 `{ items, hasMore, nextCursor }`。规范查询串顺序为 `cursor` 在前、非默认 `limit` 在后；显式传默认 `limit=20` 或参数顺序颠倒会在访问上游前返回 `308` 规范化重定向以合并边缘缓存键。
+
+安全与缓存设计：
+
+- **最小暴露与域名无关输出**：只输出基于 `PUBLIC_ORIGIN` 构造的公开分享页 `/s/{code}` 链接和公开元信息（避免无域名隔离的 Workers Cache 跨主机投毒），不暴露 Notion 页面 ID、Notion 内部链接、私有阅读页 `/r/` 路径、文章正文、术语或 D1 锚点字段。
+- **防伪造与防缓存穿透**：`cursor` 使用基于 `FAVORITE_SESSION_SECRET` 派生的确定性 HMAC-SHA256 + AES-CTR（SIV）封装并绑定接口作用域；严格校验原始查询串（拒绝空 `?` / 重复 `&` / 百分号编码变体 / 未知或重复参数 / 非法 `limit` / 篡改或伪造 `cursor`）并拒绝 `Authorization` 及 Cloudflare Workers Cache 默认分键的 10 个代理/覆写请求头，全部在访问 Notion/D1 前直接返回 `400`。
+- **Cloudflare Workers Cache 协同**：响应区分浏览器 `Cache-Control: public, max-age=60` 与边缘 `Cloudflare-CDN-Cache-Control`（收藏 `public, max-age=300, stale-while-revalidate=3600, stale-if-error=86400`，划线 `max-age=600`，避免 `s-maxage` 禁用 stale 能力），配合 RFC 9110 弱 `ETag`（支持 `If-None-Match` 返回 `304 Not Modified`）与 `Cache-Tag`（`open-api:favorites` / `open-api:highlights`）。通过阅读器执行收藏/取消收藏或新增/重新定位/删除划线后，Worker 会在 D1/Notion 提交成功后立即通过 `ctx.cache.purge` 主动清理对应标签的边缘缓存。
