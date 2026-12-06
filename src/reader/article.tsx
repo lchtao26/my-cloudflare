@@ -457,6 +457,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const search = readerSearch(category, page);
   const originalTitle = data.originalTitle || item.title;
   const origTitleLang = data.originalTitle ? data.originalLang : item.titleLang;
+  const showOriginalMetadata = Boolean(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title));
   return (
     <div className={["reader-surface reader-article", remoteProgress !== null ? "has-progress-sync" : "", toast ? "has-toast" : ""].filter(Boolean).join(" ")} {...gutter}>
       <title>{item.title}</title>
@@ -516,12 +517,14 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         <div onClick={actions ? showReadingActions : undefined}>
           <article>
             <h1 lang={item.titleLang}>{item.title}</h1>
-            <p className="article-byline">
-              <span className="author-row">
-                <span>{data.date || "—"}</span>
-                {item.author && <span>{item.author}</span>}
-              </span>
-            </p>
+            {(data.date || item.author) && (
+              <p className="article-byline">
+                <span className="author-row">
+                  {data.date && <span>{data.date}</span>}
+                  {item.author && <span>{item.author}</span>}
+                </span>
+              </p>
+            )}
             <ReadingBody
               id="body-body"
               field={data.field}
@@ -550,35 +553,39 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
                 ignoreMarks={Boolean(relocating)}
               />
             )}
-            <hr />
-            <p className="detail-metadata">
-              {(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title)) && (
-                <>
-                  原文：
-                  {data.originalUrl ? (
-                    <a className="metadata-link" href={data.originalUrl} lang={origTitleLang}>
-                      {originalTitle}
-                    </a>
-                  ) : (
-                    <span lang={origTitleLang}>{originalTitle}</span>
+            {(showOriginalMetadata || data.publisher || data.chapter || data.date) && (
+              <>
+                <hr />
+                <p className="detail-metadata">
+                  {showOriginalMetadata && (
+                    <>
+                      原文：
+                      {data.originalUrl ? (
+                        <a className="metadata-link" href={data.originalUrl} lang={origTitleLang}>
+                          {originalTitle}
+                        </a>
+                      ) : (
+                        <span lang={origTitleLang}>{originalTitle}</span>
+                      )}
+                      {(data.publisher || data.chapter || data.date) && <br />}
+                    </>
                   )}
-                  <br />
-                </>
-              )}
-              {data.publisher && (
-                <>
-                  来源：{data.publisher}
-                  <br />
-                </>
-              )}
-              {data.chapter && (
-                <>
-                  章节：{data.chapter}
-                  <br />
-                </>
-              )}
-              日期：{data.date || "—"}
-            </p>
+                  {data.publisher && (
+                    <>
+                      来源：{data.publisher}
+                      {(data.chapter || data.date) && <br />}
+                    </>
+                  )}
+                  {data.chapter && (
+                    <>
+                      章节：{data.chapter}
+                      {data.date && <br />}
+                    </>
+                  )}
+                  {data.date && <>日期：{data.date}</>}
+                </p>
+              </>
+            )}
             {data.terms.length > 0 && (
               <>
                 <hr />
