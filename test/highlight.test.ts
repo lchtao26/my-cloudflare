@@ -4,8 +4,11 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
 import { logger } from "@sentry/core";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import worker, { shareCode } from "../src/index.ts";
 import type { ReaderArticle, ReaderList, ResolvedHighlight } from "../src/reader/data.ts";
+import { renderMarkdown } from "../src/reader/markdown-elements.ts";
 import { articleQuery, listKey, ReaderError, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader, updateArticleCache, validateArticleSearch } from "../src/reader/queries.ts";
 
 const origin = "https://example.com",
@@ -176,6 +179,81 @@ test("highlight writes reuse PIN and CSRF, validate text and expose private data
     console.error = oldError;
   }
   assert.equal((await worker.fetch(new Request(url, { headers: { Accept: "application/json" } }), { ...env, HIGHLIGHTS_DB: undefined })).status, 503);
+});
+
+test("reader and share bodies render Notion links with the existing highlight offsets", async t => {
+  const href = "https://example.com/docs(1)?mode=test&copy;=2";
+  const fixture = {
+    ...page,
+    properties: {
+      ...page.properties,
+      正文翻译: {
+        type: "rich_text",
+        rich_text: [
+          { plain_text: "前文 " },
+          { plain_text: "手册 [1]", href },
+          { plain_text: " 和 " },
+          { plain_text: "危险链接", href: "javascript:alert(1)" },
+          { plain_text: " 及 [Markdown](https://example.com/markdown)。\n\n```\n" },
+          { plain_text: "代码里的标签", href: "https://example.com/code" },
+          { plain_text: "\n```\n\n" },
+          { plain_text: "参考" },
+          { plain_text: "API", href },
+          { plain_text: "说明" },
+        ],
+      },
+      正文: { type: "rich_text", rich_text: [{ text: { content: "Original manual", link: { url: href } } }] },
+    },
+  };
+  const originalFetch = globalThis.fetch;
+  let includeLinks = false;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (!String(input).includes("/data_sources/source/query")) throw new Error(`unexpected fetch ${input}`);
+    const properties = includeLinks
+      ? fixture.properties
+      : {
+          ...fixture.properties,
+          正文翻译: { ...fixture.properties["正文翻译"], rich_text: fixture.properties["正文翻译"].rich_text.map(({ plain_text }) => ({ plain_text })) },
+          正文: { type: "rich_text", rich_text: [{ plain_text: "Original manual" }] },
+        };
+    return Response.json({ results: [{ ...fixture, properties }] });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const env = { NOTION_TOKEN: "token", NOTION_EXCERPTS_DATA_SOURCE_ID: "source" };
+  async function read(path: "r" | "s"): Promise<ReaderArticle> {
+    const response = await worker.fetch(new Request(`${origin}/api/${path}/${code}`), env);
+    assert.equal(response.status, 200);
+    return response.json<ReaderArticle>();
+  }
+  const baseline = await read("r");
+  includeLinks = true;
+  const detail = await read("r");
+  const quotes = (paragraphs: ReaderArticle["body"]) => paragraphs.map(({ quote, start, end }) => ({ quote, start, end }));
+  assert.deepEqual(quotes(detail.body), quotes(baseline.body));
+  assert.deepEqual(quotes(detail.original), quotes(baseline.original));
+  const part = detail.body[0]!.parts[0]!;
+  assert.ok("text" in part);
+  const paragraph = part.markdown?.[0];
+  assert.ok(paragraph?.type === "element");
+  assert.deepEqual(
+    paragraph.children.filter(node => node.type === "element" && node.tag === "a"),
+    [
+      { type: "element", tag: "a", href, children: [{ type: "text", text: "手册 [1]" }] },
+      { type: "element", tag: "a", href: "https://example.com/markdown", children: [{ type: "text", text: "Markdown" }] },
+    ],
+  );
+  assert.deepEqual(detail.body[1], baseline.body[1]);
+  const appendix = detail.body[2]!;
+  const appendixPart = appendix.parts[0]!;
+  assert.equal(appendix.quote, "参考 API 说明");
+  assert.ok("text" in appendixPart && appendixPart.markdown);
+  assert.equal(renderToStaticMarkup(createElement("div", null, renderMarkdown(appendixPart.markdown))), '<div><p>参考 <a href="https://example.com/docs(1)?mode=test&amp;copy;=2">API</a> 说明</p></div>');
+  const original = detail.original[0]!.parts[0]!;
+  assert.ok("text" in original && original.markdown?.[0]?.type === "element");
+  assert.deepEqual(original.markdown[0].children, [{ type: "element", tag: "a", href, children: [{ type: "text", text: "Original manual" }] }]);
+  assert.deepEqual((await read("s")).body, detail.body);
 });
 
 test("explanations require authentication, verify the selection, and send the selection through 302.AI", async t => {

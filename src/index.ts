@@ -5,7 +5,7 @@ import { formatMatchedOriginalUnits, resolveOriginalUnits, type OriginalMatchSco
 import { formatText } from "./format-text.ts";
 import { addInstapaper, instapaperFeed } from "./reader/instapaper.ts";
 import { favoriteRequest, type FavoriteBindings } from "./reader/favorite.ts";
-import { explanationMarkdown } from "./reader/explanation-markdown.ts";
+import { explanationMarkdown, type MarkdownNode } from "./reader/explanation-markdown.ts";
 import { EINK_STYLE } from "./reader/style.ts";
 import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderItem, type ReaderList, type ReaderParagraph, type ReaderSearchResult, type ResolvedHighlight, type UnlocatedHighlight } from "./reader/data.ts";
 import {
@@ -150,7 +150,7 @@ function categoryFilter(category: ReadCategory): object | undefined {
   };
 }
 
-type RichText = { plain_text?: string; text?: { content?: string } };
+type RichText = { plain_text?: string; href?: string | null; text?: { content?: string; link?: { url?: string } | null } };
 
 type NotionFile = {
   name?: string;
@@ -223,6 +223,7 @@ type Excerpt = {
   originalTitle: string;
   body: string;
   originalBody?: string;
+  readerMarkdown?: { body: string; original: string; terms: string };
   chinese: boolean;
   /** BCP 47 tag for the displayed body (translations are Chinese). */
   lang: string;
@@ -270,12 +271,21 @@ function einkText(value: string): string {
   return htmlText(formatText(value));
 }
 
-function textProperty(properties: NotionPage["properties"], name: string): string {
+function textProperty(properties: NotionPage["properties"], name: string, includeLinks = false): string {
   const property = properties?.[name];
   if (property?.type !== "title" && property?.type !== "rich_text") return "";
   const parts = property.type === "title" ? property.title : property.rich_text;
   return (parts ?? [])
-    .map(part => part.plain_text ?? part.text?.content ?? "")
+    .map(part => {
+      const text = part.plain_text ?? part.text?.content ?? "";
+      if (!includeLinks) return text;
+      const href = externalUrl(part.href ?? part.text?.link?.url);
+      const label = text.trim();
+      if (!href || !label || /[\r\n]|<br\s*\/?\s*>/i.test(label)) return text;
+      const escapedLabel = label.replace(/[!-/:-@\[-`{-~]/g, "\\$&");
+      const destination = href.replace(/[&\\<>]/g, "\\$&");
+      return text.replace(label, () => `[${escapedLabel}](<${destination}>)`);
+    })
     .join("")
     .trim();
 }
@@ -646,7 +656,7 @@ async function loadHighlightList(db: D1Database | undefined, env: ConfiguredBind
   return { rows, excerpts, resolved, hasMore: result.results.length > limit && page < 999 };
 }
 
-async function fetchExcerptByShortId(env: ConfiguredBindings, shortId: number): Promise<Excerpt | null> {
+async function fetchExcerptByShortId(env: ConfiguredBindings, shortId: number, includeLinks = false): Promise<Excerpt | null> {
   const response = await fetchNotionJson(`https://api.notion.com/v1/data_sources/${encodeURIComponent(env.NOTION_DATA_SOURCE_ID)}/query`, {
     method: "POST",
     headers: {
@@ -658,7 +668,16 @@ async function fetchExcerptByShortId(env: ConfiguredBindings, shortId: number): 
   });
   if (!response.ok) throw new Error(`Notion API returned ${response.status}`);
   const page = ((await response.json()) as NotionQuery).results?.[0];
-  return page ? excerptFromPage(page) : null;
+  const excerpt = page ? excerptFromPage(page) : null;
+  if (excerpt && includeLinks) {
+    const properties = page?.properties;
+    excerpt.readerMarkdown = {
+      body: textProperty(properties, excerpt.chinese ? "正文" : "正文翻译", true),
+      original: excerpt.chinese ? "" : textProperty(properties, "正文", true),
+      terms: textProperty(properties, "专有名词与术语", true),
+    };
+  }
+  return excerpt;
 }
 
 function einkParagraphTexts(translation: string, pageId: string): string[] {
@@ -729,10 +748,10 @@ function readerParagraphs(translation: string, pageId: string, imageBaseUrl: str
       offset = replacement.index + replacement.length;
     }
     parts.push({ text: paragraph.slice(offset) });
-    function plain(nodes: import("./reader/explanation-markdown.ts").MarkdownNode[]): string {
+    function plain(nodes: MarkdownNode[]): string {
       return nodes.map(node => (node.type === "text" ? node.text : node.tag === "br" ? "\n" : plain(node.children))).join("");
     }
-    function formatNodes(nodes: import("./reader/explanation-markdown.ts").MarkdownNode[], code = false): void {
+    function formatNodes(nodes: MarkdownNode[], code = false): void {
       for (const node of nodes) {
         if (node.type === "text") {
           if (!code) node.text = formatText(node.text);
@@ -751,6 +770,38 @@ function readerParagraphs(translation: string, pageId: string, imageBaseUrl: str
     start = end;
     return result;
   });
+}
+
+function preserveReaderText(part: Extract<ReaderParagraph["parts"][number], { text: string }>, original: string): boolean {
+  if (part.text === original) return true;
+  if (canonicalText(part.text) !== canonicalText(original)) return false;
+  const paragraph = part.markdown?.[0];
+  if (part.markdown?.length !== 1 || paragraph?.type !== "element" || paragraph.tag !== "p") return false;
+
+  // Pangu formats text nodes separately. Keep its original spacing around the new anchor.
+  const positions = Array.from(original.matchAll(/\S/g), match => match.index);
+  const children: MarkdownNode[] = [];
+  let offset = 0;
+  let cursor = 0;
+  for (const node of paragraph.children) {
+    const label = node.type === "text" ? node : node.tag === "a" && node.href && node.children.length === 1 ? node.children[0] : undefined;
+    if (label?.type !== "text") return false;
+    const length = canonicalText(label.text).length;
+    if (!length) continue;
+    const start = positions[offset]!;
+    offset += length;
+    const end = positions[offset - 1]! + 1;
+    if (node.type === "text") children.push({ type: "text", text: original.slice(cursor, end) });
+    else {
+      if (cursor < start) children.push({ type: "text", text: original.slice(cursor, start) });
+      children.push({ ...node, children: [{ type: "text", text: original.slice(start, end) }] });
+    }
+    cursor = end;
+  }
+  if (cursor < original.length) children.push({ type: "text", text: original.slice(cursor) });
+  paragraph.children = children;
+  part.text = original;
+  return true;
 }
 
 async function appendNotionPage(response: Response, pages: NotionPage[]): Promise<string | null | undefined> {
@@ -1551,7 +1602,7 @@ const worker = {
       const bypassCache = url.searchParams.has("_") || (request.headers.get("Cache-Control")?.toLowerCase().includes("no-cache") ?? false);
       if (shortId !== null) {
         const showNavigation = detailShortId !== null;
-        const excerptPromise = fetchExcerptByShortId(configured, shortId);
+        const excerptPromise = fetchExcerptByShortId(configured, shortId, true);
         const highlightPromise =
           env.HIGHLIGHTS_DB && showNavigation
             ? Promise.resolve()
@@ -1569,7 +1620,23 @@ const worker = {
         const highlights = showNavigation ? await resolveHighlights(excerpt, highlightRows) : [];
         const resolvedIds = new Set(highlights.map(mark => mark.id));
         const unlocatedHighlights: UnlocatedHighlight[] = showNavigation ? highlightRows.filter(row => !resolvedIds.has(row.id)).map(row => ({ id: row.id, field: row.field, quote: row.quote })) : [];
-        const paragraphs = (text: string) => readerParagraphs(text, excerpt.id, READ_ASSET_PREFIX);
+        const paragraphs = (text: string, markdown: string | undefined) => {
+          const plain = readerParagraphs(text, excerpt.id, READ_ASSET_PREFIX);
+          if (!markdown || markdown === text) return plain;
+          const linked = readerParagraphs(markdown, excerpt.id, READ_ASSET_PREFIX);
+          if (linked.length !== plain.length) return plain;
+          // A run inside code or an existing Markdown link may be parsed as literal Markdown.
+          return plain.map((paragraph, index) => {
+            const candidate = linked[index]!;
+            const sameParts =
+              paragraph.parts.length === candidate.parts.length &&
+              paragraph.parts.every((part, partIndex) => {
+                const other = candidate.parts[partIndex]!;
+                return "image" in part ? "image" in other && other.image === part.image : "text" in other && preserveReaderText(other, part.text);
+              });
+            return sameParts ? { ...paragraph, parts: candidate.parts } : paragraph;
+          });
+        };
         return readerResponse(
           {
             item: readerItem(excerpt),
@@ -1581,9 +1648,9 @@ const worker = {
             chapter: formatText(excerpt.chapter),
             date: excerpt.publishedDate,
             field: excerpt.chinese ? "original" : "translation",
-            body: paragraphs(excerpt.body),
-            original: showNavigation && !excerpt.chinese ? paragraphs(excerpt.originalBody ?? "") : [],
-            terms: showNavigation ? paragraphs(excerpt.terms) : [],
+            body: paragraphs(excerpt.body, excerpt.readerMarkdown?.body),
+            original: showNavigation && !excerpt.chinese ? paragraphs(excerpt.originalBody ?? "", excerpt.readerMarkdown?.original) : [],
+            terms: showNavigation ? paragraphs(excerpt.terms, excerpt.readerMarkdown?.terms) : [],
             actions: showNavigation
               ? {
                   favorite: Boolean(excerpt.favorite),
