@@ -146,7 +146,7 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
     );
   }
 
-  const search = readerSearch(category, currentPage);
+  const search = { page: currentPage === 1 ? undefined : currentPage };
 
   return (
     <div className="reader-surface reader-list" ref={surfaceRef} data-pull-state={state} {...gutter}>
@@ -201,7 +201,7 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
             <ul>
               {data.items.map(item => (
                 <li key={item.code} lang={item.titleLang}>
-                  <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={search} state={{ readerListPage: page }} data-code={item.code}>
+                  <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={search} state={{ readerListPage: page, readerListCategory: category }} data-code={item.code}>
                     {item.title}
                     {(item.source || item.author) && (
                       <p className="meta" lang="zh-CN">
@@ -219,13 +219,14 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
             <ul>
               {data.items.map(item => {
                 const itemPageIndex = pages?.findIndex(result => result.kind === "highlights" && result.items.some(entry => entry.id === item.id)) ?? -1;
-                const itemSearch = readerSearch(category, query.data?.pageParams[itemPageIndex] ?? page);
+                const itemPage = query.data?.pageParams[itemPageIndex] ?? page;
+                const itemSearch = { page: itemPage === 1 ? undefined : itemPage };
                 const article = item.article;
                 const meta = <p className="meta">{article ? [article.title, article.source, item.located ? "" : "正文已变动，未能定位"].filter(Boolean).join(" · ") : "文章不可用"}</p>;
                 return (
                   <li key={item.id}>
                     {article && item.located ? (
-                      <Link className="item-link" to="/r/$code" params={{ code: article.code }} search={itemSearch} state={{ readerListPage: page }} hash={`hl-${item.id}`} hashScrollIntoView={{ block: "center", behavior: "instant" }} data-code={article.code} data-page={query.data?.pageParams[itemPageIndex]}>
+                      <Link className="item-link" to="/r/$code" params={{ code: article.code }} search={itemSearch} state={{ readerListPage: page, readerListCategory: category }} hash={`hl-${item.id}`} hashScrollIntoView={{ block: "center", behavior: "instant" }} data-code={article.code} data-page={query.data?.pageParams[itemPageIndex]}>
                         {item.quote}
                         {meta}
                       </Link>
@@ -236,10 +237,10 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
                         <div className="highlight-orphan-actions">
                           {article && (
                             <>
-                              <Link className="other-link" to="/r/$code" params={{ code: item.code }} search={itemSearch} state={{ readerListPage: page }}>
+                              <Link className="other-link" to="/r/$code" params={{ code: item.code }} search={itemSearch} state={{ readerListPage: page, readerListCategory: category }}>
                                 打开文章
                               </Link>
-                              <Link className="other-link" to="/r/$code" params={{ code: item.code }} search={{ ...itemSearch, relocate: item.id }} state={{ readerListPage: page }}>
+                              <Link className="other-link" to="/r/$code" params={{ code: item.code }} search={{ ...itemSearch, relocate: item.id }} state={{ readerListPage: page, readerListCategory: category }}>
                                 重新定位
                               </Link>
                             </>

@@ -118,8 +118,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     void navigate({
       to: "/r/$code",
       params: { code: item.code },
-      search: { ...readerSearch(category, page), relocate: undefined },
-      state: { readerListPage: listPage },
+      search: { page: page === 1 ? undefined : page, relocate: undefined },
+      state: { readerListPage: listPage, readerListCategory: category },
       hash: targetHash,
       replace: true,
     });

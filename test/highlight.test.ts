@@ -773,12 +773,12 @@ test("revalidated article queries bypass both browser and edge caches", async t 
   const targetCode = shareCode(77);
   const query = articleQuery(targetCode, false, "reading", 1);
   await query.queryFn!({ client: undefined as never, queryKey: query.queryKey, signal: new AbortController().signal, meta: undefined });
-  assert.equal(calls[0]?.input, `/api/r/${targetCode}?tab=reading`);
+  assert.equal(calls[0]?.input, `/api/r/${targetCode}`);
   assert.equal(calls[0]?.cache, undefined);
 
   revalidateReader(targetCode);
   await query.queryFn!({ client: undefined as never, queryKey: query.queryKey, signal: new AbortController().signal, meta: undefined });
-  assert.match(calls[1]?.input ?? "", new RegExp(`^/api/r/${targetCode}\\?tab=reading&_=\\d+$`));
+  assert.match(calls[1]?.input ?? "", new RegExp(`^/api/r/${targetCode}\\?_=\\d+$`));
   assert.equal(calls[1]?.cache, "no-store");
 });
 
@@ -913,7 +913,7 @@ test("updateArticleCache cancels in-flight inactive prefetches and refetches act
   const pendingResponses: Array<{ resolve: () => void; signal?: AbortSignal | null }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const requestUrl = String(input);
-    if (requestUrl.includes("tab=reading") && !requestUrl.includes("_=")) {
+    if (!requestUrl.includes("_=")) {
       const stale = [...serverHighlights];
       return new Promise<Response>(resolve => {
         pendingResponses.push({ resolve: () => resolve(Response.json(articleSnapshot(stale))), signal: init?.signal });
@@ -1384,12 +1384,10 @@ test("relocating a highlight updates it in-place, validates errors, and updates 
 test("validateArticleSearch, removeHighlightFromListCaches, and relocate error reconciliation behave as expected", async t => {
   const upperId = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE";
   assert.deepEqual(validateArticleSearch({ tab: "highlights", page: "2", relocate: upperId }), {
-    tab: "highlights",
     page: 2,
     relocate: upperId.toLowerCase(),
   });
   assert.deepEqual(validateArticleSearch({ tab: "all", relocate: "not-a-uuid" }), {
-    tab: undefined,
     page: undefined,
   });
 

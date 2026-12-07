@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import type { ReadCategory, ReaderItem, ReaderSearchResult } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
-import { readerSearch, searchArticles } from "./queries.ts";
+import { searchArticles } from "./queries.ts";
 
 export function SearchIcon() {
   return (
@@ -56,7 +56,7 @@ export function ReaderSearchDialog({ category, listPage, dismiss }: { category: 
     setSubmitted(trimmed);
   }
 
-  const returnSearch = readerSearch(category, listPage);
+  const returnSearch = { page: listPage === 1 ? undefined : listPage };
   const searching = submitted.length > 0 && query.isPending;
 
   function closeDialog(target: HTMLElement) {
@@ -125,7 +125,7 @@ export function ReaderSearchDialog({ category, listPage, dismiss }: { category: 
             <ul className="search-results" role="list">
               {items.map(item => (
                 <li key={item.code} lang={item.titleLang}>
-                  <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={returnSearch} state={{ readerListPage: listPage }} data-code={item.code}>
+                  <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={returnSearch} state={{ readerListPage: listPage, readerListCategory: category }} data-code={item.code}>
                     {item.title}
                     {(item.source || item.author) && (
                       <p className="meta" lang="zh-CN">

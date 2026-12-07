@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ReadCategory, ReaderItem, ReaderSearchResult } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
-import { readerSearch, searchArticles } from "./queries.ts";
+import { searchArticles } from "./queries.ts";
 
 export function RelatedDialog({ keyword, category, listPage, dismiss, select }: { keyword: string; category: ReadCategory; listPage: number; dismiss: () => void; select: () => void }) {
   const [draft, setDraft] = useState(keyword);
@@ -106,7 +106,7 @@ export function RelatedDialog({ keyword, category, listPage, dismiss, select }: 
             <ul className="search-results" role="list">
               {[...items.values()].map(item => (
                 <li key={item.code} lang={item.titleLang}>
-                  <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={readerSearch(category, listPage)} state={{ readerListPage: listPage }} data-code={item.code} onClick={select}>
+                  <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={{ page: listPage === 1 ? undefined : listPage }} state={{ readerListPage: listPage, readerListCategory: category }} data-code={item.code} onClick={select}>
                     {item.title}
                     {(item.source || item.author) && (
                       <p className="meta" lang="zh-CN">

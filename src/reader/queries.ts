@@ -15,8 +15,9 @@ export function validateReaderSearch(search: Record<string, unknown>) {
   return readerSearch(readCategory(search.tab ?? search.category), readPage(search.page));
 }
 
-export function validateArticleSearch(search: Record<string, unknown>): { tab: string | undefined; page: number | undefined; relocate?: string } {
-  const base = validateReaderSearch(search);
+export function validateArticleSearch(search: Record<string, unknown>): { page: number | undefined; relocate?: string } {
+  const page = readPage(search.page);
+  const base = { page: page === 1 ? undefined : page };
   const raw = typeof search.relocate === "string" ? search.relocate.trim() : "";
   return HIGHLIGHT_UUID.test(raw) ? { ...base, relocate: raw.toLowerCase() } : base;
 }
@@ -194,8 +195,8 @@ async function requestJson<T>(path: string, init?: RequestInit, fallback = "æš‚æ
 export const listKey = (category: ReadCategory) => ["reader", "list", category] as const;
 const articleKey = (code: string) => ["reader", "article", code] as const;
 
-function articlePath(code: string, shared: boolean, category: ReadCategory, page: number) {
-  return `/api/${shared ? "s" : "r"}/${encodeURIComponent(code)}${shared ? "" : searchParams(category, page)}`;
+function articlePath(code: string, shared: boolean, page: number) {
+  return `/api/${shared ? "s" : "r"}/${encodeURIComponent(code)}${shared || page === 1 ? "" : `?page=${page}`}`;
 }
 
 export function listQuery(category: ReadCategory, page: number, cache?: RequestCache) {
@@ -232,7 +233,7 @@ export function articleQuery(code: string, shared: boolean, category: ReadCatego
   return queryOptions({
     queryKey: [...articleKey(code), shared, category, page],
     queryFn: ({ signal }) => {
-      const base = articlePath(code, shared, category, page);
+      const base = articlePath(code, shared, page);
       const request = shared ? { path: base } : cacheRequest(base, code);
       return requestJson<ReaderArticle>(request.path, { signal, cache: request.cache, priority });
     },
