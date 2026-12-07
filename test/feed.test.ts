@@ -809,7 +809,6 @@ test("reading API applies category filters without loading article neighbors", a
   const pageId = "407e75a1-639c-81ca-8919-f4bff2a57884";
   const nextId = "408e75a1-639c-8152-ab6f-f35a59ab2d27";
   const code = shareCode(1);
-  const nextCode = shareCode(2);
   const makePage = (id: string) => ({
     id,
     url: `https://www.notion.so/${id}`,
@@ -877,38 +876,6 @@ test("reading API applies category filters without loading article neighbors", a
     assert.equal(article.actions && "nextCode" in article.actions, false);
   }
   assert.equal(queries.length, beforeDetails);
-  const { listNeighborCodes } = await import("../src/reader/data.ts");
-  const item = { title: "", titleLang: "", source: "", author: "" };
-  assert.equal(
-    listNeighborCodes(
-      {
-        kind: "articles",
-        hasMore: false,
-        items: [
-          { ...item, code },
-          { ...item, code: nextCode },
-        ],
-      },
-      code,
-    )?.nextCode,
-    nextCode,
-  );
-  assert.equal(
-    listNeighborCodes(
-      {
-        kind: "highlights",
-        hasMore: false,
-        available: true,
-        items: [
-          { id: "a", code, field: "translation", quote: "", located: true, article: { ...item, code } },
-          { id: "b", code, field: "translation", quote: "", located: true, article: { ...item, code } },
-          { id: "c", code: nextCode, field: "translation", quote: "", located: true, article: { ...item, code: nextCode } },
-        ],
-      },
-      code,
-    )?.nextCode,
-    nextCode,
-  );
   const fallback = await worker.fetch(new Request("https://example.com/api/read?tab=unknown"), env);
   assert.equal(fallback.headers.get("Cache-Control"), "public, max-age=300, must-revalidate");
   assert.deepEqual(queries.at(-1)?.filter, viewFilter);
@@ -958,9 +925,6 @@ test("reading list API expands pages within its category", async context => {
     assert.equal(list.items.length, count);
     assert.equal(list.hasMore, hasMore);
   }
-  const listed = await (await worker.fetch(new Request("https://example.com/api/read?tab=reading&page=5"), env)).json<import("../src/reader/data.ts").ReaderList>();
-  const { listNeighborCodes } = await import("../src/reader/data.ts");
-  assert.equal(listNeighborCodes(listed, code(40))?.nextCode, code(41));
   const detail = await worker.fetch(new Request(`https://example.com/api/r/${code(40)}?tab=reading&page=2`), env);
   const article = await detail.json<import("../src/reader/data.ts").ReaderArticle>();
   assert.equal(article.actions && "nextCode" in article.actions, false);

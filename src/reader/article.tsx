@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type RefCallback } from "react";
 import { renderMarkdown } from "./markdown-elements.ts";
 import { canonicalText } from "./highlight-anchor.ts";
-import { listNeighborCodes, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderNeighbors } from "./data.ts";
+import { type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
 import { ParagraphPanel } from "./body-actions.tsx";
 import { clickParagraphChrome, clickSurfaceChrome, closeChrome, enterSplitChrome, type ReadingChrome } from "./chrome.ts";
@@ -15,7 +15,7 @@ import { ArticleMenu } from "./article-menu.tsx";
 import type { OriginalMatchScope } from "./paragraph-lines.ts";
 import type { TokenRange } from "./tokenize.ts";
 import { LoadingStatus } from "./loading.tsx";
-import { articleQuery, listKey, listQuery, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
+import { articleQuery, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
 import { useReaderScroll } from "./reading.ts";
 import { elementIsReadingScrollport } from "./scroll-target.ts";
 
@@ -58,43 +58,8 @@ function isAbortError(error: unknown) {
   return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
 }
 
-function useArticleNeighbors(code: string, category: ReadCategory, page: number, enabled: boolean): { neighbors: ReaderNeighbors | undefined; navRef: RefCallback<HTMLElement> } {
-  const queryClient = useQueryClient();
-  const [near, setNear] = useState(false);
-  const [nav, setNav] = useState<HTMLElement | null>(null);
-  const snapshot = queryClient.getQueryData<ReaderList>([...listKey(category), page]);
-  const cachedNeighbors = snapshot ? listNeighborCodes(snapshot, code) : undefined;
-  const query = useQuery({
-    ...listQuery(category, page),
-    enabled: enabled && near && cachedNeighbors === undefined,
-  });
-  const list = query.data ?? snapshot;
-  const fromList = list ? listNeighborCodes(list, code) : undefined;
-  const finishedEmpty = near && query.isFetched && !query.isFetching && fromList === undefined;
-  const neighbors = !enabled ? undefined : (cachedNeighbors ?? fromList ?? (finishedEmpty ? { prevCode: null, nextCode: null } : undefined));
-  const waiting = enabled && neighbors === undefined;
-  useEffect(() => {
-    if (!nav || !waiting) return;
-    if (typeof IntersectionObserver === "undefined") {
-      setNear(true);
-      return;
-    }
-    const column = nav.closest<HTMLElement>(".reader-scroll");
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting)) setNear(true);
-      },
-      { root: column && elementIsReadingScrollport(column) ? column : null, rootMargin: "200px 0px" },
-    );
-    observer.observe(nav);
-    return () => observer.disconnect();
-  }, [nav, waiting]);
-  return { neighbors, navRef: setNav };
-}
-
 function Article({ data, category, page, listPage, relocateId }: { data: ReaderArticle; category: ReadCategory; page: number; listPage: number; relocateId?: string }) {
   const { item, actions } = data;
-  const { neighbors, navRef } = useArticleNeighbors(item.code, category, page, Boolean(actions));
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const session = useQuery({ ...readSessionQuery(), enabled: Boolean(actions) });
@@ -454,7 +419,6 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const selectedParagraph = chrome.open ? chrome.selection : null;
   const paragraphDepth = chrome.open ? chrome.depth : "paragraph";
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
-  const search = readerSearch(category, page);
   const originalTitle = data.originalTitle || item.title;
   const origTitleLang = data.originalTitle ? data.originalLang : item.titleLang;
   const showOriginalMetadata = Boolean(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title));
@@ -605,17 +569,10 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
             )}
           </article>
           {actions && (
-            <nav className="nav-row" aria-label="文章导航" ref={navRef}>
+            <nav className="nav-row" aria-label="文章导航">
               <button type="button" onClick={() => window.history.back()}>
                 返回
               </button>
-              {neighbors?.nextCode ? (
-                <Link to="/r/$code" params={{ code: neighbors.nextCode }} search={search} state={{ readerListPage: listPage }}>
-                  下一篇
-                </Link>
-              ) : (
-                <span className="is-disabled">下一篇</span>
-              )}
             </nav>
           )}
         </div>
