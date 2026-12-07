@@ -606,9 +606,9 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           </article>
           {actions && (
             <nav className="nav-row" aria-label="文章导航" ref={navRef}>
-              <Link to="/reader" search={readerSearch(category, listPage)}>
+              <button type="button" onClick={() => window.history.back()}>
                 返回
-              </Link>
+              </button>
               {neighbors?.nextCode ? (
                 <Link to="/r/$code" params={{ code: neighbors.nextCode }} search={search} state={{ readerListPage: listPage }}>
                   下一篇
