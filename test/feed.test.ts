@@ -23,14 +23,14 @@ const page: NotionPage = {
 /** Notion's auto-increment ID property, required for an excerpt to get a detail URL. */
 const idProperty = (number = 1) => ({ ID: { type: "unique_id", unique_id: { prefix: null, number } } });
 
-test("RSS item has exactly the requested fields and escapes XML", () => {
+test("RSS item separates book fields with blank lines and escapes XML", () => {
   const book = bookFromPage(page);
   assert.ok(book);
   assert.equal(book.pubDate?.toISOString(), "2026-10-01T08:00:00.000Z");
   const feed = renderFeed([book], "https://example.workers.dev/book.xml");
   assert.match(feed, /<link>\s*<!\[CDATA\[https:\/\/book\.douban\.com\/subject\/123\/\?a=1&b=2\]\]>/);
   assert.match(feed, /<title>\s*<!\[CDATA\[甲 & 乙\]\]>/);
-  assert.match(feed, /<!\[CDATA\[作者：张三 \| 写过 &amp; 小说<br \/>\n简介：一部 &lt;书&gt;<br \/>\n出版社：三联 &amp; 书店<br \/>\n<img src="https:\/\/example\.workers\.dev\/book\/p\/book-1" alt="封面" \/>\]\]>/);
+  assert.match(feed, /<!\[CDATA\[作者：张三 \| 写过 &amp; 小说<br \/><br \/>\n简介：一部 &lt;书&gt;<br \/><br \/>\n出版社：三联 &amp; 书店<br \/><br \/>\n<img src="https:\/\/example\.workers\.dev\/book\/p\/book-1" alt="封面" \/>\]\]>/);
   const withoutIntro = bookFromPage({ ...page, properties: { ...page.properties, 作者介绍: { type: "rich_text", rich_text: [] } } });
   assert.match(renderFeed(withoutIntro ? [withoutIntro] : [], "https://example.workers.dev/book.xml"), /作者：张三<br \/>/);
   assert.doesNotMatch(renderFeed(withoutIntro ? [withoutIntro] : [], "https://example.workers.dev/book.xml"), /作者：张三 \|/);
@@ -54,7 +54,7 @@ test("source name links to the recommendation URL", () => {
   });
   assert.ok(sourced);
   const feed = renderFeed([sourced], "https://example.workers.dev/book.xml");
-  assert.match(feed, /简介：一部 &lt;书&gt;<br \/>\n出版社：三联 &amp; 书店<br \/>\n来源：<a href="https:\/\/example\.com\/review\?a=1&amp;b=2">新京报 &amp; 周刊<\/a>/);
+  assert.match(feed, /简介：一部 &lt;书&gt;<br \/><br \/>\n出版社：三联 &amp; 书店<br \/><br \/>\n来源：<a href="https:\/\/example\.com\/review\?a=1&amp;b=2">新京报 &amp; 周刊<\/a><br \/><br \/>\n<img /);
 
   const plain = bookFromPage({
     ...page,
@@ -66,7 +66,7 @@ test("source name links to the recommendation URL", () => {
   });
   assert.ok(plain);
   const plainFeed = renderFeed([plain], "https://example.workers.dev/book.xml");
-  assert.match(plainFeed, /来源：周刊/);
+  assert.match(plainFeed, /来源：周刊<br \/><br \/>\n<img /);
   assert.doesNotMatch(plainFeed, /<a href/);
 });
 

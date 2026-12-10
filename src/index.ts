@@ -370,7 +370,7 @@ function itemDescription(book: Book, feedUrl: string): string {
     const src = htmlText(`${new URL(feedUrl).origin}${BOOK_ASSET_PREFIX}/${encodeURIComponent(book.id)}`);
     lines.push(`<img src="${src}" alt="封面" />`);
   }
-  return lines.join("<br />\n");
+  return lines.join("<br /><br />\n");
 }
 
 export function renderFeed(books: Book[], feedUrl: string): string {
