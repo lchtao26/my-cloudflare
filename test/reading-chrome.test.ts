@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ParagraphSelection } from "../src/reader/body.tsx";
-import { canSelectParagraphText, clickParagraphChrome, clickSurfaceChrome, closeChrome, savedHighlightChrome, deletedHighlightChrome, enterSplitChrome, type ReadingChrome } from "../src/reader/chrome.ts";
+import { canSelectParagraphText, clickParagraphChrome, clickSurfaceChrome, dismissParagraph, closeChrome, savedHighlightChrome, deletedHighlightChrome, enterSplitChrome, type ReadingChrome } from "../src/reader/chrome.ts";
 import { chooserLeftAction, chooserReturnFocusIndex, createChooserState, refineLineChoice, refineSentenceChoice, resolveParagraphLines, returnToParentChoice, toggleLineChoice, toggleSentenceChoice } from "../src/reader/paragraph-lines.ts";
 
 const initial: ReadingChrome = { dockVisible: true, selection: null, depth: "paragraph" };
@@ -40,13 +40,15 @@ test("clicking the same paragraph with a different highlight state switches sele
   assert.deepEqual(clickParagraphChrome({ dockVisible: true, selection: marked, depth: "paragraph" }, marked), initial);
 });
 
-test("the dock toggles independently of paragraph selection", () => {
-  const selected = clickParagraphChrome(initial, selection);
-  const hidden = clickSurfaceChrome(selected);
-  assert.deepEqual(hidden, { dockVisible: false, selection, depth: "paragraph" });
-  assert.deepEqual(clickSurfaceChrome(hidden), selected);
-  assert.deepEqual(clickParagraphChrome(hidden, selection), closeChrome());
-  assert.deepEqual(clickSurfaceChrome(enterSplitChrome(selected, selection)), initial);
+test("a tap on text or a mark first reveals the dock, then selects the paragraph", () => {
+  for (const target of [selection, { ...selection, highlightId: "mark" }]) {
+    const revealed = clickParagraphChrome(closeChrome(), target);
+    assert.deepEqual(revealed, initial);
+    const focused = clickParagraphChrome(revealed, target);
+    assert.equal(focused.selection, target);
+    assert.deepEqual(clickSurfaceChrome(focused), initial);
+  }
+  assert.deepEqual(clickSurfaceChrome(initial), closeChrome());
 });
 
 test("saving and removing a highlight updates only the still selected paragraph", () => {
@@ -73,33 +75,17 @@ test("closing chrome drops paragraph selection before opening again", () => {
   const closed: ReadingChrome = closeChrome();
   assert.deepEqual(closed, { dockVisible: false, selection: null, depth: "paragraph" });
   assert.deepEqual(clickSurfaceChrome(closed), { dockVisible: true, selection: null, depth: "paragraph" });
-  assert.deepEqual(clickParagraphChrome(closed, selection), { dockVisible: false, selection, depth: "paragraph" });
+  assert.deepEqual(clickParagraphChrome(closed, selection), initial);
 });
 
-test("a hold splits only the plain paragraph that is already selected", () => {
-  const sibling: ParagraphSelection = {
-    field: "translation",
-    paragraph: { parts: [{ text: "另一段" }], quote: "另一段", start: 6, end: 9 },
-    highlightId: null,
-  };
-  const closed = closeChrome();
-  const surface = clickSurfaceChrome(closed);
-  const selected = clickParagraphChrome(surface, selection);
-  const marked: ParagraphSelection = { ...selection, highlightId: "mark-1" };
-  const markedChrome = clickParagraphChrome(closed, marked);
-
-  assert.equal(enterSplitChrome(closed, selection), closed);
-  assert.equal(enterSplitChrome(surface, selection), surface);
-  assert.equal(enterSplitChrome(selected, sibling), selected);
-  assert.equal(enterSplitChrome(selected, other), selected);
-  assert.equal(enterSplitChrome(markedChrome, selection), markedChrome);
-  assert.equal(enterSplitChrome(markedChrome, marked), markedChrome);
-
-  const split = enterSplitChrome(selected, selection);
-  assert.deepEqual(split, { dockVisible: true, selection, depth: "split" });
-  assert.equal(enterSplitChrome(split, selection), split);
-  assert.equal(enterSplitChrome(split, sibling), split);
-  assert.deepEqual(clickParagraphChrome(split, sibling), { dockVisible: true, selection: sibling, depth: "paragraph" });
+test("holding text opens the chooser directly and closing restores the previous tools", () => {
+  for (const before of [closeChrome(), initial, clickParagraphChrome(initial, other), clickParagraphChrome(initial, selection)]) {
+    const split = enterSplitChrome(before, selection);
+    assert.equal(split.depth, "split");
+    assert.equal(split.selection, selection);
+    assert.equal(enterSplitChrome(split, other), split);
+    assert.deepEqual(dismissParagraph(split), before);
+  }
 });
 
 test("clicking a different paragraph replaces the selection and leaves split", () => {
@@ -112,14 +98,12 @@ test("a click stays on the whole paragraph until split, and switching paragraphs
   assert.equal(selected.dockVisible && selected.depth, "paragraph");
 
   const split = enterSplitChrome(selected, selection);
-  assert.deepEqual(split, { dockVisible: true, selection, depth: "split" });
+  assert.equal(split.depth, "split");
   assert.equal(enterSplitChrome(split, selection), split);
 
   const marked: ParagraphSelection = { ...selection, highlightId: "mark-1" };
   assert.equal(enterSplitChrome(selected, marked), selected);
   assert.equal(enterSplitChrome(selected, emptySelection), selected);
-  const closed = closeChrome();
-  assert.equal(enterSplitChrome(closed, selection), closed);
 
   const lines = resolveParagraphLines(selection.paragraph);
   let chooser = createChooserState(lines);

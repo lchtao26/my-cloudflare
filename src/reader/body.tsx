@@ -111,10 +111,12 @@ export function ReadingBody({
   }
 
   function gestureSelection(target: EventTarget | null): ParagraphSelection | null {
-    if (!holdParagraph || paragraphDepth === "split" || !selected || !canSelectParagraphText(selected)) return null;
+    if (!holdParagraph || paragraphDepth === "split") return null;
     const index = targetParagraphIndex(target);
-    if (index === null || index !== selectedIndex || (!ignoreMarks && target instanceof Element && target.closest("mark[data-hl]"))) return null;
-    return selected;
+    const row = index === null ? null : rows[index];
+    if (!row) return null;
+    const selection = { field: row.field, paragraph: row.paragraph, highlightId: null };
+    return canSelectParagraphText(selection) ? selection : null;
   }
 
   function arm(selection: ParagraphSelection, x: number, y: number) {
@@ -193,7 +195,20 @@ export function ReadingBody({
   }
 
   return (
-    <div ref={rootRef} id={id} className="excerpt-body" data-field={original ? "bilingual" : body.field} data-paragraph-actions={select ? "" : undefined} lang={body.lang} onClick={onClick} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onMouseDown={onMouseDown} onContextMenu={onContextMenu}>
+    <div
+      ref={rootRef}
+      id={id}
+      className="excerpt-body"
+      data-field={original ? "bilingual" : body.field}
+      data-paragraph-actions={select ? "" : undefined}
+      data-hold={holdParagraph ? "" : undefined}
+      lang={body.lang}
+      onClick={onClick}
+      onPointerDown={onPointerDown}
+      onTouchStart={onTouchStart}
+      onMouseDown={onMouseDown}
+      onContextMenu={onContextMenu}
+    >
       {rows.map(({ field, lang, paragraph, index }, position) => {
         let offset = paragraph.start;
         const relevant = highlights.filter(mark => mark.field === field && mark.start < paragraph.end && mark.end > paragraph.start);
