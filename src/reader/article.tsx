@@ -2,13 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefCallback } from "react";
 import { createExplanation, ExplanationDialog, type ExplanationAction } from "./explanation-dialog.tsx";
-import type { TokenRange } from "./tokenize.ts";
-import { canonicalText } from "./highlight-anchor.ts";
-import { type ReadCategory, type ReaderArticle, type ReaderField } from "./data.ts";
+import { type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
-import { ParagraphPanel, type ParagraphAction } from "./body-actions.tsx";
-import { clearParagraph, clickParagraphChrome, clickSurfaceChrome, closeChrome, deletedHighlightChrome, dismissParagraph, enterSplitChrome, savedHighlightChrome, type ReadingChrome } from "./chrome.ts";
-import { quoteBetween } from "./quote-slice.ts";
+import { ParagraphChooser, type ParagraphAction } from "./body-actions.tsx";
+import { clearParagraph, clickSurfaceChrome, closeChrome, holdParagraphChrome, type ReadingChrome } from "./chrome.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { PinForm } from "./pin-dialog.tsx";
 import { RelatedDialog } from "./related-dialog.tsx";
@@ -67,7 +64,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const hash = useLocation({ select: location => location.hash });
   const [relatedOpen, setRelatedOpen] = useState(false);
   const [relocateDeleteOpen, setRelocateDeleteOpen] = useState(false);
-  const [chrome, setChrome] = useState<ReadingChrome>({ dockVisible: true, selection: null, depth: "paragraph" });
+  const [chrome, setChrome] = useState<ReadingChrome>({ dockVisible: true, selection: null });
   const { progress, syncError, remoteProgress, syncToRemote, dismissRemote, gutter, mainRef } = useReaderScroll(actions ? item.code : undefined, true, Boolean(hash), signedIn, () => {
     if (!chrome.dockVisible && !chrome.selection) return false;
     setChrome(closeChrome());
@@ -215,10 +212,6 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         },
         onSuccess(result) {
           setPinPrompt(null);
-          if (action.type === "highlight" && result.highlights && result.highlights.length === 1) {
-            const mark = result.highlights[0];
-            if (mark) setChrome(current => savedHighlightChrome(current, mark));
-          }
           if (action.type === "relocate") {
             const targetId = result.highlight?.id ?? action.data.id;
             exitRelocate(targetId ? `hl-${targetId}` : undefined);
@@ -231,8 +224,6 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
               setToast({ message: "已删除划线" });
               return;
             }
-            const deletedId = result.id ?? action.data.id;
-            if (deletedId) setChrome(current => deletedHighlightChrome(current, deletedId));
             if (hash === `hl-${action.data.id}`) {
               history.replaceState(history.state, "", location.pathname + location.search);
             }
@@ -247,85 +238,46 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     setToast({ message: copied ? "已复制" : "复制失败，请检查剪贴板权限" });
   }
 
-  function explain(field: ReaderField, ranges: TokenRange[], context?: "paragraph" | "around") {
-    run({
-      type: "explain",
-      quote: ranges.map(range => range.quote).join("\n"),
-      data: { action: "explain", field, ranges: JSON.stringify(ranges), ...(context ? { context } : {}), ...(context === "paragraph" ? { save: "1" } : {}) },
-    });
-  }
-
-  const paragraphAction: ParagraphAction = (type, ranges) => {
-    const selected = chrome.selection;
-    if (!selected) return;
-    if (chrome.depth === "paragraph") setChrome(clearParagraph);
-    if (type === "copy" && !selected.highlightId) {
-      void copySelection(ranges ? ranges.map(range => range.quote).join("\n") : selected.paragraph.quote);
-      return;
-    }
-    if (ranges) {
-      const length = ranges.reduce((total, range) => total + range.end - range.start, 0);
-      if (!ranges.length || length > 1500) {
-        if (length > 1500) setFailure({ message: "最多选择 1500 字。" });
-        return;
-      }
-      if (type === "relocate") {
-        if (!relocating || ranges.length !== 1) return;
-        setChrome(closeChrome());
-        run({ type: "relocate", data: { action: "relocate", id: relocating.id, field: selected.field, ranges: JSON.stringify(ranges) } });
-        return;
-      }
-      const field = selected.field;
-      if (type === "highlight") {
-        setChrome(clearParagraph);
-        run({ type, data: { field, ranges: JSON.stringify(ranges) } });
-      } else if (type === "explain") {
-        explain(field, ranges, "paragraph");
-      }
-      return;
-    }
-    if (type === "relocate") {
-      if (!relocating) return;
-      const { start, end, quote } = selected.paragraph;
-      if (end === start) return;
-      if (end - start > 1500) {
-        setFailure({ message: "段落最多 1500 字。" });
-        return;
-      }
-      run({ type: "relocate", data: { action: "relocate", id: relocating.id, field: selected.field, start: String(start), end: String(end), quote } });
-      return;
-    }
+  function paragraphAction(action: ParagraphAction) {
+    if (!chrome.selection || mutation.isPending) return;
+    const { type } = action;
     if (type === "delete") {
-      if (selected.highlightId) run({ type, data: { action: "delete", id: selected.highlightId } });
+      setChrome(clearParagraph);
+      run({ type, data: { action: type, id: action.id } });
       return;
     }
-    if (selected.highlightId && (type === "explain" || type === "copy")) {
-      const mark = highlights.find(item => item.id === selected.highlightId);
-      if (!mark || mark.end <= mark.start) return;
-      if (type === "explain" && mark.end - mark.start > 1500) {
-        setFailure({ message: "最多选择 1500 字。" });
-        return;
-      }
-      const source = selected.field === "original" ? data.original : selected.field === "terms" ? data.terms : data.body;
-      const quote = quoteBetween(source, mark.start, mark.end);
-      if (canonicalText(quote).length !== mark.end - mark.start) {
-        setFailure({ message: "正文已更新，请刷新后重试。" });
-        return;
-      }
-      if (type === "copy") void copySelection(quote);
-      else explain(selected.field, [{ start: mark.start, end: mark.end, quote }]);
+    const { field, paragraph } = chrome.selection;
+    const { start, end, quote } = paragraph;
+    const { submit } = action;
+    const ranges = submit.kind === "paragraph" ? [{ start, end, quote }] : submit.ranges;
+    const text = ranges.map(range => range.quote).join("\n");
+    if (type === "copy") {
+      void copySelection(text);
       return;
     }
-    const { start, end, quote } = selected.paragraph;
-    if (end === start) return;
-    if (end - start > 1500) {
-      setFailure({ message: "段落最多 1500 字。" });
+    const length = ranges.reduce((total, range) => total + range.end - range.start, 0);
+    if (length > 1500) {
+      setFailure({ message: submit.kind === "paragraph" ? "段落最多 1500 字。" : "最多选择 1500 字。" });
       return;
     }
-    const field = selected.field;
-    if (type === "highlight") run({ type, data: { field, start: String(start), end: String(end), quote } });
-    else if (type === "explain") explain(field, [{ start, end, quote }], "around");
-  };
+    if (type === "explain") {
+      run({
+        type,
+        quote: text,
+        data: { action: type, field, ranges: JSON.stringify(ranges), ...(submit.kind === "paragraph" ? { context: "around" } : { context: "paragraph", save: "1" }) },
+      });
+      return;
+    }
+    const target: ReaderAction["data"] = submit.kind === "paragraph" ? { field, start: String(start), end: String(end), quote } : { field, ranges: JSON.stringify(ranges) };
+    if (type === "relocate") {
+      if (!relocating || ranges.length !== 1) return;
+      setChrome(clearParagraph);
+      run({ type, data: { ...target, action: type, id: relocating.id } });
+    } else {
+      setChrome(clearParagraph);
+      run({ type, data: target });
+    }
+  }
 
   useEffect(() => {
     if (!actions) return;
@@ -370,56 +322,23 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     if (node) main.scrollTop += node.getBoundingClientRect().top - position.top;
   }, [mode]);
 
-  function selectParagraph(selection: ParagraphSelection) {
-    setChrome(current => clickParagraphChrome(current, selection));
-  }
-
   function holdParagraph(selection: ParagraphSelection) {
     setToast(null);
-    setChrome(current => enterSplitChrome(current, selection));
-  }
-
-  function enterSplit() {
-    if (chrome.selection) holdParagraph(chrome.selection);
+    setChrome(current => holdParagraphChrome(current, selection));
   }
 
   function showReadingActions(event: MouseEvent<HTMLElement>) {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const target = event.target;
-    if (!(target instanceof Element) || target.closest("a,button,.paragraph-tools") || window.getSelection()?.toString()) return;
+    if (!(target instanceof Element) || target.closest("a,button,img") || window.getSelection()?.toString()) return;
     event.stopPropagation();
     setChrome(clickSurfaceChrome);
   }
 
-  const canSelectParagraph = Boolean(actions?.highlightsEnabled && login.isSuccess);
-  const selectedParagraph = canSelectParagraph ? chrome.selection : null;
-  const paragraphDepth = chrome.depth;
-  const panel = selectedParagraph && signedIn && (
-    <ParagraphPanel
-      selected={selectedParagraph}
-      mode={paragraphDepth}
-      toast={toast?.message}
-      relocating={Boolean(relocating)}
-      pending={mutation.isPending}
-      enterSplit={enterSplit}
-      dismiss={() => {
-        setToast(null);
-        setChrome(dismissParagraph);
-      }}
-      act={paragraphAction}
-    />
-  );
-  const splitting = paragraphDepth === "split";
-  const showBottomPanel = selectedParagraph && (!signedIn || (relocating && !splitting));
-  const bodyProps = {
-    highlights,
-    selected: selectedParagraph,
-    select: canSelectParagraph ? selectParagraph : undefined,
-    paragraphDepth,
-    paragraphTools: showBottomPanel || splitting ? null : panel,
-    holdParagraph: canSelectParagraph && signedIn ? holdParagraph : undefined,
-    ignoreMarks: Boolean(relocating),
-  };
+  const canHold = Boolean(actions?.highlightsEnabled && login.isSuccess);
+  const selected = canHold ? chrome.selection : null;
+  const chooserOpen = Boolean(selected && signedIn);
+  const bodyProps = { highlights, holdParagraph: canHold ? holdParagraph : undefined };
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const retryByProxy = mutation.error instanceof DirectConnectionError;
   const originalTitle = data.originalTitle || item.title;
@@ -429,7 +348,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const showOriginalMetadata = Boolean(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title));
   return (
     <div
-      className={toast && !splitting ? "reader-surface reader-article has-toast" : "reader-surface reader-article"}
+      className={toast && !chooserOpen ? "reader-surface reader-article has-toast" : "reader-surface reader-article"}
       {...gutter}
       onClickCapture={() => {
         scrollIntent.current = false;
@@ -456,7 +375,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           <div className="relocate-bar-row">
             <div className="relocate-bar-copy">
               <p className="relocate-bar-quote">重新定位：{relocating.quote}</p>
-              <p className="relocate-bar-note">{signedIn ? "点选段落或长按选字，然后点击「更新划线」" : login.isSuccess ? "请先登录后再重新定位" : "正在确认登录状态…"}</p>
+              <p className="relocate-bar-note">{signedIn ? "长按段落，按需选字后点击「更新划线」" : login.isSuccess ? "请先登录后再重新定位" : "正在确认登录状态…"}</p>
             </div>
             <div className="relocate-bar-actions">
               {!signedIn && login.isSuccess && <a href={`/auth?next=${encodeURIComponent(pathname + searchStr + hash)}`}>登录</a>}
@@ -532,10 +451,20 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           )}
         </article>
       </main>
-      {splitting && panel}
-      {showBottomPanel &&
+      {selected &&
         (signedIn ? (
-          <div className="reading-actions">{panel}</div>
+          <ParagraphChooser
+            selected={selected}
+            highlights={highlights}
+            toast={toast?.message}
+            relocating={Boolean(relocating)}
+            pending={mutation.isPending}
+            dismiss={() => {
+              setToast(null);
+              setChrome(clearParagraph);
+            }}
+            act={paragraphAction}
+          />
         ) : (
           <div className="reading-actions login-actions" role="region" aria-label="登录">
             <div className="reading-actions-row">
@@ -544,7 +473,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
             </div>
           </div>
         ))}
-      {actions && chrome.dockVisible && !(relocating && showBottomPanel) && (
+      {actions && chrome.dockVisible && !(relocating && selected && !signedIn) && (
         <div className="article-dock-wrap">
           <ArticleDock
             back={() => {
@@ -562,8 +491,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           />
         </div>
       )}
-      <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={toast && !splitting ? "" : undefined}>
-        {!splitting && toast?.message}
+      <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={toast && !chooserOpen ? "" : undefined}>
+        {!chooserOpen && toast?.message}
       </div>
       {chrome.dockVisible && !relocating && remoteProgress !== null && (
         <div className="progress-sync" role="region" aria-label="阅读进度同步">

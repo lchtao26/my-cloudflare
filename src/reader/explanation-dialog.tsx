@@ -46,6 +46,7 @@ function Excerpt({ quote, lang }: { quote: string; lang?: string }) {
 
   return (
     <blockquote className="explanation-quote">
+      <div className="zen-quote-mark" aria-hidden="true" />
       <p id="explanation-quote" ref={ref} lang={lang} className={expanded ? undefined : "collapsed"}>
         {quote}
       </p>

@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent } from "react";
 import type { ParagraphSelection } from "./body.tsx";
-import { canSelectParagraphText, paragraphToolsTop, type ParagraphAnchor, type ParagraphDepth } from "./chrome.ts";
+import { matchingHighlight } from "./chrome.ts";
+import type { ResolvedHighlight } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
-import { chooserLeftAction, chooserReturnFocusIndex, chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoice, resolveLineSentences, resolveParagraphLines, returnToParentChoice, toggleCharChoice, toggleLineChoice, toggleSentenceChoice, type ChooserState } from "./paragraph-lines.ts";
+import { chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoice, resolveLineSentences, resolveParagraphLines, returnToParentChoice, toggleCharChoice, toggleLineChoice, toggleSentenceChoice, type ChooserState, type ChooserSubmit } from "./paragraph-lines.ts";
 import { beginPress, installReleaseGuard, type PressHandle } from "./press-hold.ts";
 import { tokenizeGraphemes, type TokenRange } from "./tokenize.ts";
 
-export type ParagraphAction = (type: "highlight" | "relocate" | "delete" | "explain" | "copy", ranges?: TokenRange[]) => void;
+type SubmitAction = "highlight" | "relocate" | "explain" | "copy";
+export type ParagraphAction = { type: SubmitAction; submit: ChooserSubmit } | { type: "delete"; id: string };
 type ChoiceMode = "lines" | "sentences";
 
 const explainIcon = (
@@ -37,7 +39,7 @@ function previewLabel(kind: ChooserState["kind"]) {
   return "选择文字";
 }
 
-function ParagraphChooser({ selected, relocating, pending, dismiss, act, toast }: { selected: ParagraphSelection; relocating: boolean; pending: boolean; dismiss: () => void; act: ParagraphAction; toast?: string }) {
+export function ParagraphChooser({ selected, highlights, relocating, pending, dismiss, act, toast }: { selected: ParagraphSelection; highlights: ResolvedHighlight[]; relocating: boolean; pending: boolean; dismiss: () => void; act: (action: ParagraphAction) => void; toast?: string }) {
   const lines = useMemo(() => resolveParagraphLines(selected.paragraph), [selected.paragraph]);
   const lineSentenceCounts = useMemo(() => lines.map(line => resolveLineSentences(line).length), [lines]);
   const [chooser, setChooser] = useState<ChooserState>(() => createChooserState(lines));
@@ -52,9 +54,11 @@ function ParagraphChooser({ selected, relocating, pending, dismiss, act, toast }
   const charTokens = useMemo(() => (activeTarget ? tokenizeGraphemes(activeTarget.quote, activeTarget.start) : []), [activeTarget]);
   const selectableCharCount = useMemo(() => charTokens.reduce((count, token) => count + (token.kind === "token" ? 1 : 0), 0), [charTokens]);
   const submit = chooserSubmit(chooser, selected.paragraph, lines, charTokens);
-  const multiRange = relocating && submit.kind === "ranges" && submit.ranges.length > 1;
-  const hasSelection = submit.kind === "ranges";
-  const leftAction = chooserLeftAction(chooser);
+  const multiRange = relocating && submit?.kind === "ranges" && submit.ranges.length > 1;
+  const disabled = pending || multiRange || !submit;
+  const mark = submit && !relocating ? matchingHighlight(selected, submit, highlights) : undefined;
+  const parent = chooser.kind === "lines" ? null : chooser.parent;
+  const hint = multiRange ? "请选择连续内容" : parent && submit?.kind === "paragraph" ? "未选择时默认整段" : null;
 
   function clearPress() {
     pressRef.current?.cancel();
@@ -147,9 +151,10 @@ function ParagraphChooser({ selected, relocating, pending, dismiss, act, toast }
     }
   }
 
-  function runSubmit(type: "explain" | "highlight" | "relocate" | "copy") {
-    if (pending || multiRange || submit.kind !== "ranges") return;
-    act(type, submit.ranges);
+  function runSubmit(type: SubmitAction) {
+    if (disabled) return;
+    if (type === "highlight" && mark) act({ type: "delete", id: mark.id });
+    else act({ type, submit });
   }
 
   function choiceRows(items: readonly TokenRange[], selected: ReadonlySet<number>, mode: ChoiceMode, sentenceSource = "") {
@@ -207,7 +212,7 @@ function ParagraphChooser({ selected, relocating, pending, dismiss, act, toast }
       <div id="body-actions" data-mode={chooser.kind}>
         <div id="body-preview-scroll" ref={previewScrollRef}>
           <div className="zen-page">
-            <div className="zen-rule" aria-hidden="true" />
+            <div className="zen-quote-mark" aria-hidden="true" />
             <div id="body-preview" role="group" aria-label={previewLabel(chooser.kind)}>
               {chooser.kind === "chars"
                 ? charTokens.map((token, index) => {
@@ -238,52 +243,48 @@ function ParagraphChooser({ selected, relocating, pending, dismiss, act, toast }
         <div className="zen-toast" role="status" aria-live="polite" aria-atomic="true">
           {toast && <span>{toast}</span>}
         </div>
-        {multiRange && (
+        {hint && (
           <div className="zen-hint" role="status">
-            请选择连续内容
+            {hint}
           </div>
         )}
         <div id="zen-tools">
-          {hasSelection && (
-            <div id="body-actions-buttons" role="toolbar" aria-label="摘录操作">
-              {relocating ? (
-                <button id="body-highlight" type="button" aria-disabled={pending || multiRange || undefined} onClick={() => runSubmit("relocate")}>
-                  {highlightIcon()}
-                  更新划线
+          <div id="body-actions-buttons" role="toolbar" aria-label={submit?.kind === "paragraph" ? "整段操作" : "选中文字操作"}>
+            {relocating ? (
+              <button id="body-highlight" type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("relocate")}>
+                {highlightIcon()}
+                更新划线
+              </button>
+            ) : (
+              <>
+                <button id="body-explain" type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("explain")}>
+                  {explainIcon}
+                  解释
                 </button>
-              ) : (
-                <>
-                  <button id="body-explain" type="button" aria-disabled={pending || undefined} onClick={() => runSubmit("explain")}>
-                    {explainIcon}
-                    解释
-                  </button>
-                  <button id="body-highlight" type="button" aria-disabled={pending || undefined} onClick={() => runSubmit("highlight")}>
-                    {highlightIcon()}
-                    划线
-                  </button>
-                  <button id="body-copy" type="button" aria-disabled={pending || undefined} onClick={() => runSubmit("copy")}>
-                    {copyIcon}
-                    复制
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-          {leftAction === "back" ? (
+                <button id={mark ? "body-unhighlight" : "body-highlight"} type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("highlight")}>
+                  {highlightIcon(Boolean(mark))}
+                  {mark ? "取消划线" : "划线"}
+                </button>
+                <button id="body-copy" type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("copy")}>
+                  {copyIcon}
+                  复制
+                </button>
+              </>
+            )}
+          </div>
+          {parent && (
             <button
               id="body-back"
               type="button"
               className="zen-exit"
               aria-label="返回"
               onClick={event => {
-                const parent = chooser.kind === "lines" ? null : chooser.parent;
-                const returnIndex = chooserReturnFocusIndex(chooser);
                 clearPress();
                 setChooser(returnToParentChoice);
-                if (event.detail !== 0 || parent === null || returnIndex === null) return;
+                if (event.detail !== 0) return;
                 const attribute = parent.kind === "lines" ? "data-line" : "data-sentence";
                 requestAnimationFrame(() => {
-                  const target = document.querySelector<HTMLElement>(`#body-preview .line-item[${attribute}="${returnIndex}"]`) ?? document.querySelector<HTMLElement>("#body-preview .line-item");
+                  const target = document.querySelector<HTMLElement>(`#body-preview .line-item[${attribute}="${parent.focusIndex}"]`) ?? document.querySelector<HTMLElement>("#body-preview .line-item");
                   target?.focus({ preventScroll: true });
                 });
               }}
@@ -292,144 +293,25 @@ function ParagraphChooser({ selected, relocating, pending, dismiss, act, toast }
                 <path d="m14.5 6-6 6 6 6" />
               </svg>
             </button>
-          ) : (
-            <button
-              id="body-close"
-              type="button"
-              className="zen-exit"
-              aria-label="关闭"
-              onClick={event => {
-                clearPress();
-                const dialog = event.currentTarget.closest("dialog");
-                if (dialog) dialog.close();
-              }}
-            >
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                <path d="M6 6l12 12" />
-                <path d="M18 6L6 18" />
-              </svg>
-            </button>
           )}
+          <button
+            id="body-close"
+            type="button"
+            className="zen-exit"
+            aria-label="关闭"
+            onClick={event => {
+              clearPress();
+              const dialog = event.currentTarget.closest("dialog");
+              if (dialog) dialog.close();
+            }}
+          >
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+              <path d="M6 6l12 12" />
+              <path d="M18 6L6 18" />
+            </svg>
+          </button>
         </div>
       </div>
     </ReaderDialog>
-  );
-}
-
-function placeParagraphTools(tools: HTMLDivElement | null, anchor?: ParagraphAnchor) {
-  const body = tools?.parentElement;
-  const paragraph = body?.querySelector<HTMLElement>("[data-selected]");
-  const scroller = body?.closest<HTMLElement>(".reader-scroll");
-  const surface = scroller?.closest<HTMLElement>(".reader-surface");
-  if (!tools || !body || !paragraph || !scroller || !surface) return;
-  const viewport = window.visualViewport;
-
-  const place = () => {
-    const row = paragraph.getBoundingClientRect();
-    const reading = scroller.getBoundingClientRect();
-    const viewportTop = viewport?.offsetTop ?? 0;
-    const viewportLeft = viewport?.offsetLeft ?? 0;
-    const sync = surface.querySelector(".progress-sync")?.getBoundingClientRect();
-    const dock = surface.querySelector(".article-dock-wrap")?.getBoundingClientRect();
-    const minLeft = Math.max(reading.left, viewportLeft) + 8;
-    const maxRight = Math.min(reading.right, viewportLeft + (viewport?.width ?? window.innerWidth)) - 8;
-    const top = paragraphToolsTop(row, { top: Math.max(reading.top, viewportTop, sync?.bottom ?? 0), bottom: Math.min(reading.bottom, viewportTop + (viewport?.height ?? window.innerHeight), dock?.top ?? reading.bottom) }, tools.offsetHeight, anchor);
-    const width = tools.offsetWidth;
-    if (top === null || width > maxRight - minLeft) {
-      tools.style.visibility = "hidden";
-      return;
-    }
-    const center = (row.left + row.right - width) / 2;
-    tools.style.top = `${top}px`;
-    tools.style.left = `${Math.max(minLeft, Math.min(center, maxRight - width))}px`;
-    tools.style.visibility = "visible";
-  };
-
-  place();
-  const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
-  observer?.observe(body);
-  observer?.observe(paragraph);
-  observer?.observe(scroller);
-  observer?.observe(tools);
-  const chromeObserver = new MutationObserver(place);
-  chromeObserver.observe(surface, { childList: true });
-  window.addEventListener("resize", place);
-  scroller.addEventListener("scroll", place, { passive: true });
-  viewport?.addEventListener("resize", place);
-  viewport?.addEventListener("scroll", place);
-  return () => {
-    observer?.disconnect();
-    chromeObserver.disconnect();
-    window.removeEventListener("resize", place);
-    scroller.removeEventListener("scroll", place);
-    viewport?.removeEventListener("resize", place);
-    viewport?.removeEventListener("scroll", place);
-  };
-}
-
-export function ParagraphPanel({ selected, mode, relocating = false, pending, enterSplit, dismiss, act, toast }: { selected: ParagraphSelection; mode: ParagraphDepth; relocating?: boolean; pending: boolean; enterSplit: () => void; dismiss: () => void; act: ParagraphAction; toast?: string }) {
-  const toolsRef = useCallback((tools: HTMLDivElement | null) => placeParagraphTools(tools, selected.anchor), [selected]);
-  const marking = !relocating && selected.highlightId !== null;
-  if (mode === "split" && !marking && canSelectParagraphText(selected)) {
-    return <ParagraphChooser key={`${selected.field}:${selected.paragraph.start}:${selected.paragraph.end}`} selected={selected} relocating={relocating} pending={pending} dismiss={dismiss} act={act} toast={toast} />;
-  }
-  const allowSplit = canSelectParagraphText(selected);
-
-  const split = allowSplit && (
-    <button
-      id="body-split"
-      className="keyboard-only"
-      type="button"
-      onClick={event => {
-        enterSplit();
-        if (event.detail === 0) {
-          requestAnimationFrame(() => document.querySelector<HTMLElement>("#body-preview .line-item, #body-preview .token")?.focus({ preventScroll: true }));
-        }
-      }}
-    >
-      拆分
-    </button>
-  );
-
-  if (relocating) {
-    return (
-      <div id="body-actions" data-mode="body">
-        <div id="body-actions-buttons" className="reading-actions-row" role="toolbar" aria-label="段落">
-          <button id="body-close" type="button" onClick={dismiss}>
-            关闭
-          </button>
-          {split}
-          <button
-            id="body-highlight"
-            type="button"
-            aria-disabled={pending || !allowSplit || undefined}
-            onClick={() => {
-              if (pending || !allowSplit) return;
-              act("relocate");
-            }}
-          >
-            更新划线
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div id="body-actions" className="paragraph-tools" ref={toolsRef} role="toolbar" aria-label="段落" lang="zh" data-mode={marking ? "mark" : "body"}>
-      {split}
-      <button id="body-explain" type="button" disabled={pending} onClick={() => act("explain")}>
-        {explainIcon}
-        解释
-      </button>
-      <button id={marking ? "body-unhighlight" : "body-highlight"} type="button" aria-pressed={marking} disabled={pending} onClick={() => act(marking ? "delete" : "highlight")}>
-        {highlightIcon(marking)}
-        {marking ? "取消划线" : "划线"}
-      </button>
-      <button id="body-copy" type="button" disabled={pending} onClick={() => act("copy")}>
-        {copyIcon}
-        复制
-      </button>
-    </div>
   );
 }

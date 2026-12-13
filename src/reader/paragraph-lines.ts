@@ -44,9 +44,7 @@ export type ChooserState =
       parent: LinesSnapshot | SentencesSnapshot | null;
     };
 
-export type ChooserSubmit = { kind: "ranges"; ranges: TokenRange[] } | { kind: "disabled" };
-
-export type ChooserLeftAction = "close" | "back";
+export type ChooserSubmit = { kind: "ranges"; ranges: TokenRange[] } | { kind: "paragraph" };
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const CJK_BREAKS = new Set(["。", "！", "？", "；", "…"]);
@@ -497,23 +495,16 @@ export function returnToParentChoice(state: ChooserState): ChooserState {
   };
 }
 
-export function chooserReturnFocusIndex(state: ChooserState): number | null {
-  if (state.kind === "lines" || state.parent === null) return null;
-  return state.parent.focusIndex;
-}
-
-export function chooserLeftAction(state: ChooserState): ChooserLeftAction {
-  return state.kind !== "lines" && state.parent !== null ? "back" : "close";
-}
-
-export function chooserSubmit(state: ChooserState, paragraph: ReaderParagraph, lines: readonly ParagraphLine[], charTokens?: readonly Token[]): ChooserSubmit {
+export function chooserSubmit(state: ChooserState, paragraph: ReaderParagraph, lines: readonly ParagraphLine[], charTokens?: readonly Token[]): ChooserSubmit | null {
+  if (!lines.length || paragraph.end <= paragraph.start) return null;
+  const selected = state.kind === "lines" ? state.selectedLines : state.kind === "sentences" ? state.selectedSentences : state.selectedChars;
+  if (!selected.size) return { kind: "paragraph" };
   let ranges: TokenRange[];
-  if (state.kind === "lines") ranges = mergeSelectedLines(paragraph, lines, state.selectedLines);
-  else if (state.kind === "sentences") ranges = mergeSelectedLines(paragraph, state.sentences, state.selectedSentences);
-  else {
-    if (state.selectedChars.size === 0) return { kind: "disabled" };
+  if (state.kind === "chars") {
     const tokens = charTokens ? [...charTokens] : tokenizeGraphemes(state.target.quote, state.target.start);
-    ranges = tokenRanges(state.target.quote, tokens, state.selectedChars);
+    ranges = tokenRanges(state.target.quote, tokens, selected);
+  } else {
+    ranges = mergeSelectedLines(paragraph, state.kind === "lines" ? lines : state.sentences, selected);
   }
-  return ranges.length > 0 ? { kind: "ranges", ranges } : { kind: "disabled" };
+  return ranges.length > 0 ? { kind: "ranges", ranges } : null;
 }

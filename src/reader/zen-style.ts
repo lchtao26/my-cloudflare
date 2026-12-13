@@ -39,8 +39,8 @@ export const ZEN_STYLE = `
 .explanation-page {
   max-width: 620px;
   margin: 0 auto;
-  padding: 56px 28px 24px;
-  padding-top: calc(56px + env(safe-area-inset-top,0px));
+  padding: 40px 28px 24px;
+  padding-top: calc(40px + env(safe-area-inset-top,0px));
   overflow-wrap: break-word;
 }
 .explanation-quote {
@@ -48,13 +48,12 @@ export const ZEN_STYLE = `
   padding: 0;
   border: 0;
 }
-.explanation-quote::before {
-  content: "";
+.zen-quote-mark::before {
+  content: "“";
   display: block;
-  width: 28px;
-  height: 3px;
-  margin-bottom: 18px;
-  background: currentColor;
+  height: 28px;
+  margin: 0 0 8px -2px;
+  font: bold 58px/1 Georgia, serif;
 }
 .explanation-quote p {
   margin: 0;
@@ -146,8 +145,9 @@ export const ZEN_STYLE = `
   max-width: 540px;
   min-height: 0;
   margin-top: 54px;
-  margin-bottom: 92px;
-  margin-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  margin-top: calc(54px + env(safe-area-inset-top, 0px));
+  margin-bottom: 108px;
+  margin-bottom: calc(108px + env(safe-area-inset-bottom, 0px));
   padding: 20px 28px 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -163,12 +163,6 @@ export const ZEN_STYLE = `
 #zen-dialog #body-preview-scroll::before { flex: 1 0 10px; }
 #zen-dialog #body-preview-scroll::after { flex: 1.65 0 14px; }
 #zen-dialog .zen-page { flex: none; }
-#zen-dialog .zen-rule {
-  width: 28px;
-  height: 3px;
-  margin: 0 0 22px 3px;
-  background: currentColor;
-}
 #zen-dialog #body-preview {
   font-size: 24px;
   line-height: 1.95;
@@ -290,6 +284,8 @@ export const ZEN_STYLE = `
   color: inherit;
 }
 #zen-dialog #body-actions-buttons button + button { margin-left: 4px; }
+#zen-dialog #body-actions-buttons #body-highlight,
+#zen-dialog #body-actions-buttons #body-unhighlight { flex-grow: 1.45; }
 #zen-dialog #body-actions-buttons button svg {
   flex: none;
   width: 16px;
@@ -324,6 +320,15 @@ export const ZEN_STYLE = `
 #zen-dialog .zen-exit:active {
   background: var(--zen-ink);
   color: var(--zen-paper);
+}
+#zen-dialog #body-back {
+  position: fixed;
+  top: 10px;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: 16px;
+  width: 44px;
+  height: 44px;
+  border: 0;
 }
 #zen-dialog .zen-toast,
 #zen-dialog .zen-hint {
@@ -361,15 +366,10 @@ export const ZEN_STYLE = `
 }
 @media (max-width: 375px), (max-height: 700px) {
   #zen-dialog #body-preview-scroll { padding: 16px 24px 0; }
-  #zen-dialog .zen-rule { margin-bottom: 18px; }
   #zen-dialog #body-preview { font-size: 23px; line-height: 1.92; }
-}
-@media (max-height: 680px) {
-  #zen-dialog #body-preview-scroll { margin-top: 30px; }
 }
 @media (max-width: 340px), (max-height: 600px) {
   #zen-dialog #body-preview-scroll { padding: 14px 22px 0; }
-  #zen-dialog .zen-rule { width: 24px; margin-bottom: 16px; }
   #zen-dialog #body-preview { font-size: 22px; line-height: 1.88; }
   #zen-dialog #zen-tools button { font-size: 13px; }
   #zen-dialog #body-actions-buttons button svg { width: 15px; height: 15px; margin-right: 5px; }

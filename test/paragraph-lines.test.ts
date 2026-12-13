@@ -4,8 +4,6 @@ import type { ReaderParagraph } from "../src/reader/data.ts";
 import { explanationMarkdown, type MarkdownNode } from "../src/reader/explanation-markdown.ts";
 import { canonicalText } from "../src/reader/highlight-anchor.ts";
 import {
-  chooserLeftAction,
-  chooserReturnFocusIndex,
   chooserSubmit,
   createChooserState,
   mergeSelectedLines,
@@ -188,12 +186,10 @@ test("multiline chooser selects lines, refines only one line to graphemes, and r
 
   let state = createChooserState(lines);
   assert.equal(state.kind, "lines");
-  assert.equal(chooserLeftAction(state), "close");
-  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "disabled" });
+  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "paragraph" });
 
   state = toggleLineChoice(state, 0, lines.length);
   state = toggleLineChoice(state, 2, lines.length);
-  assert.equal(chooserLeftAction(state), "close");
   assert.deepEqual(chooserSubmit(state, p, lines), {
     kind: "ranges",
     ranges: [
@@ -204,13 +200,11 @@ test("multiline chooser selects lines, refines only one line to graphemes, and r
 
   state = refineLineChoice(state, lines, 1);
   assert.equal(state.kind, "chars");
-  assert.equal(chooserLeftAction(state), "back");
   if (state.kind !== "chars" || state.parent === null || state.parent.kind !== "lines") assert.fail("expected chars under lines");
   assert.deepEqual(state.target, lines[1]);
   assert.equal(state.parent.focusIndex, 1);
   assert.deepEqual([...state.parent.selectedLines], [0, 2]);
-  assert.equal(chooserReturnFocusIndex(state), 1);
-  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "disabled" });
+  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "paragraph" });
 
   state = toggleCharChoice(state, 0, 10);
   state = toggleCharChoice(state, 1, 10);
@@ -227,7 +221,6 @@ test("multiline chooser selects lines, refines only one line to graphemes, and r
 
   const restored = returnToParentChoice(state);
   assert.equal(restored.kind, "lines");
-  assert.equal(chooserLeftAction(restored), "close");
   if (restored.kind !== "lines") assert.fail("expected lines");
   assert.deepEqual([...restored.selectedLines], [0, 2]);
   assert.deepEqual(chooserSubmit(restored, p, lines), {
@@ -239,7 +232,7 @@ test("multiline chooser selects lines, refines only one line to graphemes, and r
   });
 });
 
-test("single-line paragraph opens directly in character selection with no actions until a character is selected", () => {
+test("single-line paragraph opens directly in character selection with whole paragraph actions", () => {
   const p = paragraph("单行文本", 20);
   const lines = paragraphLines(p);
   assert.equal(lines.length, 1);
@@ -248,14 +241,11 @@ test("single-line paragraph opens directly in character selection with no action
   assert.equal(state.kind, "chars");
   if (state.kind !== "chars") assert.fail("expected chars");
   assert.equal(state.parent, null);
-  assert.equal(chooserLeftAction(state), "close");
-  assert.equal(chooserReturnFocusIndex(state), null);
-  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "disabled" });
+  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "paragraph" });
   assert.equal(returnToParentChoice(state), state);
 
   state = toggleCharChoice(state, 1, 4);
   state = toggleCharChoice(state, 2, 4);
-  assert.equal(chooserLeftAction(state), "close");
   const selected = chooserSubmit(state, p, lines);
   assert.deepEqual(selected, {
     kind: "ranges",
@@ -415,7 +405,6 @@ test("multiline chooser walks lines, sentences, and characters, then restores bo
 
   let state = createChooserState(lines);
   assert.equal(state.kind, "lines");
-  assert.equal(chooserLeftAction(state), "close");
   assertParent(state, null);
   state = toggleLineChoice(state, 0, lines.length);
   state = toggleLineChoice(state, 2, lines.length);
@@ -428,9 +417,7 @@ test("multiline chooser walks lines, sentences, and characters, then restores bo
   );
   assert.deepEqual([...state.parent.selectedLines], [0, 2]);
   assert.equal(state.parent.focusIndex, 0);
-  assert.equal(chooserLeftAction(state), "back");
-  assert.equal(chooserReturnFocusIndex(state), 0);
-  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "disabled" });
+  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "paragraph" });
 
   state = toggleSentenceChoice(state, 1);
   assert.deepEqual(chooserSubmit(state, p, lines), { kind: "ranges", ranges: [{ start: 32, end: 34, quote: "乙！" }] });
@@ -444,8 +431,7 @@ test("multiline chooser walks lines, sentences, and characters, then restores bo
   assert.deepEqual([...state.parent.selectedSentences], [1]);
   assert.equal(state.parent.focusIndex, 0);
   assert.equal(state.parent.parent?.kind, "lines");
-  assert.equal(chooserLeftAction(state), "back");
-  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "disabled" });
+  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "paragraph" });
   state = toggleCharChoice(state, 0, 2);
   assert.deepEqual(chooserSubmit(state, p, lines), { kind: "ranges", ranges: [{ start: 30, end: 31, quote: "甲" }] });
 
@@ -453,12 +439,10 @@ test("multiline chooser walks lines, sentences, and characters, then restores bo
   assert.equal(sentences.kind, "sentences");
   if (sentences.kind !== "sentences") assert.fail("expected sentences");
   assert.deepEqual([...sentences.selectedSentences], [1]);
-  assert.equal(chooserLeftAction(sentences), "back");
   const linesState = returnToParentChoice(sentences);
   assert.equal(linesState.kind, "lines");
   if (linesState.kind !== "lines") assert.fail("expected lines");
   assert.deepEqual([...linesState.selectedLines], [0, 2]);
-  assert.equal(chooserLeftAction(linesState), "close");
   assert.equal(returnToParentChoice(linesState), linesState);
 });
 
@@ -471,15 +455,13 @@ test("a one-sentence line skips the sentence layer and returns straight to lines
   assert.equal(state.kind, "chars");
   if (state.kind !== "chars" || state.parent === null || state.parent.kind !== "lines") assert.fail("expected chars under lines");
   assert.deepEqual(state.target, lines[1]);
-  assert.equal(chooserLeftAction(state), "back");
-  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "disabled" });
-  assert.equal(chooserReturnFocusIndex(state), 1);
+  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "paragraph" });
+  assert.equal(state.parent.focusIndex, 1);
   assert.equal(refineSentenceChoice(state, 0), state);
   const restored = returnToParentChoice(state);
   assert.equal(restored.kind, "lines");
   if (restored.kind !== "lines") assert.fail("expected lines");
   assert.deepEqual([...restored.selectedLines], [2]);
-  assert.equal(chooserLeftAction(restored), "close");
 });
 
 test("a single multi-sentence line opens on sentences and returns there from characters", () => {
@@ -491,9 +473,7 @@ test("a single multi-sentence line opens on sentences and returns there from cha
   if (state.kind !== "sentences") assert.fail("expected sentences");
   assert.equal(state.parent, null);
   assertParent(state, null);
-  assert.equal(chooserLeftAction(state), "close");
-  assert.equal(chooserReturnFocusIndex(state), null);
-  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "disabled" });
+  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "paragraph" });
   assert.equal(returnToParentChoice(state), state);
 
   state = toggleSentenceChoice(state, 1);
@@ -502,14 +482,12 @@ test("a single multi-sentence line opens on sentences and returns there from cha
   assert.equal(chars.kind, "chars");
   if (chars.kind !== "chars" || chars.parent === null || chars.parent.kind !== "sentences") assert.fail("expected chars under sentences");
   assert.equal(chars.parent.parent, null);
-  assert.equal(chooserLeftAction(chars), "back");
-  assert.deepEqual(chooserSubmit(chars, p, lines), { kind: "disabled" });
-  assert.equal(chooserReturnFocusIndex(chars), 0);
+  assert.deepEqual(chooserSubmit(chars, p, lines), { kind: "paragraph" });
+  assert.equal(chars.parent.focusIndex, 0);
   const back = returnToParentChoice(chars);
   assert.equal(back.kind, "sentences");
   if (back.kind !== "sentences") assert.fail("expected sentences");
   assert.deepEqual([...back.selectedSentences], [1]);
-  assert.equal(chooserLeftAction(back), "close");
   assert.deepEqual(chooserSubmit(back, p, lines), { kind: "ranges", ranges: [{ start: 10, end: 12, quote: "乙。" }] });
 });
 
@@ -521,12 +499,11 @@ test("a single sentence with terminal punctuation opens with no selection", () =
   if (state.kind !== "chars") assert.fail("expected chars");
   assert.equal(state.parent, null);
   assert.deepEqual(state.target, lines[0]);
-  assert.equal(chooserLeftAction(state), "close");
-  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "disabled" });
+  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "paragraph" });
   assert.equal(returnToParentChoice(state), state);
 });
 
-test("sentence actions follow source order and disappear when the last selection is cleared", () => {
+test("sentence actions follow source order and target the whole paragraph when the last selection is cleared", () => {
   const p = paragraph("Alpha. Beta. Gamma.", 0);
   const lines = paragraphLines(p);
   let state = createChooserState(lines);
@@ -541,5 +518,34 @@ test("sentence actions follow source order and disappear when the last selection
   });
   state = toggleSentenceChoice(state, 0);
   state = toggleSentenceChoice(state, 2);
-  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "disabled" });
+  assert.deepEqual(chooserSubmit(state, p, lines), { kind: "paragraph" });
+});
+
+test("clearing the last line or nested character restores the whole paragraph action", () => {
+  const p = paragraph("甲乙\n丙丁", 8);
+  const lines = paragraphLines(p);
+  const chosen = toggleLineChoice(createChooserState(lines), 0, 2);
+  assert.deepEqual(chooserSubmit(toggleLineChoice(chosen, 0, 2), p, lines), { kind: "paragraph" });
+  const chars = refineLineChoice(chosen, lines, 1);
+  const picked = toggleCharChoice(chars, 1, 2);
+  assert.deepEqual(chooserSubmit(picked, p, lines), { kind: "ranges", ranges: [{ start: 11, end: 12, quote: "丁" }] });
+  const cleared = toggleCharChoice(picked, 1, 2);
+  assert.deepEqual(chooserSubmit(cleared, p, lines), { kind: "paragraph" });
+  assert.deepEqual(chooserSubmit(returnToParentChoice(cleared), p, lines), { kind: "ranges", ranges: [{ start: 8, end: 10, quote: "甲乙" }] });
+});
+
+test("explicitly selecting every line still submits a range", () => {
+  const p = paragraph("甲\n乙");
+  const lines = paragraphLines(p);
+  const all = toggleLineChoice(toggleLineChoice(createChooserState(lines), 0, 2), 1, 2);
+  assert.deepEqual(chooserSubmit(all, p, lines), { kind: "ranges", ranges: [{ start: 0, end: 2, quote: "甲\n乙" }] });
+});
+
+test("invalid targets cannot turn into whole paragraph actions", () => {
+  const p = paragraph("甲乙\n丙丁");
+  const lines = paragraphLines(p);
+  assert.equal(chooserSubmit({ kind: "lines", selectedLines: new Set([5]) }, p, lines), null);
+  const chars = refineLineChoice(createChooserState(lines), lines, 1);
+  assert.equal(chooserSubmit(toggleCharChoice(chars, 0, 2), p, lines, []), null);
+  assert.equal(chooserSubmit(createChooserState([]), paragraph(""), []), null);
 });
