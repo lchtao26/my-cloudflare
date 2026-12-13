@@ -115,7 +115,7 @@ test("highlight writes reuse PIN and CSRF, validate text and expose private data
   const terms = await post({ field: "terms", start: "0", end: "4", quote: "API。", pin: "012345" }, origin, session);
   assert.equal(terms.status, 200, "the glossary can be highlighted");
   assert.equal((sql.prepare("SELECT field FROM highlights WHERE field='terms'").get() as { field: string }).field, "terms");
-  const original = await post({ field: "original", start: "0", end: "8", quote: "Original" }, origin, session);
+  const original = await post({ action: "highlight", field: "original", start: "0", end: "8", quote: "Original" }, origin, session);
   assert.equal(original.status, 200);
   const injection = await post({ start: "8", end: "16", quote: "<script>" }, origin, session);
   assert.equal(injection.status, 200);
@@ -316,42 +316,11 @@ test("explanations require authentication, verify the selection, and send the se
   assert.match(String(requests[1]!.body.input), /解释一下：甲\n重复/);
   assert.equal((await post({ pin: "012345", ranges: JSON.stringify([{ start: 0, end: 1, quote: "伪" }]) })).status, 409);
   assert.equal((await post({ pin: "012345", ranges: JSON.stringify(disjointRanges.reverse()) })).status, 400);
-  assert.equal(requests.length, 2);
+  const original = await post({ field: "original", start: "0", end: "8", quote: "Original" }, origin, env, session);
+  assert.equal(original.status, 200);
+  assert.match(String(requests[2]!.body.input), /解释一下：Original/);
+  assert.equal(requests.length, 3);
   assert.equal((sql.prepare("SELECT count(*) AS n FROM highlights").get() as { n: number }).n, 0);
-});
-
-test("original paragraph matching uses the 302.AI System One API", async t => {
-  const { db, sql } = database();
-  t.after(() => sql.close());
-  const originalFetch = globalThis.fetch;
-  const requests: Array<{ headers: Headers; body: any }> = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
-    if (String(input) === "https://api.302.ai/typesafeai/v1/systemone") {
-      requests.push({ headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
-      return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 0.9 } } });
-    }
-    throw new Error(`unexpected fetch ${input}`);
-  }) as typeof fetch;
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-  });
-  const env = { HIGHLIGHTS_DB: db, AI302_API_KEY: "test-key", NOTION_TOKEN: "token", NOTION_EXCERPTS_DATA_SOURCE_ID: "source", FAVORITE_PIN: "012345", FAVORITE_SESSION_SECRET: "1234567890abcdef1234567890abcdef", FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => true }) } };
-  const opened = await worker.fetch(new Request(url, { headers: { Accept: "application/json" } }), env);
-  const { csrf } = (await opened.json()) as { csrf: string };
-  const cookie = opened.headers.get("set-cookie")!.split(";")[0]!;
-  const response = await worker.fetch(
-    new Request(url, { method: "POST", headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, pin: "012345", action: "original", field: "translation", start: "0", end: "1", quote: "甲" }) }),
-    env,
-  );
-  assert.equal(response.status, 200);
-  assert.equal(((await response.json()) as { paragraph: string }).paragraph, "Original text");
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0]!.headers.get("authorization"), "Bearer test-key");
-  assert.equal(requests[0]!.body.model, "jev-latest");
-  assert.equal(JSON.parse(requests[0]!.body.state).selected_paragraph, "甲");
-  assert.equal(requests[0]!.body.questions.match.type, "choice");
-  assert.equal(requests[0]!.body.questions.match.criteria.p0, "Original text");
 });
 
 test("distant duplicate deletion leaves the saved highlight orphaned until the body is restored", async t => {
@@ -479,39 +448,37 @@ test("upstream failure diagnostics keep only safe error fields and the response 
   let upstream = failures[0]!;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
-    if (String(input) === "https://api.302.ai/v1/responses" || String(input) === "https://api.302.ai/typesafeai/v1/systemone") return upstream.response();
+    if (String(input) === "https://api.302.ai/v1/responses") return upstream.response();
     throw new Error(`unexpected fetch ${input}`);
   });
   const consoleLog = t.mock.method(console, "error", () => {});
   const sentryLog = t.mock.method(logger, "error", () => {});
   const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: secret };
   const { csrf, cookie } = await highlightSession(env);
-  for (const action of ["original", "explain"]) {
-    for (const failure of failures) {
-      upstream = failure;
-      consoleLog.mock.resetCalls();
-      sentryLog.mock.resetCalls();
-      const response = await worker.fetch(
-        new Request(url, {
-          method: "POST",
-          headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({ csrf, action, field: "translation", start: "5", end: "7", quote: "重复" }),
-        }),
-        env,
-      );
-      assert.equal(response.status, 502);
-      assert.deepEqual(await response.json(), { error: action === "original" ? "原文匹配服务暂不可用，请稍后再试。" : "解释服务暂不可用，请稍后再试。" });
-      const message = action === "original" ? "302.AI Jev request failed" : "Explanation API request failed";
-      assert.deepEqual(
-        consoleLog.mock.calls.map(call => call.arguments),
-        [[message, failure.metadata]],
-      );
-      assert.deepEqual(
-        sentryLog.mock.calls.map(call => call.arguments),
-        [[message, failure.metadata]],
-      );
-      assert.ok(!JSON.stringify([...consoleLog.mock.calls, ...sentryLog.mock.calls]).includes(secret));
-    }
+  for (const failure of failures) {
+    upstream = failure;
+    consoleLog.mock.resetCalls();
+    sentryLog.mock.resetCalls();
+    const response = await worker.fetch(
+      new Request(url, {
+        method: "POST",
+        headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ csrf, action: "explain", field: "translation", start: "5", end: "7", quote: "重复" }),
+      }),
+      env,
+    );
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: "解释服务暂不可用，请稍后再试。" });
+    const message = "Explanation API request failed";
+    assert.deepEqual(
+      consoleLog.mock.calls.map(call => call.arguments),
+      [[message, failure.metadata]],
+    );
+    assert.deepEqual(
+      sentryLog.mock.calls.map(call => call.arguments),
+      [[message, failure.metadata]],
+    );
+    assert.ok(!JSON.stringify([...consoleLog.mock.calls, ...sentryLog.mock.calls]).includes(secret));
   }
 });
 
@@ -634,25 +601,21 @@ test("saving an explanation writes one highlight per range before calling the mo
   assert.equal((sql.prepare("SELECT count(*) AS n FROM highlights").get() as { n: number }).n, 200);
 });
 
-test("original matching ignores a request to save highlights", async t => {
+test("retired original matching rejects proxy and direct requests without saving highlights", async t => {
   const { db, sql } = database();
   t.after(() => sql.close());
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
-    if (String(input) === "https://api.302.ai/typesafeai/v1/systemone") return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 0.9 } } });
-    throw new Error(`unexpected fetch ${input}`);
-  }) as typeof fetch;
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-  });
-  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "test-key" };
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "test-key", AI302_READER_API_KEY: "reader-key" };
   const { csrf, cookie } = await highlightSession(env);
-  const response = await worker.fetch(
-    new Request(url, { method: "POST", headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, action: "original", field: "translation", start: "0", end: "1", quote: "甲", save: "1" }) }),
-    env,
-  );
-  assert.equal(response.status, 200);
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ results: [page] }));
+  for (const direct of ["0", "1"]) {
+    const response = await worker.fetch(
+      new Request(url, { method: "POST", headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, action: "original", field: "translation", start: "0", end: "1", quote: "甲", save: "1", direct }) }),
+      env,
+    );
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: "操作无效。" });
+  }
+  assert.equal(fetch.mock.callCount(), 0);
   assert.equal((sql.prepare("SELECT count(*) AS n FROM highlights").get() as { n: number }).n, 0);
 });
 
@@ -806,14 +769,14 @@ test("requestJson wraps network failures and malformed JSON responses in ReaderE
   );
 });
 
-test("explanation and original matching upstream timeouts return retryable 504 JSON errors", async t => {
+test("explanation upstream timeouts return retryable 504 JSON errors", async t => {
   const { db, sql } = database();
   t.after(() => sql.close());
   const originalFetch = globalThis.fetch;
   let stage: "fetch" | "body" | "error body" = "fetch";
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
-    if (String(input) === "https://api.302.ai/v1/responses" || String(input) === "https://api.302.ai/typesafeai/v1/systemone") {
+    if (String(input) === "https://api.302.ai/v1/responses") {
       if (stage === "fetch") throw new DOMException("The operation timed out.", "TimeoutError");
       return {
         ok: stage !== "error body",
@@ -843,17 +806,6 @@ test("explanation and original matching upstream timeouts return retryable 504 J
     );
     assert.equal(explainResponse.status, 504);
     assert.deepEqual(await explainResponse.json(), { error: "解释超时，请重试。" });
-
-    const originalResponse = await worker.fetch(
-      new Request(url, {
-        method: "POST",
-        headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ csrf, action: "original", field: "translation", start: "0", end: "1", quote: "甲" }),
-      }),
-      env,
-    );
-    assert.equal(originalResponse.status, 504);
-    assert.deepEqual(await originalResponse.json(), { error: "原文匹配超时，请重试。" });
   }
 });
 
@@ -1001,209 +953,6 @@ test("reconcileArticleOnError marks article for revalidation on ambiguous errors
   await networkQuery.queryFn!({ client: undefined as never, queryKey: networkQuery.queryKey, signal: new AbortController().signal, meta: undefined });
   assert.match(calls[1]?.input ?? "", new RegExp(`^/api/r/${networkCode}\\?_=\\d+$`));
   assert.equal(calls[1]?.cache, "no-store");
-});
-
-function articleFixture(original: string, translation: string) {
-  const fixture = structuredClone(page);
-  fixture.properties["正文"].rich_text[0]!.plain_text = original;
-  fixture.properties["正文翻译"].rich_text[0]!.plain_text = translation;
-  return fixture;
-}
-
-function modelOutput(text: string) {
-  return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text }] }] });
-}
-
-test("line and sentence original matching asks Jev for the paragraph, then returns the verbatim fragments", async t => {
-  const { db, sql } = database();
-  t.after(() => sql.close());
-  const list = "- Alpha item\n- Beta item\n- Gamma item";
-  const listFixture = articleFixture(list, "开头。\n\n甲行\n乙行\n丙行");
-  const sentenceFixture = articleFixture("First. Second. Third.", "甲。乙。丙。");
-  let fixture = listFixture;
-  const calls: Array<{ url: string; body: { model?: string; store?: boolean; reasoning?: { effort?: string }; max_output_tokens?: number; input?: string; state?: string } }> = [];
-  const answers: string[] = [];
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const target = String(input);
-    if (target.includes("/data_sources/source/query")) return Response.json({ results: [fixture] });
-    if (init?.signal?.aborted) throw init.signal.reason instanceof Error ? init.signal.reason : new DOMException("The operation was aborted.", "AbortError");
-    if (target === "https://api.302.ai/typesafeai/v1/systemone" || target === "https://api.302.ai/v1/responses") {
-      calls.push({ url: target, body: JSON.parse(String(init?.body)) });
-      if (target === "https://api.302.ai/typesafeai/v1/systemone") return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 0.8 } } });
-      return modelOutput(answers.shift() ?? '{"indices":[0]}');
-    }
-    throw new Error(`unexpected fetch ${target}`);
-  });
-  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "test-key" };
-  const { csrf, cookie } = await highlightSession(env);
-  function post(body: Record<string, string>) {
-    return worker.fetch(new Request(url, { method: "POST", headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, action: "original", field: "translation", ...body }) }), env);
-  }
-
-  answers.push('{"indices":[2]}', '{"indices":[1,2]}');
-  const oneLine = await post({ scope: "lines", ranges: JSON.stringify([{ start: 7, end: 9, quote: "丙行" }]) });
-  assert.equal(oneLine.status, 200);
-  assert.equal(((await oneLine.json()) as { paragraph: string }).paragraph, "Gamma item");
-  const severalLines = await post({ scope: "lines", ranges: JSON.stringify([{ start: 5, end: 9, quote: "乙行\n丙行" }]) });
-  assert.equal(severalLines.status, 200);
-  assert.equal(((await severalLines.json()) as { paragraph: string }).paragraph, "Beta item\nGamma item");
-  assert.deepEqual(
-    calls.filter(call => call.url.endsWith("/systemone")).map(call => JSON.parse(call.body.state || "")),
-    [
-      { title: "测试", selected_paragraph: "甲行\n乙行\n丙行", selected_excerpt: "丙行", estimated_source_position: "1 / 1" },
-      { title: "测试", selected_paragraph: "甲行\n乙行\n丙行", selected_excerpt: "乙行\n丙行", estimated_source_position: "1 / 1" },
-    ],
-  );
-  const refine = calls.filter(call => call.url.endsWith("/v1/responses"));
-  assert.equal(refine.length, 2);
-  assert.equal(refine[0]!.body.model, "gpt-6-luna");
-  assert.equal(refine[0]!.body.store, false);
-  assert.deepEqual(refine[0]!.body.reasoning, { effort: "low" });
-  assert.equal(refine[0]!.body.max_output_tokens, 256);
-  assert.match(String(refine[0]!.body.input), /选中的译文：\n丙行\n\n原文候选片段（按 0 开始编号）：\n0: Alpha item\n1: Beta item\n2: Gamma item/);
-  assert.match(String(refine[1]!.body.input), /选中的译文：\n乙行\n丙行\n\n原文候选片段（按 0 开始编号）：\n0: Alpha item\n1: Beta item\n2: Gamma item/);
-
-  fixture = sentenceFixture;
-  calls.length = 0;
-  answers.push('{"indices":[1]}', '```json\n{"indices":[0, 1]}\n```', 'The match is {"indices":[0, 2]}.');
-  const oneSentence = await post({ scope: "sentences", ranges: JSON.stringify([{ start: 2, end: 4, quote: "乙。" }]) });
-  assert.equal(oneSentence.status, 200);
-  assert.equal(((await oneSentence.json()) as { paragraph: string }).paragraph, "Second.");
-  const adjacent = await post({ scope: "sentences", ranges: JSON.stringify([{ start: 0, end: 4, quote: "甲。乙。" }]) });
-  assert.equal(adjacent.status, 200);
-  assert.equal(((await adjacent.json()) as { paragraph: string }).paragraph, "First. Second.");
-  const disjoint = await post({
-    scope: "sentences",
-    ranges: JSON.stringify([
-      { start: 0, end: 2, quote: "甲。" },
-      { start: 4, end: 6, quote: "丙。" },
-    ]),
-  });
-  assert.equal(disjoint.status, 200);
-  assert.equal(((await disjoint.json()) as { paragraph: string }).paragraph, "First.\nThird.");
-  assert.deepEqual(
-    calls
-      .filter(call => call.url.endsWith("/systemone"))
-      .map(call => {
-        const state = JSON.parse(call.body.state || "") as { selected_paragraph?: string; selected_excerpt?: string };
-        return { selected_paragraph: state.selected_paragraph, selected_excerpt: state.selected_excerpt };
-      }),
-    [
-      { selected_paragraph: "甲。乙。丙。", selected_excerpt: "乙。" },
-      { selected_paragraph: "甲。乙。丙。", selected_excerpt: "甲。乙。" },
-      { selected_paragraph: "甲。乙。丙。", selected_excerpt: "甲。\n丙。" },
-    ],
-  );
-  assert.equal(calls.filter(call => call.url.endsWith("/v1/responses")).length, 3);
-});
-
-test("a single original fragment skips the second model call", async t => {
-  const { db, sql } = database();
-  t.after(() => sql.close());
-  const fixture = articleFixture("Only one.", "甲 重复乙<br>丙重复丁<script>");
-  const calls: string[] = [];
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const target = String(input);
-    if (target.includes("/data_sources/source/query")) return Response.json({ results: [fixture] });
-    if (target === "https://api.302.ai/typesafeai/v1/systemone") {
-      calls.push(target);
-      const state = JSON.parse(JSON.parse(String(init?.body)).state);
-      assert.equal(state.selected_paragraph, "甲 重复乙\n丙重复丁 <script>");
-      assert.equal(state.selected_excerpt, "甲");
-      return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 0.9 } } });
-    }
-    if (target === "https://api.302.ai/v1/responses") calls.push(target);
-    throw new Error(`unexpected fetch ${target}`);
-  });
-  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "test-key" };
-  const { csrf, cookie } = await highlightSession(env);
-  const response = await worker.fetch(
-    new Request(url, {
-      method: "POST",
-      headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ csrf, action: "original", field: "translation", scope: "lines", ranges: JSON.stringify([{ start: 0, end: 1, quote: "甲" }]) }),
-    }),
-    env,
-  );
-  assert.equal(response.status, 200);
-  assert.equal(((await response.json()) as { paragraph: string }).paragraph, "Only one.");
-  assert.deepEqual(calls, ["https://api.302.ai/typesafeai/v1/systemone"]);
-});
-
-test("fragment matching falls back to the original paragraph when the second call fails", async t => {
-  const { db, sql } = database();
-  t.after(() => sql.close());
-  const secret = "super-secret-original-key";
-  const list = "- Alpha item\n- Beta item\n- Gamma item";
-  const fixture = articleFixture(list, "开头。\n\n甲行\n乙行\n丙行");
-  const failures: Array<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>> = [
-    async () => Response.json({ error: { type: "api_error", code: "upstream_failure", message: secret } }, { status: 500, headers: { "Request-Id": "req-refine", Authorization: secret } }),
-    async () => modelOutput(secret),
-    async () => {
-      throw new Error(secret);
-    },
-  ];
-  let failure = failures[0]!;
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const target = String(input);
-    if (target.includes("/data_sources/source/query")) return Response.json({ results: [fixture] });
-    if (target === "https://api.302.ai/typesafeai/v1/systemone") return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 0.4 } } });
-    if (target === "https://api.302.ai/v1/responses") return failure(input, init);
-    throw new Error(`unexpected fetch ${target}`);
-  });
-  const consoleLog = t.mock.method(console, "error", () => {});
-  const sentryLog = t.mock.method(logger, "error", () => {});
-  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: secret };
-  const { csrf, cookie } = await highlightSession(env);
-  for (const next of failures) {
-    failure = next;
-    consoleLog.mock.resetCalls();
-    sentryLog.mock.resetCalls();
-    const response = await worker.fetch(
-      new Request(url, {
-        method: "POST",
-        headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ csrf, action: "original", field: "translation", scope: "lines", ranges: JSON.stringify([{ start: 7, end: 9, quote: "丙行" }]) }),
-      }),
-      env,
-    );
-    assert.equal(response.status, 200);
-    const body = (await response.json()) as { paragraph: string; confidence: number };
-    assert.equal(body.paragraph, list);
-    assert.equal(body.confidence, 0.4);
-    const logged = JSON.stringify([...consoleLog.mock.calls, ...sentryLog.mock.calls]);
-    assert.equal(logged.includes(secret), false);
-    assert.match(logged, /Original fragment match failed/);
-  }
-});
-
-test("aborting fragment matching is not turned into the whole original paragraph", async t => {
-  const { db, sql } = database();
-  t.after(() => sql.close());
-  const fixture = articleFixture("- Alpha item\n- Beta item\n- Gamma item", "开头。\n\n甲行\n乙行\n丙行");
-  const controller = new AbortController();
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-    const target = String(input);
-    if (target.includes("/data_sources/source/query")) return Response.json({ results: [fixture] });
-    if (target === "https://api.302.ai/typesafeai/v1/systemone") return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 0.4 } } });
-    if (target === "https://api.302.ai/v1/responses") {
-      controller.abort();
-      throw new DOMException("The operation was aborted.", "AbortError");
-    }
-    throw new Error(`unexpected fetch ${target}`);
-  });
-  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "test-key" };
-  const { csrf, cookie } = await highlightSession(env);
-  const response = await worker.fetch(
-    new Request(url, {
-      method: "POST",
-      signal: controller.signal,
-      headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ csrf, action: "original", field: "translation", scope: "sentences", ranges: JSON.stringify([{ start: 7, end: 9, quote: "丙行" }]) }),
-    }),
-    env,
-  );
-  assert.equal(response.status, 499);
 });
 
 test("highlight list returns code and field for located, unlocated, and unavailable-article items, and deleting an unavailable article highlight succeeds", async t => {
@@ -1494,12 +1243,10 @@ test("reader direct credentials require explicit authenticated JSON POST and pre
     );
   const get = await worker.fetch(new Request(url, { headers: { Cookie: cookie, Accept: "application/json" } }), env);
   assert.ok(!(await get.text()).includes("reader-key"));
-  for (const action of ["explain", "original"]) {
-    const response = await post({ action, direct: "1" });
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get("cache-control"), "no-store");
-    assert.deepEqual(((await response.json()) as { direct: unknown }).direct, { kind: "ai302", apiKey: "reader-key", proxyAvailable: true, origin: "https://api.302ai.cn" });
-  }
+  const response = await post({ direct: "1" });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(((await response.json()) as { direct: unknown }).direct, { kind: "ai302", apiKey: "reader-key", proxyAvailable: true, origin: "https://api.302ai.cn" });
   assert.equal(notionCalls, 0, "read-only direct operations use the already loaded article");
   assert.equal(paidCalls, 0);
   assert.equal((await post({ direct: "1" }, { Origin: "https://evil.example" })).status, 403);

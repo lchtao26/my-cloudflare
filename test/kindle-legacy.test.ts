@@ -40,8 +40,8 @@ test("keyboard-only controls hide without :focus-visible", () => {
 test("Kindle keeps the light palette when the device prefers dark", () => {
   assert.match(EINK_STYLE, /html\.kindle-scribe\{color-scheme:only light;background-color:#fff;color:#000;\}/);
   assert.match(EINK_STYLE, /@media \(prefers-color-scheme:dark\)\{html\.kindle-scribe,html\.kindle-scribe body\{color:#000;background-color:#fff;\}/);
-  assert.match(EINK_STYLE, /html\.kindle-scribe #body-actions button\.line-item\[aria-pressed=true\][^{]*\{background-color:#000;color:#fff;\}/);
-  assert.match(EINK_STYLE, /html\.kindle-scribe #body-actions button\.line-item\[aria-pressed=true\]\{border-color:#000;\}/);
+  assert.match(EINK_STYLE, /#zen-dialog\s*\{[^}]*--zen-ink:\s*#111;[^}]*--zen-paper:\s*#fff;/);
+  assert.match(EINK_STYLE, /html:not\(\.kindle-scribe\) #zen-dialog\s*\{[^}]*--zen-ink:\s*#eee;/);
 });
 
 test("reader CSS stays on syntax Silk 80 can parse", () => {
@@ -73,6 +73,8 @@ test("the client target stays below optional chaining", () => {
 test("syntax scanner flags ES2020 tokens and ignores strings and regexes", () => {
   assert.deepEqual(unsupportedSyntax(`value = input?.name; other = value ?? fallback; other ??= 1; bits ||= flag; bits &&= flag;`), ["optional-chaining", "nullish-assign", "nullish", "or-assign", "and-assign"]);
   assert.deepEqual(unsupportedSyntax(`const label = "a?.b ?? c"; const n = cond ? .5 : 1; const re = /a?.b??c/; const klass = /[?.]/;`), []);
+  assert.deepEqual(unsupportedSyntax("function silk(ua){return/Silk\\//.test(ua)}const css = `body{}\n#zen-dialog {}`;class Item { #id = 1 }"), ["private-identifier"]);
+  assert.deepEqual(unsupportedSyntax("function silk(ua){return/Silk\\//.test(ua)}const css = `body{}\n#zen-dialog {}`;"), []);
   assert.deepEqual(unsupportedSyntax(`const amount = 1_000; class Item { #id = 1 }`), ["numeric-separator", "private-identifier"]);
 });
 
@@ -168,7 +170,7 @@ function maskNonCode(code: string): string {
       }
       continue;
     }
-    if (current === "/" && next !== "=" && regexAllowed) {
+    if (current === "/" && next !== "=" && (regexAllowed || /\breturn$/.test(code.slice(index - 7, index)))) {
       const masked = maskRegex(code, index);
       out += masked;
       index += masked.length;

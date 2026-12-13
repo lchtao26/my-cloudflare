@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { copyText } from "./clipboard.ts";
 import type { ReaderArticle } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import type { ReadingMode } from "./reading-mode.ts";
@@ -41,25 +42,8 @@ function ShareDialog({ item, dismiss }: { item: ReaderArticle["item"]; dismiss: 
   const urlRef = useRef<HTMLInputElement>(null);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "manual">("idle");
 
-  async function copyLink(button: HTMLButtonElement) {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopyStatus("copied");
-      return;
-    } catch {
-      const field = urlRef.current;
-      if (!field) return;
-      field.focus();
-      field.select();
-      try {
-        if (document.execCommand("copy")) {
-          button.focus();
-          setCopyStatus("copied");
-          return;
-        }
-      } catch {}
-      setCopyStatus("manual");
-    }
+  async function copyLink() {
+    if (urlRef.current) setCopyStatus((await copyText(url, urlRef.current)) ? "copied" : "manual");
   }
 
   return (
@@ -71,7 +55,7 @@ function ShareDialog({ item, dismiss }: { item: ReaderArticle["item"]; dismiss: 
       <h3 lang={item.titleLang}>{item.title}</h3>
       {item.author && <p className="share-dialog-author">{item.author}</p>}
       <input ref={urlRef} className="share-dialog-url" type="text" aria-label="分享链接" readOnly value={url} />
-      <button className="share-dialog-copy" type="button" onClick={event => void copyLink(event.currentTarget)}>
+      <button className="share-dialog-copy" type="button" onClick={() => void copyLink()}>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="8" y="8" width="13" height="13" rx="2" />
           <path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2" />

@@ -5,15 +5,14 @@ import { renderMarkdown } from "./markdown-elements.ts";
 import { canonicalText } from "./highlight-anchor.ts";
 import { type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
-import { ParagraphPanel } from "./body-actions.tsx";
-import { clearParagraph, clickParagraphChrome, clickSurfaceChrome, closeChrome, deletedHighlightChrome, enterSplitChrome, savedHighlightChrome, type ReadingChrome } from "./chrome.ts";
+import { ParagraphPanel, type ParagraphAction } from "./body-actions.tsx";
+import { clearParagraph, clickParagraphChrome, clickSurfaceChrome, closeChrome, deletedHighlightChrome, dismissParagraph, enterSplitChrome, savedHighlightChrome, type ReadingChrome } from "./chrome.ts";
 import { quoteBetween } from "./quote-slice.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { PinForm } from "./pin-dialog.tsx";
 import { RelatedDialog } from "./related-dialog.tsx";
 import { ArticleDock } from "./article-menu.tsx";
-import type { OriginalMatchScope } from "./paragraph-lines.ts";
-import type { TokenRange } from "./tokenize.ts";
+import { copyText } from "./clipboard.ts";
 import { LoadingStatus } from "./loading.tsx";
 import { articleQuery, DirectConnectionError, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
 import { modeForHighlight, readMode, rememberMode, type ReadingMode, type ParagraphSource } from "./reading-mode.ts";
@@ -48,10 +47,6 @@ export function ArticleRoute({ code, category, page, shared, relocateId }: { cod
     );
   }
   return <Article data={query.data} category={category} page={page} listPage={listPage} relocateId={relocateId} />;
-}
-
-function isModelAction(action: ReaderAction) {
-  return action.type === "original" || action.type === "explain";
 }
 
 function isAbortError(error: unknown) {
@@ -198,9 +193,9 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   function run(action: ReaderAction, pin?: string) {
     if (mutation.isPending) return;
     setFailure(null);
-    const controller = isModelAction(action) ? new AbortController() : null;
+    const controller = action.type === "explain" ? new AbortController() : null;
     modelAbort.current = controller;
-    if (!pin && isModelAction(action)) setResultPanel(action);
+    if (!pin && action.type === "explain") setResultPanel(action);
     mutation.mutate(
       { action, pin, signal: controller?.signal },
       {
@@ -211,7 +206,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
             setPinPrompt(action);
           } else {
             setPinPrompt(null);
-            if (isModelAction(action)) {
+            if (action.type === "explain") {
               if (pin) setResultPanel(action);
             } else {
               setFailure({ message: error.message || "操作失败，请稍后重试。", retry: action });
@@ -242,15 +237,24 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
               history.replaceState(history.state, "", location.pathname + location.search);
             }
           }
-          if (pin && isModelAction(action)) setResultPanel(action);
+          if (pin && action.type === "explain") setResultPanel(action);
         },
       },
     );
   }
 
-  function paragraphAction(type: "highlight" | "relocate" | "delete" | "explain" | "original", ranges?: TokenRange[], scope?: OriginalMatchScope) {
+  async function copySelection(text: string) {
+    const copied = await copyText(text);
+    setToast({ message: copied ? "已复制" : "复制失败，请检查剪贴板权限" });
+  }
+
+  const paragraphAction: ParagraphAction = (type, ranges) => {
     const selected = chrome.selection;
     if (!selected) return;
+    if (type === "copy" && !selected.highlightId) {
+      void copySelection(ranges ? ranges.map(range => range.quote).join("\n") : selected.paragraph.quote);
+      return;
+    }
     if (ranges) {
       const length = ranges.reduce((total, range) => total + range.end - range.start, 0);
       if (!ranges.length || length > 1500) {
@@ -263,24 +267,16 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         run({ type: "relocate", data: { action: "relocate", id: relocating.id, field: selected.field, ranges: JSON.stringify(ranges) } });
         return;
       }
-      setChrome(clearParagraph);
       const field = selected.field;
-      if (type === "highlight") run({ type, data: { field, ranges: JSON.stringify(ranges) } });
-      else if (type === "explain")
-        run({
-          type,
-          data: { action: "explain", field, ranges: JSON.stringify(ranges), save: "1", context: "paragraph" },
-          quote: ranges.map(range => range.quote).join("\n"),
-        });
-      else if (type === "original")
-        run({
-          type,
-          data: { action: "original", field, ranges: JSON.stringify(ranges), ...(scope && scope !== "paragraph" ? { scope } : {}) },
-          quote: ranges.map(range => range.quote).join("\n"),
-        });
+      if (type === "highlight") {
+        setChrome(clearParagraph);
+        run({ type, data: { field, ranges: JSON.stringify(ranges) } });
+      } else if (type === "explain") {
+        run({ type, data: { action: type, field, ranges: JSON.stringify(ranges), save: "1", context: "paragraph" } });
+      }
       return;
     }
-    if (chrome.depth === "split" || relocating) setChrome(clearParagraph);
+    if (relocating) setChrome(clearParagraph);
     if (type === "relocate") {
       if (!relocating) return;
       const { start, end, quote } = selected.paragraph;
@@ -296,10 +292,10 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       if (selected.highlightId) run({ type, data: { action: "delete", id: selected.highlightId } });
       return;
     }
-    if (type === "explain" && selected.highlightId) {
+    if (selected.highlightId && (type === "explain" || type === "copy")) {
       const mark = highlights.find(item => item.id === selected.highlightId);
       if (!mark || mark.end <= mark.start) return;
-      if (mark.end - mark.start > 1500) {
+      if (type === "explain" && mark.end - mark.start > 1500) {
         setFailure({ message: "最多选择 1500 字。" });
         return;
       }
@@ -309,11 +305,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         setFailure({ message: "正文已更新，请刷新后重试。" });
         return;
       }
-      run({
-        type,
-        data: { action: "explain", field: selected.field, ranges: JSON.stringify([{ start: mark.start, end: mark.end, quote }]) },
-        quote,
-      });
+      if (type === "copy") void copySelection(quote);
+      else run({ type, data: { action: "explain", field: selected.field, ranges: JSON.stringify([{ start: mark.start, end: mark.end, quote }]) } });
       return;
     }
     const { start, end, quote } = selected.paragraph;
@@ -323,13 +316,13 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       return;
     }
     const field = selected.field;
-    const params: Record<string, string> = type === "highlight" ? { field, start: String(start), end: String(end), quote } : { action: type, field, ranges: JSON.stringify([{ start, end, quote }]), ...(type === "explain" ? { context: "around" } : {}) };
-    run({ type, data: params, quote });
-  }
+    if (type === "highlight") run({ type, data: { field, start: String(start), end: String(end), quote } });
+    else if (type === "explain") run({ type, data: { action: type, field, ranges: JSON.stringify([{ start, end, quote }]), context: "around" } });
+  };
 
   function dismissResult() {
     const action = mutation.isPending ? mutation.variables?.action : undefined;
-    if (action && resultPanel?.type === action.type && isModelAction(action)) modelAbort.current?.abort();
+    if (action && resultPanel?.type === action.type) modelAbort.current?.abort();
     setResultPanel(null);
   }
 
@@ -381,11 +374,12 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   }
 
   function holdParagraph(selection: ParagraphSelection) {
+    setToast(null);
     setChrome(current => enterSplitChrome(current, selection));
   }
 
   function enterSplit() {
-    setChrome(current => (current.selection ? enterSplitChrome(current, current.selection) : current));
+    if (chrome.selection) holdParagraph(chrome.selection);
   }
 
   function showReadingActions(event: MouseEvent<HTMLElement>) {
@@ -393,22 +387,35 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     const target = event.target;
     if (!(target instanceof Element) || target.closest("a,button,.paragraph-tools") || window.getSelection()?.toString()) return;
     event.stopPropagation();
-    setChrome(showBottomPanel ? clearParagraph : clickSurfaceChrome);
+    setChrome(clickSurfaceChrome);
   }
 
   const canSelectParagraph = Boolean(actions?.highlightsEnabled && session.isSuccess);
   const selectedParagraph = canSelectParagraph ? chrome.selection : null;
   const paragraphDepth = chrome.depth;
   const panel = selectedParagraph && signedIn && (
-    <ParagraphPanel selected={selectedParagraph} mode={paragraphDepth} showOriginalButton={hasOriginal && selectedParagraph.field === "translation"} relocating={Boolean(relocating)} pending={mutation.isPending} enterSplit={enterSplit} dismiss={() => setChrome(clearParagraph)} act={paragraphAction} />
+    <ParagraphPanel
+      selected={selectedParagraph}
+      mode={paragraphDepth}
+      toast={toast?.message}
+      relocating={Boolean(relocating)}
+      pending={mutation.isPending}
+      enterSplit={enterSplit}
+      dismiss={() => {
+        setToast(null);
+        setChrome(dismissParagraph);
+      }}
+      act={paragraphAction}
+    />
   );
-  const showBottomPanel = selectedParagraph && (relocating || paragraphDepth === "split" || !signedIn);
+  const splitting = paragraphDepth === "split";
+  const showBottomPanel = selectedParagraph && (!signedIn || (relocating && !splitting));
   const bodyProps = {
     highlights,
     selected: selectedParagraph,
     select: canSelectParagraph ? selectParagraph : undefined,
     paragraphDepth,
-    paragraphTools: showBottomPanel ? null : panel,
+    paragraphTools: showBottomPanel || splitting ? null : panel,
     holdParagraph: canSelectParagraph && signedIn ? holdParagraph : undefined,
     ignoreMarks: Boolean(relocating),
   };
@@ -431,7 +438,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const showOriginalMetadata = Boolean(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title));
   return (
     <div
-      className={["reader-surface reader-article", remoteProgress !== null ? "has-progress-sync" : "", toast ? "has-toast" : ""].filter(Boolean).join(" ")}
+      className={toast && !splitting ? "reader-surface reader-article has-toast" : "reader-surface reader-article"}
       {...gutter}
       onClickCapture={() => {
         scrollIntent.current = false;
@@ -534,6 +541,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           )}
         </article>
       </main>
+      {splitting && panel}
       {showBottomPanel &&
         (signedIn ? (
           <div className="reading-actions">{panel}</div>
@@ -561,12 +569,12 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           toggleFavorite={() => run({ type: "favorite", data: { favorite: actions.favorite ? "0" : "1" } })}
         />
       )}
-      <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={toast ? "" : undefined}>
-        {toast?.message}
+      <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={toast && !splitting ? "" : undefined}>
+        {!splitting && toast?.message}
       </div>
-      {remoteProgress !== null && (
+      {chrome.dockVisible && !relocating && remoteProgress !== null && (
         <div className="progress-sync" role="region" aria-label="阅读进度同步">
-          <span>远端已读至 {Math.round(remoteProgress * 100)}%</span>
+          <span>其他设备已读至 {Math.round(remoteProgress * 100)}%</span>
           <div className="progress-sync-actions">
             <button type="button" onClick={syncToRemote}>
               同步
@@ -621,31 +629,14 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           </div>
         </ReaderDialog>
       )}
-      {resultPanel &&
-        (resultPanel.type === "original" ? (
-          <ReaderDialog id="original-match-dialog" label="原文匹配" dismiss={dismissResult}>
-            <div id="original-match-content">
-              <section>
-                <h2>译文</h2>
-                <p id="original-match-current">{resultPanel.quote}</p>
-              </section>
-              <section>
-                <h2>原文</h2>
-                <p id="original-match-text" role={modelError ? "alert" : "status"}>
-                  {mutation.isPending ? "正在匹配原文…" : (modelError ?? mutation.data?.paragraph ?? "未找到匹配段落。")}
-                </p>
-              </section>
-            </div>
-            {modelErrorActions}
-          </ReaderDialog>
-        ) : (
-          <ReaderDialog id="explanation-dialog" label="段落解释" dismiss={dismissResult}>
-            <div id="explanation-text" aria-live="polite" role={modelError ? "alert" : undefined}>
-              {mutation.isPending ? "正在解释…" : (modelError ?? (mutation.data?.markdown ? renderMarkdown(mutation.data.markdown) : mutation.data?.explanation))}
-            </div>
-            {modelErrorActions}
-          </ReaderDialog>
-        ))}
+      {resultPanel && (
+        <ReaderDialog id="explanation-dialog" label="段落解释" dismiss={dismissResult}>
+          <div id="explanation-text" aria-live="polite" role={modelError ? "alert" : undefined}>
+            {mutation.isPending ? "正在解释…" : (modelError ?? (mutation.data?.markdown ? renderMarkdown(mutation.data.markdown) : mutation.data?.explanation))}
+          </div>
+          {modelErrorActions}
+        </ReaderDialog>
+      )}
     </div>
   );
 }

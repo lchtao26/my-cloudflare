@@ -1,8 +1,7 @@
-import { explainBody, originalMatch, outputText, type JevResult, type ResponsesResult, type ReaderDirectConfig, originalRefineBody, originalFragmentIndices, selectionRanges, explainParagraphContext, originalPlan } from "./reader/ai.ts";
+import { explainBody, explainParagraphContext, outputText, selectionRanges, type ReaderDirectConfig, type ResponsesResult } from "./reader/ai.ts";
 import { captureException, logger } from "@sentry/core";
 import { generateRssFeed, type RssFeed } from "feedsmith";
 import { canonicalText, hashText, resolveAnchor } from "./reader/highlight-anchor.ts";
-import { formatMatchedOriginalUnits, resolveOriginalUnits, type OriginalMatchScope } from "./reader/paragraph-lines.ts";
 import { formatText } from "./format-text.ts";
 import { addInstapaper, instapaperFeed } from "./reader/instapaper.ts";
 import { favoriteRequest, isReadAuthorized, type FavoriteBindings } from "./reader/favorite.ts";
@@ -571,18 +570,6 @@ function highlightError(message: string, status: number): Response {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }
 
-function logOriginalRefineFailure(metadata: Record<string, string | number | boolean>) {
-  logger.error("Original fragment match failed", metadata);
-  console.error("Original fragment match failed", metadata);
-}
-
-function throwIfClientAborted(signal: AbortSignal) {
-  if (!signal.aborted) return;
-  const reason: unknown = signal.reason;
-  if (reason instanceof Error) throw reason;
-  throw new DOMException("The operation was aborted.", "AbortError");
-}
-
 async function fetchHighlightExcerpts(env: ConfiguredBindings, ids: number[]): Promise<Map<number, Excerpt>> {
   const found = new Map<number, Excerpt>();
   for (let offset = 0; offset < ids.length; offset += 50) {
@@ -688,7 +675,6 @@ function einkParagraphTexts(translation: string, pageId: string): string[] {
 function readerParagraphs(translation: string, pageId: string, imageBaseUrl: string): ReaderParagraph[] {
   if (!translation) return [];
   let start = 0;
-  // Use the same paragraph boundaries for display and Jev candidate selection.
   return einkParagraphTexts(translation, pageId).map(paragraph => {
     const replacements: Array<{ index: number; length: number; image: string }> = [];
     for (const match of paragraph.matchAll(IMAGE_TAG)) {
@@ -1247,21 +1233,20 @@ const worker = {
               throw highlightError("取消划线失败，请稍后再试。", 502);
             }
           }
+          if (action && action !== "highlight" && action !== "relocate" && action !== "explain") throw highlightError("操作无效。", 400);
           const relocating = action === "relocate";
           const relocateId = relocating ? data.get("id") || "" : "";
           if (relocating && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(relocateId)) throw highlightError("划线无效。", 400);
           const field = data.get("field") || "";
           const explaining = action === "explain";
-          const matchingOriginal = action === "original";
           if (!/^(original|translation|terms)$/.test(field)) throw highlightError("选区无效。", 400);
           const ranges = highlightRanges(data);
           if (relocating && ranges.length !== 1) throw highlightError("重新定位仅支持单个连续选区。", 400);
           const directKey = env.AI302_READER_API_KEY?.trim();
           const direct: ReaderDirectConfig | undefined =
-            data.get("direct") === "1" && (explaining || matchingOriginal) && directKey && directKey !== env.AI302_API_KEY?.trim() ? { kind: "ai302", apiKey: directKey, proxyAvailable: Boolean(env.AI302_API_KEY), origin: env.AI302_READER_REGION === "global" ? "https://api.302.ai" : "https://api.302ai.cn" } : undefined;
+            data.get("direct") === "1" && explaining && directKey && directKey !== env.AI302_API_KEY?.trim() ? { kind: "ai302", apiKey: directKey, proxyAvailable: Boolean(env.AI302_API_KEY), origin: env.AI302_READER_REGION === "global" ? "https://api.302.ai" : "https://api.302ai.cn" } : undefined;
           if (direct && (!request.headers.get("Accept")?.includes("application/json") || !(await isReadAuthorized(request, env)))) throw highlightError("请先登录。", 401);
-          if (direct && (matchingOriginal || data.get("save") !== "1")) return { direct };
-          const { start } = ranges[0]!;
+          if (direct && data.get("save") !== "1") return { direct };
           if (!env.NOTION_TOKEN || !env.NOTION_EXCERPTS_DATA_SOURCE_ID) throw highlightError("文章服务未配置。", 503);
           const excerpt = await fetchExcerptByShortId({ NOTION_TOKEN: env.NOTION_TOKEN, NOTION_DATA_SOURCE_ID: env.NOTION_EXCERPTS_DATA_SOURCE_ID }, id);
           if (!excerpt) throw highlightError("未找到文章。", 404);
@@ -1331,101 +1316,6 @@ const worker = {
             const explanation = outputText(result);
             if (!explanation || result.status === "incomplete") throw highlightError("未能生成完整解释，请稍后再试。", 502);
             return { explanation, markdown: explanationMarkdown(explanation), ...(highlights ? { highlights } : {}) };
-          }
-          if (matchingOriginal) {
-            const rawScope = data.get("scope");
-            const originalScope: OriginalMatchScope = rawScope === "lines" || rawScope === "sentences" ? rawScope : "paragraph";
-            if (!env.AI302_API_KEY) throw highlightError("原文匹配服务未配置，请设置 AI302_API_KEY。", 503);
-            if (excerpt.chinese || !excerpt.originalBody) throw highlightError("这篇文章没有可匹配的原文。", 400);
-            const allCandidates = einkParagraphTexts(excerpt.originalBody, excerpt.id)
-              .map(paragraph => paragraph.replace(IMAGE_TAG, " ").replace(HTML_IMG, " ").trim())
-              .filter(paragraph => canonicalText(paragraph).length > 0);
-            if (!allCandidates.length) throw highlightError("这篇文章没有可匹配的原文。", 400);
-            const selectedQuote = ranges.map(range => range.quote).join("\n");
-            const containingQuote = originalScope === "paragraph" ? undefined : readerParagraphs(fieldSource(excerpt, field), excerpt.id, "").find(p => p.start <= start && start < p.end)?.quote || selectedQuote;
-            const { candidates, body } = originalPlan(allCandidates, excerpt.originalTitle || excerpt.title, start, text.length, selectedQuote, containingQuote);
-            const timeout = AbortSignal.timeout(30000);
-            let result: JevResult;
-            try {
-              const response = await fetch("https://api.302.ai/typesafeai/v1/systemone", {
-                method: "POST",
-                headers: { Authorization: `Bearer ${env.AI302_API_KEY}`, "Content-Type": "application/json" },
-                body: JSON.stringify(body),
-                signal: AbortSignal.any([request.signal, timeout]),
-              });
-              if (!response.ok) {
-                const failure = (await response.json().catch(error => {
-                  if (error instanceof Error && error.name === "TimeoutError") throw error;
-                  return null;
-                })) as { error?: { type?: unknown; code?: unknown; err_code?: unknown } } | null;
-                if (!request.signal.aborted && timeout.aborted) throw highlightError("原文匹配超时，请重试。", 504);
-                const metadata: Record<string, string | number | boolean> = { status: response.status };
-                for (const field of ["type", "code", "err_code"] as const) {
-                  const value = failure?.error?.[field];
-                  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") metadata[field] = value;
-                }
-                const requestId = response.headers.get("request-id");
-                if (requestId) metadata.request_id = requestId;
-                logger.error("302.AI Jev request failed", metadata);
-                console.error("302.AI Jev request failed", metadata);
-                throw highlightError("原文匹配服务暂不可用，请稍后再试。", 502);
-              }
-              result = (await response.json()) as JevResult;
-            } catch (error) {
-              if (error instanceof Response) throw error;
-              if (!request.signal.aborted && (timeout.aborted || (error instanceof Error && error.name === "TimeoutError"))) throw highlightError("原文匹配超时，请重试。", 504);
-              throw error;
-            }
-            const match = originalMatch(result, candidates);
-            if (!match) throw highlightError("未能匹配原文段落，请稍后再试。", 502);
-            const { matched: matchedRaw, confidence } = match;
-            if (originalScope === "paragraph") return { paragraph: matchedRaw, confidence };
-            const matchedParagraph = readerParagraphs(matchedRaw, excerpt.id, "").find(paragraph => paragraph.end > paragraph.start);
-            const units = matchedParagraph ? resolveOriginalUnits(matchedParagraph, originalScope) : [];
-            if (!matchedParagraph || units.length <= 1) return { paragraph: matchedRaw, confidence };
-            const refineTimeout = AbortSignal.timeout(30000);
-            try {
-              const response = await fetch("https://api.302.ai/v1/responses", {
-                method: "POST",
-                headers: { Authorization: `Bearer ${env.AI302_API_KEY}`, "Content-Type": "application/json" },
-                body: JSON.stringify(originalRefineBody(selectedQuote, units)),
-                signal: AbortSignal.any([request.signal, refineTimeout]),
-              });
-              throwIfClientAborted(request.signal);
-              if (!response.ok) {
-                const failure = (await response.json().catch(error => {
-                  if (request.signal.aborted) throw error;
-                  return null;
-                })) as { error?: { type?: unknown; code?: unknown; err_code?: unknown } } | null;
-                throwIfClientAborted(request.signal);
-                const metadata: Record<string, string | number | boolean> = { status: response.status };
-                for (const key of ["type", "code", "err_code"] as const) {
-                  const value = failure?.error?.[key];
-                  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") metadata[key] = value;
-                }
-                const requestId = response.headers.get("request-id");
-                if (requestId) metadata.request_id = requestId;
-                logOriginalRefineFailure(metadata);
-                return { paragraph: matchedRaw, confidence };
-              }
-              const refinedResult = (await response.json()) as ResponsesResult | null;
-              throwIfClientAborted(request.signal);
-              const refinedText = outputText(refinedResult);
-              const indices = refinedText ? originalFragmentIndices(refinedText, units.length) : null;
-              const refined = indices ? formatMatchedOriginalUnits(matchedParagraph, units, indices) : "";
-              if (!refined) {
-                logOriginalRefineFailure({ reason: indices ? "empty_match" : "invalid_json" });
-                return { paragraph: matchedRaw, confidence };
-              }
-              return { paragraph: refined, confidence };
-            } catch (error) {
-              if (error instanceof Response) throw error;
-              throwIfClientAborted(request.signal);
-              const metadata: Record<string, string | number | boolean> = { reason: refineTimeout.aborted || (error instanceof Error && error.name === "TimeoutError") ? "timeout" : "request_failed" };
-              if (error instanceof Error && error.name) metadata.name = error.name;
-              logOriginalRefineFailure(metadata);
-              return { paragraph: matchedRaw, confidence };
-            }
           }
           const highlights = await saveHighlights(db, id, excerpt.id, field, text, ranges, () => purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG]));
           return data.get("ranges") === null ? { highlight: highlights[0], highlights } : { highlights };

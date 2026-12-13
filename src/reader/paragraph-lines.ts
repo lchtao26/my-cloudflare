@@ -44,13 +44,9 @@ export type ChooserState =
       parent: LinesSnapshot | SentencesSnapshot | null;
     };
 
-export type ChooserSubmit = { kind: "paragraph" } | { kind: "ranges"; ranges: TokenRange[] } | { kind: "disabled" };
+export type ChooserSubmit = { kind: "ranges"; ranges: TokenRange[] } | { kind: "disabled" };
 
 export type ChooserLeftAction = "close" | "back";
-
-export type OriginalMatchScope = "paragraph" | "lines" | "sentences";
-
-export type OriginalMatchUnit = TokenRange & { lineIndex: number };
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const CJK_BREAKS = new Set(["。", "！", "？", "；", "…"]);
@@ -510,48 +506,14 @@ export function chooserLeftAction(state: ChooserState): ChooserLeftAction {
   return state.kind !== "lines" && state.parent !== null ? "back" : "close";
 }
 
-export function chooserCanShowOriginal(state: ChooserState): state is Extract<ChooserState, { kind: "lines" | "sentences" }> {
-  return state.kind === "lines" || state.kind === "sentences";
-}
-
-export function chooserOriginalScope(state: ChooserState, submit: ChooserSubmit): OriginalMatchScope | null {
-  if (!chooserCanShowOriginal(state) || submit.kind === "disabled") return null;
-  if (submit.kind === "paragraph") return "paragraph";
-  return state.kind;
-}
-
-export function resolveOriginalUnits(paragraph: ReaderParagraph, scope: "lines" | "sentences"): OriginalMatchUnit[] {
-  const lines = resolveParagraphLines(paragraph);
-  if (scope === "lines" && lines.length > 1) return lines.map((line, lineIndex) => ({ ...line, lineIndex }));
-  return lines.flatMap((line, lineIndex) => resolveLineSentences(line).map(sentence => ({ ...sentence, lineIndex })));
-}
-
-export function formatMatchedOriginalUnits(paragraph: ReaderParagraph, units: readonly OriginalMatchUnit[], indices: readonly number[]): string {
-  const chosen = [...new Set(indices)].filter(index => Number.isInteger(index) && index >= 0 && index < units.length).sort((a, b) => a - b);
-  if (chosen.length === 0) return "";
-  const groups: number[][] = [];
-  for (const index of chosen) {
-    const group = groups[groups.length - 1];
-    const previous = group?.[group.length - 1];
-    if (group && previous !== undefined && index === previous + 1 && units[index]!.lineIndex === units[previous]!.lineIndex) group.push(index);
-    else groups.push([index]);
-  }
-  return groups.flatMap(group => mergeSelectedLines(paragraph, units, new Set(group)).map(range => range.quote)).join("\n");
-}
-
 export function chooserSubmit(state: ChooserState, paragraph: ReaderParagraph, lines: readonly ParagraphLine[], charTokens?: readonly Token[]): ChooserSubmit {
-  if (state.kind === "lines") {
-    if (state.selectedLines.size === 0) return { kind: "paragraph" };
-    const ranges = mergeSelectedLines(paragraph, lines, state.selectedLines);
-    return ranges.length > 0 ? { kind: "ranges", ranges } : { kind: "disabled" };
+  let ranges: TokenRange[];
+  if (state.kind === "lines") ranges = mergeSelectedLines(paragraph, lines, state.selectedLines);
+  else if (state.kind === "sentences") ranges = mergeSelectedLines(paragraph, state.sentences, state.selectedSentences);
+  else {
+    if (state.selectedChars.size === 0) return { kind: "disabled" };
+    const tokens = charTokens ? [...charTokens] : tokenizeGraphemes(state.target.quote, state.target.start);
+    ranges = tokenRanges(state.target.quote, tokens, state.selectedChars);
   }
-  if (state.kind === "sentences") {
-    if (state.selectedSentences.size === 0) return state.parent === null ? { kind: "paragraph" } : { kind: "disabled" };
-    const ranges = mergeSelectedLines(paragraph, state.sentences, state.selectedSentences);
-    return ranges.length > 0 ? { kind: "ranges", ranges } : { kind: "disabled" };
-  }
-  if (state.selectedChars.size === 0) return state.parent === null ? { kind: "paragraph" } : { kind: "disabled" };
-  const tokens = charTokens ? [...charTokens] : tokenizeGraphemes(state.target.quote, state.target.start);
-  const ranges = tokenRanges(state.target.quote, tokens, state.selectedChars);
   return ranges.length > 0 ? { kind: "ranges", ranges } : { kind: "disabled" };
 }

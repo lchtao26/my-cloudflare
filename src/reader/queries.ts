@@ -244,7 +244,6 @@ export function articleQuery(code: string, shared: boolean, category: ReadCatego
 
 type ReaderActionResult = {
   favorite?: boolean;
-  paragraph?: string;
   explanation?: string;
   markdown?: MarkdownNode[];
   highlight?: ResolvedHighlight;
@@ -255,9 +254,8 @@ type ReaderActionResult = {
 export class DirectConnectionError extends Error {}
 
 export type ReaderAction = {
-  type: "favorite" | "add-later" | "highlight" | "relocate" | "delete" | "explain" | "original";
+  type: "favorite" | "add-later" | "highlight" | "relocate" | "delete" | "explain";
   data: Record<string, string>;
-  quote?: string;
   viaProxy?: true;
 };
 
@@ -272,7 +270,7 @@ export async function performAction(code: string, action: ReaderAction, pin?: st
     // leave the user authenticated for the next attempt.
     await requestJson(path, { ...options, method: "POST", body: new URLSearchParams({ csrf, action: "verify", pin: pin! }) }, "验证失败，请重试。");
   }
-  const requestDirect = article && !action.viaProxy && (action.type === "explain" || action.type === "original");
+  const requestDirect = article && !action.viaProxy && action.type === "explain";
   const { direct, ...result } = await requestJson<ReaderActionResult & { direct?: ReaderDirectConfig }>(
     path,
     {

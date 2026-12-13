@@ -51,30 +51,10 @@ test("direct explanation uses an allowlisted origin, safe Markdown, and privacy 
   assert.equal(count, 1, "invalid origins never receive the key");
 });
 
-test("Jev matching refines the loaded original and falls back without replay", async t => {
-  let calls = 0,
-    failRefine = false;
-  t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
-    calls++;
-    const body = JSON.parse(init?.body as string);
-    if (body.model === "jev-latest") {
-      assert.equal(JSON.parse(body.state).selected_excerpt, "选中文本");
-      assert.equal(body.questions.match.criteria.p0, article.original[0]!.quote);
-      return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 0.9 } } });
-    }
-    if (failRefine) throw new TypeError("Failed to fetch");
-    return output('{"indices":[1]}');
-  });
-  const request = { ...data, action: "original", scope: "sentences" };
-  const refined = await runDirectAi(config, article, request);
-  assert.ok("paragraph" in refined);
-  assert.equal(refined.paragraph, "Second sentence.");
-  assert.equal(calls, 2);
-  failRefine = true;
-  const fallback = await runDirectAi(config, article, request);
-  assert.ok("paragraph" in fallback);
-  assert.equal(fallback.paragraph, article.original[0]!.quote);
-  assert.equal(calls, 4);
+test("direct AI rejects retired original matching before contacting the provider", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => output("unused"));
+  await assert.rejects(runDirectAi(config, article, { ...data, action: "original" }), error => error instanceof DirectError && error.status === 400);
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 test("direct failures distinguish provider authentication, network and timeout and never retry", async t => {
@@ -98,18 +78,17 @@ test("direct failures distinguish provider authentication, network and timeout a
   await assert.rejects(pending, /请求超时/);
 });
 
-test("dismiss aborts the current request including refinement without returning its fallback", async t => {
-  let calls = 0;
+test("dismiss aborts a direct explanation", async t => {
   const controller = new AbortController();
+  let upstream: AbortSignal | undefined;
   t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
-    calls++;
-    if (calls === 1) return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 0.9 } } });
-    controller.abort();
-    assert.equal(init?.signal?.aborted, true);
-    throw new DOMException("Aborted", "AbortError");
+    upstream = init?.signal ?? undefined;
+    return new Promise((_resolve, reject) => upstream?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
   });
-  await assert.rejects(runDirectAi(config, article, { ...data, action: "original", scope: "sentences" }, controller.signal), error => error instanceof Error && error.name === "AbortError");
-  assert.equal(calls, 2);
+  const pending = runDirectAi(config, article, data, controller.signal);
+  controller.abort();
+  assert.equal(upstream?.aborted, true);
+  await assert.rejects(pending, { name: "AbortError" });
 });
 
 test("direct selection limits reject invalid input before a paid request", async t => {
@@ -163,15 +142,14 @@ test("provider 401 never opens the PIN flow and saved errors remain reconcilable
   client.clear();
 });
 
-test("inline images separate original words without sending image URLs to Jev", async t => {
-  const original: ReaderParagraph = { ...paragraph("firstsecond"), parts: [{ text: "first" }, { image: "https://example.com/private" }, { text: "second" }] };
+test("direct explanation accepts a selection in the original field", async t => {
   t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body));
-    assert.equal(body.questions.match.criteria.p0, "first second");
-    assert.doesNotMatch(String(init?.body), /private/);
-    return Response.json({ answers: { match: { type: "choice", choice: "p0", confidence: 1 } } });
+    assert.match(body.input, /解释一下：Second sentence\.$/);
+    return output("解释");
   });
-  assert.deepEqual(await runDirectAi(config, { ...article, original: [original] }, { ...data, action: "original" }), { paragraph: "first second", confidence: 1 });
+  const result = await runDirectAi(config, article, { action: "explain", field: "original", start: "14", end: "29", quote: "Second sentence." });
+  assert.equal(result.explanation, "解释");
 });
 
 test("a blocked response offers an explicit proxy retry without automatic replay", async t => {
