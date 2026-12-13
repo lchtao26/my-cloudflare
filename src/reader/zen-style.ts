@@ -37,10 +37,9 @@ export const ZEN_STYLE = `
 }
 .explanation-scroll::-webkit-scrollbar { display: none; }
 .explanation-page {
-  max-width: 620px;
-  margin: 0 auto;
-  padding: 40px 28px 24px;
+  padding-top: 40px;
   padding-top: calc(40px + env(safe-area-inset-top,0px));
+  padding-bottom: 24px;
   overflow-wrap: break-word;
 }
 .explanation-quote {
@@ -123,7 +122,7 @@ export const ZEN_STYLE = `
   margin-right: 12px;
 }
 @media (max-height: 680px), (max-width: 340px) {
-  .explanation-page { padding: 28px 22px 12px; }
+  .explanation-page { padding-top: 28px; padding-bottom: 12px; }
   .explanation-quote { margin-bottom: 24px; }
   .explanation-quote p { font-size: 19px; }
   .explanation-quote .collapsed { -webkit-line-clamp: 3; }
