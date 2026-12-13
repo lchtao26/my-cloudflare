@@ -49,7 +49,7 @@ function ParagraphChooser({ selected, showOriginalButton, relocating, pending, d
   const multiRange = relocating && submit.kind === "ranges" && submit.ranges.length > 1;
   const submitDisabled = pending || submit.kind === "disabled" || multiRange;
   const leftAction = chooserLeftAction(chooser);
-  const showOriginal = !relocating && showOriginalButton && chooserCanShowOriginal(chooser);
+  const showOriginal = !relocating && showOriginalButton && (chooserCanShowOriginal(chooser) || submit.kind === "paragraph");
 
   function clearPress() {
     pressRef.current?.cancel();
@@ -277,6 +277,37 @@ function ParagraphChooser({ selected, showOriginalButton, relocating, pending, d
   );
 }
 
+function placeParagraphTools(tools: HTMLDivElement | null) {
+  if (!tools || !tools.parentElement) return;
+  const paragraph = tools.parentElement;
+  const scroller = paragraph.closest<HTMLElement>(".reader-scroll");
+  if (!scroller) return;
+
+  const place = () => {
+    const text = document.createRange();
+    text.setStart(paragraph, 0);
+    text.setEndBefore(tools);
+    const lines = text.getClientRects();
+    const last = lines[lines.length - 1];
+    const room = last ? paragraph.getBoundingClientRect().right - last.right : 0;
+    paragraph.classList.toggle("tools-below", room < tools.offsetWidth + 10);
+    const overflow = tools.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
+    if (overflow > 0) scroller.scrollTop += overflow + 8;
+  };
+
+  place();
+  const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+  if (observer) {
+    observer.observe(paragraph);
+    observer.observe(scroller);
+  } else window.addEventListener("resize", place);
+  return () => {
+    if (observer) observer.disconnect();
+    else window.removeEventListener("resize", place);
+    paragraph.classList.remove("tools-below");
+  };
+}
+
 export function ParagraphPanel({ selected, mode, showOriginalButton, relocating = false, pending, enterSplit, dismiss, act }: { selected: ParagraphSelection; mode: ParagraphDepth; showOriginalButton: boolean; relocating?: boolean; pending: boolean; enterSplit: () => void; dismiss: () => void; act: ParagraphAction }) {
   const marking = !relocating && selected.highlightId !== null;
   if (mode === "split" && !marking && canSelectParagraphText(selected)) {
@@ -284,121 +315,63 @@ export function ParagraphPanel({ selected, mode, showOriginalButton, relocating 
   }
   const allowSplit = canSelectParagraphText(selected);
 
-  return (
-    <div id="body-actions" data-mode={marking ? "mark" : "body"}>
-      <div id="body-actions-buttons" className="reading-actions-row" role="toolbar" aria-label="段落">
-        {relocating ? (
-          <>
-            <button id="body-close" type="button" onClick={dismiss}>
-              关闭
-            </button>
-            {allowSplit && (
-              <button
-                id="body-split"
-                className="keyboard-only"
-                type="button"
-                onClick={event => {
-                  enterSplit();
-                  if (event.detail === 0) {
-                    requestAnimationFrame(() => document.querySelector<HTMLElement>("#body-actions button.line-item, #body-actions button.token")?.focus({ preventScroll: true }));
-                  }
-                }}
-              >
-                拆分
-              </button>
-            )}
-            <button
-              id="body-highlight"
-              type="button"
-              aria-disabled={pending || !allowSplit || undefined}
-              onClick={() => {
-                if (pending || !allowSplit) return;
-                act("relocate");
-              }}
-            >
-              更新划线
-            </button>
-          </>
-        ) : marking ? (
-          <>
-            <button
-              id="body-explain"
-              type="button"
-              aria-disabled={pending || undefined}
-              onClick={() => {
-                if (pending) return;
-                act("explain");
-              }}
-            >
-              解释
-            </button>
-            <button
-              id="body-unhighlight"
-              type="button"
-              aria-disabled={pending || undefined}
-              onClick={() => {
-                if (pending) return;
-                act("delete");
-              }}
-            >
-              取消划线
-            </button>
-          </>
-        ) : (
-          <>
-            {showOriginalButton && (
-              <button
-                id="body-toggle"
-                type="button"
-                aria-disabled={pending || undefined}
-                onClick={() => {
-                  if (pending) return;
-                  act("original");
-                }}
-              >
-                显示原文
-              </button>
-            )}
-            {allowSplit && (
-              <button
-                id="body-split"
-                className="keyboard-only"
-                type="button"
-                onClick={event => {
-                  enterSplit();
-                  if (event.detail === 0) {
-                    requestAnimationFrame(() => document.querySelector<HTMLElement>("#body-actions button.line-item, #body-actions button.token")?.focus({ preventScroll: true }));
-                  }
-                }}
-              >
-                拆分
-              </button>
-            )}
-            <button
-              id="body-explain"
-              type="button"
-              aria-disabled={pending || undefined}
-              onClick={() => {
-                if (pending) return;
-                act("explain");
-              }}
-            >
-              解释
-            </button>
-            <button
-              id="body-highlight"
-              type="button"
-              aria-disabled={pending || undefined}
-              onClick={() => {
-                if (pending) return;
-                act("highlight");
-              }}
-            >
-              划线
-            </button>
-          </>
-        )}
+  const split = allowSplit && (
+    <button
+      id="body-split"
+      className="keyboard-only"
+      type="button"
+      onClick={event => {
+        enterSplit();
+        if (event.detail === 0) {
+          requestAnimationFrame(() => document.querySelector<HTMLElement>("#body-actions button.line-item, #body-actions button.token")?.focus({ preventScroll: true }));
+        }
+      }}
+    >
+      拆分
+    </button>
+  );
+
+  if (relocating) {
+    return (
+      <div id="body-actions" data-mode="body">
+        <div id="body-actions-buttons" className="reading-actions-row" role="toolbar" aria-label="段落">
+          <button id="body-close" type="button" onClick={dismiss}>
+            关闭
+          </button>
+          {split}
+          <button
+            id="body-highlight"
+            type="button"
+            aria-disabled={pending || !allowSplit || undefined}
+            onClick={() => {
+              if (pending || !allowSplit) return;
+              act("relocate");
+            }}
+          >
+            更新划线
+          </button>
+        </div>
       </div>
+    );
+  }
+
+  return (
+    <div id="body-actions" className="paragraph-tools" ref={placeParagraphTools} role="toolbar" aria-label="段落" lang="zh" data-mode={marking ? "mark" : "body"}>
+      {split}
+      <button id="body-explain" type="button" disabled={pending} onClick={() => act("explain")}>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M5.5 5.5h13A1.5 1.5 0 0 1 20 7v8a1.5 1.5 0 0 1-1.5 1.5h-8l-4 3.2v-3.2h-1A1.5 1.5 0 0 1 4 15V7a1.5 1.5 0 0 1 1.5-1.5zM8 9.5h8M8 13h5.5" />
+        </svg>
+        解释
+      </button>
+      <span aria-hidden="true" />
+      <button id={marking ? "body-unhighlight" : "body-highlight"} type="button" aria-pressed={marking} disabled={pending} onClick={() => act(marking ? "delete" : "highlight")}>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M15.2 4.8l4 4L10 18H6v-4l9.2-9.2z" fill={marking ? "currentColor" : "none"} />
+          <path d="M13 7l4 4M4.5 20.5h15" />
+        </svg>
+        {marking ? "取消划线" : "划线"}
+      </button>
     </div>
   );
 }

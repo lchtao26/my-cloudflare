@@ -1,5 +1,5 @@
 import { Fragment, createElement, useEffect, useRef, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent } from "react";
-import { canSelectParagraphText, enterSplitChrome, type ParagraphDepth, type ReadingChrome } from "./chrome.ts";
+import { canSelectParagraphText, type ParagraphDepth } from "./chrome.ts";
 import type { MarkdownNode } from "./explanation-markdown.ts";
 import { VOID_MARKDOWN_TAGS } from "./markdown-elements.ts";
 import type { ReaderField, ReaderParagraph, ResolvedHighlight } from "./data.ts";
@@ -16,7 +16,7 @@ function isSameParagraph(a: ReaderParagraph, b: ReaderParagraph) {
 }
 
 function targetParagraphIndex(target: EventTarget | null): number | null {
-  if (!(target instanceof Element) || target.closest("a,button,img")) return null;
+  if (!(target instanceof Element) || target.closest("a,button,img,.paragraph-tools")) return null;
   const value = target.closest("[data-paragraph]")?.getAttribute("data-paragraph");
   return value == null ? null : Number(value);
 }
@@ -84,6 +84,7 @@ export function ReadingBody({
   select,
   paragraphDepth = "paragraph",
   holdParagraph,
+  paragraphTools,
   ignoreMarks = false,
 }: {
   id?: string;
@@ -96,6 +97,7 @@ export function ReadingBody({
   select?: (selection: ParagraphSelection) => void;
   paragraphDepth?: ParagraphDepth;
   holdParagraph?: (selection: ParagraphSelection) => void;
+  paragraphTools?: ReactNode;
   ignoreMarks?: boolean;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -111,21 +113,11 @@ export function ReadingBody({
     pressRef.current = null;
   }
 
-  function holdableSelection(index: number): ParagraphSelection | null {
-    const paragraph = paragraphs[index];
-    if (!paragraph) return null;
-    const selection = { field, paragraph, highlightId: null };
-    return canSelectParagraphText(selection) ? selection : null;
-  }
-
   function gestureSelection(target: EventTarget | null): ParagraphSelection | null {
-    if (!holdParagraph || !selected) return null;
+    if (!holdParagraph || paragraphDepth === "split" || !selected || !canSelectParagraphText(selected)) return null;
     const index = targetParagraphIndex(target);
-    if (index === null || (!ignoreMarks && target instanceof Element && target.closest("mark[data-hl]"))) return null;
-    const selection = holdableSelection(index);
-    if (!selection) return null;
-    const current: ReadingChrome = { open: true, selection: selected, depth: paragraphDepth };
-    return enterSplitChrome(current, selection) === current ? null : selection;
+    if (index === null || index !== selectedIndex || (!ignoreMarks && target instanceof Element && target.closest("mark[data-hl]"))) return null;
+    return selected;
   }
 
   function arm(selection: ParagraphSelection, x: number, y: number) {
@@ -200,10 +192,7 @@ export function ReadingBody({
   }
 
   function onContextMenu(event: MouseEvent<HTMLDivElement>) {
-    if (!holdParagraph || !selected || selected.highlightId !== null) return;
-    const index = targetParagraphIndex(event.target);
-    if (index === null || index !== selectedIndex || (!ignoreMarks && event.target instanceof Element && event.target.closest("mark[data-hl]"))) return;
-    if (holdableSelection(index)) event.preventDefault();
+    if (gestureSelection(event.target)) event.preventDefault();
   }
 
   return (
@@ -231,6 +220,7 @@ export function ReadingBody({
               offset += part.text.replace(/\s/g, "").length;
               return <Fragment key={partIndex}>{content}</Fragment>;
             })}
+            {isSelected && paragraphTools}
           </div>
         );
       })}

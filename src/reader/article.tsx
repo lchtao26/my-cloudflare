@@ -6,18 +6,17 @@ import { canonicalText } from "./highlight-anchor.ts";
 import { type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
 import { ParagraphPanel } from "./body-actions.tsx";
-import { clickParagraphChrome, clickSurfaceChrome, closeChrome, enterSplitChrome, type ReadingChrome } from "./chrome.ts";
+import { clearParagraph, clickParagraphChrome, clickSurfaceChrome, closeChrome, deletedHighlightChrome, enterSplitChrome, savedHighlightChrome, type ReadingChrome } from "./chrome.ts";
 import { quoteBetween } from "./quote-slice.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { PinForm } from "./pin-dialog.tsx";
 import { RelatedDialog } from "./related-dialog.tsx";
-import { ArticleMenu } from "./article-menu.tsx";
+import { ArticleDock } from "./article-menu.tsx";
 import type { OriginalMatchScope } from "./paragraph-lines.ts";
 import type { TokenRange } from "./tokenize.ts";
 import { LoadingStatus } from "./loading.tsx";
 import { articleQuery, DirectConnectionError, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
 import { useReaderScroll } from "./reading.ts";
-import { elementIsReadingScrollport } from "./scroll-target.ts";
 
 export function ArticleRoute({ code, category, page, shared, relocateId }: { code: string; category: ReadCategory; page: number; shared: boolean; relocateId?: string }) {
   const listPage = useLocation({ select: location => location.state.readerListPage ?? page });
@@ -69,9 +68,9 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const hash = useLocation({ select: location => location.hash });
   const [relatedOpen, setRelatedOpen] = useState(false);
   const [relocateDeleteOpen, setRelocateDeleteOpen] = useState(false);
-  const [chrome, setChrome] = useState<ReadingChrome>({ open: false });
+  const [chrome, setChrome] = useState<ReadingChrome>({ dockVisible: true, selection: null, depth: "paragraph" });
   const { progress, syncError, remoteProgress, syncToRemote, dismissRemote, gutter, mainRef } = useReaderScroll(actions ? item.code : undefined, true, Boolean(hash), signedIn, () => {
-    if (!chrome.open) return false;
+    if (!chrome.dockVisible && !chrome.selection) return false;
     setChrome(closeChrome());
     return true;
   });
@@ -84,7 +83,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const [pinPrompt, setPinPrompt] = useState<ReaderAction | null>(null);
   const [resultPanel, setResultPanel] = useState<ReaderAction | null>(null);
   const [failure, setFailure] = useState<{ message: string; retry?: ReaderAction } | null>(null);
-  const activePress = useRef<{ x: number; y: number; scroll: number } | null>(null);
+  const scrollIntent = useRef(false);
   const [toast, setToast] = useState<{ message: string } | null>(null);
   useEffect(() => {
     if (!toast) return;
@@ -113,7 +112,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   }
 
   function exitRelocate(targetHash?: string) {
-    setChrome(closeChrome());
+    setChrome(clearParagraph);
     setRelocateDeleteOpen(false);
     void navigate({
       to: "/r/$code",
@@ -226,6 +225,10 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         },
         onSuccess(result) {
           setPinPrompt(null);
+          if (action.type === "highlight" && result.highlights && result.highlights.length === 1) {
+            const mark = result.highlights[0];
+            if (mark) setChrome(current => savedHighlightChrome(current, mark));
+          }
           if (action.type === "relocate") {
             const targetId = result.highlight?.id ?? action.data.id;
             exitRelocate(targetId ? `hl-${targetId}` : undefined);
@@ -238,6 +241,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
               setToast({ message: "已删除划线" });
               return;
             }
+            const deletedId = result.id ?? action.data.id;
+            if (deletedId) setChrome(current => deletedHighlightChrome(current, deletedId));
             if (hash === `hl-${action.data.id}`) {
               history.replaceState(history.state, "", location.pathname + location.search);
             }
@@ -249,7 +254,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   }
 
   function paragraphAction(type: "highlight" | "relocate" | "delete" | "explain" | "original", ranges?: TokenRange[], scope?: OriginalMatchScope) {
-    const selected = chrome.open ? chrome.selection : null;
+    const selected = chrome.selection;
     if (!selected) return;
     if (ranges) {
       const length = ranges.reduce((total, range) => total + range.end - range.start, 0);
@@ -263,7 +268,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         run({ type: "relocate", data: { action: "relocate", id: relocating.id, field: selected.field, ranges: JSON.stringify(ranges) } });
         return;
       }
-      setChrome(closeChrome());
+      setChrome(clearParagraph);
       const field = selected.field;
       if (type === "highlight") run({ type, data: { field, ranges: JSON.stringify(ranges) } });
       else if (type === "explain")
@@ -280,7 +285,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         });
       return;
     }
-    setChrome(closeChrome());
+    if (chrome.depth === "split" || relocating) setChrome(clearParagraph);
     if (type === "relocate") {
       if (!relocating) return;
       const { start, end, quote } = selected.paragraph;
@@ -333,57 +338,29 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     setResultPanel(null);
   }
 
-  const readingActionsRef = useCallback((bar: HTMLDivElement | null) => {
-    if (!bar) return;
-    const surface = bar.parentElement;
-    if (!surface) return;
-    const scroller = surface.querySelector<HTMLElement>(":scope > .reader-scroll");
-    const scrollTop = () => (scroller && elementIsReadingScrollport(scroller) ? scroller.scrollTop : window.scrollY);
-    const contains = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest(".reading-actions,.related-menu-bar"));
-    const dismiss = (event: globalThis.MouseEvent) => {
-      if (event.cancelBubble) return;
-      if (!event.composedPath().includes(bar) && !contains(event.target)) setChrome(closeChrome());
-    };
-    const down = (event: globalThis.PointerEvent) => {
-      activePress.current = !event.isPrimary || contains(event.target) ? null : { x: event.clientX, y: event.clientY, scroll: scrollTop() };
-    };
-    const move = (event?: globalThis.PointerEvent) => {
-      const press = activePress.current;
-      if (!press) return;
-      if ((event && (Math.abs(event.clientX - press.x) > 10 || Math.abs(event.clientY - press.y) > 10)) || Math.abs(scrollTop() - press.scroll) > 5) {
-        activePress.current = null;
-        setChrome(closeChrome());
-      }
-    };
-    const end = () => {
-      activePress.current = null;
-    };
-    const scroll = () => move();
-    const keys = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) setChrome(closeChrome());
-    };
-    document.addEventListener("click", dismiss);
-    document.addEventListener("pointerdown", down, true);
-    document.addEventListener("pointermove", move);
-    document.addEventListener("pointerup", end);
-    document.addEventListener("pointercancel", end);
+  useEffect(() => {
+    if (!actions) return;
+    function keys(event: KeyboardEvent) {
+      if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (event.key === "Escape") setChrome(closeChrome());
+      if (["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(event.key)) scrollIntent.current = true;
+    }
     document.addEventListener("keydown", keys);
-    scroller?.addEventListener("scroll", scroll, { passive: true });
-    window.addEventListener("scroll", scroll, { passive: true });
-    return () => {
-      document.removeEventListener("click", dismiss);
-      document.removeEventListener("pointerdown", down, true);
-      document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerup", end);
-      document.removeEventListener("pointercancel", end);
-      document.removeEventListener("keydown", keys);
-      scroller?.removeEventListener("scroll", scroll);
-      window.removeEventListener("scroll", scroll);
-    };
-  }, []);
+    return () => document.removeEventListener("keydown", keys);
+  }, [actions]);
+
+  function watchScroll() {
+    scrollIntent.current = true;
+  }
+
+  function hideOnScroll() {
+    if (!scrollIntent.current) return;
+    scrollIntent.current = false;
+    if (actions && (chrome.dockVisible || chrome.selection)) setChrome(closeChrome());
+  }
 
   function toggleOriginal() {
-    setChrome(closeChrome());
+    setChrome(clearParagraph);
     setShowOriginal(value => {
       const next = !value;
       try {
@@ -407,20 +384,33 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   }
 
   function enterSplit() {
-    setChrome(current => (current.open && current.selection ? enterSplitChrome(current, current.selection) : current));
+    setChrome(current => (current.selection ? enterSplitChrome(current, current.selection) : current));
   }
 
-  function showReadingActions(event: MouseEvent<HTMLDivElement>) {
+  function showReadingActions(event: MouseEvent<HTMLElement>) {
     if (event.defaultPrevented) return;
     const target = event.target;
-    if (!(target instanceof Element) || target.closest("a, button") || window.getSelection()?.toString()) return;
+    if (!(target instanceof Element) || target.closest("a,button,.paragraph-tools") || window.getSelection()?.toString()) return;
     event.stopPropagation();
-    setChrome(clickSurfaceChrome);
+    setChrome(showBottomPanel ? clearParagraph : clickSurfaceChrome);
   }
 
-  const canSelectParagraph = Boolean(actions?.highlightsEnabled && signedIn);
-  const selectedParagraph = chrome.open ? chrome.selection : null;
-  const paragraphDepth = chrome.open ? chrome.depth : "paragraph";
+  const canSelectParagraph = Boolean(actions?.highlightsEnabled && session.isSuccess);
+  const selectedParagraph = canSelectParagraph ? chrome.selection : null;
+  const paragraphDepth = chrome.depth;
+  const panel = selectedParagraph && signedIn && (
+    <ParagraphPanel selected={selectedParagraph} mode={paragraphDepth} showOriginalButton={hasOriginal && selectedParagraph.field === "translation"} relocating={Boolean(relocating)} pending={mutation.isPending} enterSplit={enterSplit} dismiss={() => setChrome(clearParagraph)} act={paragraphAction} />
+  );
+  const showBottomPanel = selectedParagraph && (relocating || paragraphDepth === "split" || !signedIn);
+  const bodyProps = {
+    highlights,
+    selected: selectedParagraph,
+    select: canSelectParagraph ? selectParagraph : undefined,
+    paragraphDepth,
+    paragraphTools: showBottomPanel ? null : panel,
+    holdParagraph: canSelectParagraph && signedIn ? holdParagraph : undefined,
+    ignoreMarks: Boolean(relocating),
+  };
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const retryByProxy = mutation.error instanceof DirectConnectionError;
   const modelErrorActions = resultPanel && !mutation.isPending && modelError && (
@@ -437,18 +427,14 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const origTitleLang = data.originalTitle ? data.originalLang : item.titleLang;
   const showOriginalMetadata = Boolean(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title));
   return (
-    <div className={["reader-surface reader-article", remoteProgress !== null ? "has-progress-sync" : "", toast ? "has-toast" : ""].filter(Boolean).join(" ")} {...gutter}>
+    <div
+      className={["reader-surface reader-article", remoteProgress !== null ? "has-progress-sync" : "", toast ? "has-toast" : ""].filter(Boolean).join(" ")}
+      {...gutter}
+      onClickCapture={() => {
+        scrollIntent.current = false;
+      }}
+    >
       <title>{item.title}</title>
-      {actions && chrome.open && (!relocating || !chrome.selection) && (
-        <header className="related-menu-bar">
-          <button type="button" className="related-menu-button" aria-label="相关文章" aria-haspopup="dialog" onClick={() => setRelatedOpen(true)}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-              <path d="M4 6h16M4 12h16M4 18h16" />
-            </svg>
-          </button>
-          <ArticleMenu favorite={Boolean(actions.favorite)} pending={mutation.isPending} hasOriginal={hasOriginal} showOriginal={showOriginal} toggleOriginal={toggleOriginal} toggleFavorite={() => run({ type: "favorite", data: { favorite: actions.favorite ? "0" : "1" } })} share={() => void shareArticle()} />
-        </header>
-      )}
       {relatedOpen && (
         <RelatedDialog
           keyword={[item.source, item.author]
@@ -490,133 +476,89 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           </div>
         </div>
       )}
-      <main className="reader-scroll" ref={setMain}>
+      <main className="reader-scroll" ref={setMain} onClick={actions ? showReadingActions : undefined} onWheel={watchScroll} onTouchMove={watchScroll} onScroll={hideOnScroll}>
         {syncError && <p role="status">阅读进度暂未同步，请检查网络后继续阅读。</p>}
-        <div onClick={actions ? showReadingActions : undefined}>
-          <article>
-            <h1 lang={item.titleLang}>{item.title}</h1>
-            {(data.date || item.author) && (
-              <p className="article-byline">
-                <span className="author-row">
-                  {data.date && <span>{data.date}</span>}
-                  {item.author && <span>{item.author}</span>}
-                </span>
-              </p>
-            )}
-            <ReadingBody
-              id="body-body"
-              field={data.field}
-              lang={data.lang}
-              paragraphs={data.body}
-              highlights={highlights}
-              hidden={showOriginal}
-              selected={selectedParagraph}
-              select={canSelectParagraph ? selectParagraph : undefined}
-              paragraphDepth={paragraphDepth}
-              holdParagraph={canSelectParagraph ? holdParagraph : undefined}
-              ignoreMarks={Boolean(relocating)}
-            />
-            {hasOriginal && (
-              <ReadingBody
-                id="original-body"
-                field="original"
-                lang={data.originalLang}
-                paragraphs={data.original}
-                highlights={highlights}
-                hidden={!showOriginal}
-                selected={selectedParagraph}
-                select={canSelectParagraph ? selectParagraph : undefined}
-                paragraphDepth={paragraphDepth}
-                holdParagraph={canSelectParagraph ? holdParagraph : undefined}
-                ignoreMarks={Boolean(relocating)}
-              />
-            )}
-            {(showOriginalMetadata || data.publisher || data.chapter || data.date) && (
-              <>
-                <hr />
-                <p className="detail-metadata">
-                  {showOriginalMetadata && (
-                    <>
-                      原文：
-                      {data.originalUrl ? (
-                        <a className="metadata-link" href={data.originalUrl} lang={origTitleLang}>
-                          {originalTitle}
-                        </a>
-                      ) : (
-                        <span lang={origTitleLang}>{originalTitle}</span>
-                      )}
-                      {(data.publisher || data.chapter || data.date) && <br />}
-                    </>
-                  )}
-                  {data.publisher && (
-                    <>
-                      来源：{data.publisher}
-                      {(data.chapter || data.date) && <br />}
-                    </>
-                  )}
-                  {data.chapter && (
-                    <>
-                      章节：{data.chapter}
-                      {data.date && <br />}
-                    </>
-                  )}
-                  {data.date && <>日期：{data.date}</>}
-                </p>
-              </>
-            )}
-            {data.terms.length > 0 && (
-              <>
-                <hr />
-                <p>名词解释</p>
-                <ReadingBody
-                  id="terms-body"
-                  field="terms"
-                  paragraphs={data.terms}
-                  highlights={highlights}
-                  selected={selectedParagraph}
-                  select={canSelectParagraph ? selectParagraph : undefined}
-                  paragraphDepth={paragraphDepth}
-                  holdParagraph={canSelectParagraph ? holdParagraph : undefined}
-                  ignoreMarks={Boolean(relocating)}
-                />
-              </>
-            )}
-          </article>
-          {actions && (
-            <nav className="nav-row" aria-label="文章导航">
-              <button type="button" onClick={() => window.history.back()}>
-                返回
-              </button>
-            </nav>
+        <article>
+          <h1 lang={item.titleLang}>{item.title}</h1>
+          {(data.date || item.author) && (
+            <p className="article-byline">
+              <span className="author-row">
+                {data.date && <span>{data.date}</span>}
+                {item.author && <span>{item.author}</span>}
+              </span>
+            </p>
           )}
-        </div>
+          <ReadingBody id="body-body" field={data.field} lang={data.lang} paragraphs={data.body} hidden={showOriginal} {...bodyProps} />
+          {hasOriginal && <ReadingBody id="original-body" field="original" lang={data.originalLang} paragraphs={data.original} hidden={!showOriginal} {...bodyProps} />}
+          {(showOriginalMetadata || data.publisher || data.chapter || data.date) && (
+            <>
+              <hr />
+              <p className="detail-metadata">
+                {showOriginalMetadata && (
+                  <>
+                    原文：
+                    {data.originalUrl ? (
+                      <a className="metadata-link" href={data.originalUrl} lang={origTitleLang}>
+                        {originalTitle}
+                      </a>
+                    ) : (
+                      <span lang={origTitleLang}>{originalTitle}</span>
+                    )}
+                    {(data.publisher || data.chapter || data.date) && <br />}
+                  </>
+                )}
+                {data.publisher && (
+                  <>
+                    来源：{data.publisher}
+                    {(data.chapter || data.date) && <br />}
+                  </>
+                )}
+                {data.chapter && (
+                  <>
+                    章节：{data.chapter}
+                    {data.date && <br />}
+                  </>
+                )}
+                {data.date && <>日期：{data.date}</>}
+              </p>
+            </>
+          )}
+          {data.terms.length > 0 && (
+            <>
+              <hr />
+              <p>名词解释</p>
+              <ReadingBody id="terms-body" field="terms" paragraphs={data.terms} {...bodyProps} />
+            </>
+          )}
+        </article>
       </main>
-      {actions &&
-        chrome.open &&
+      {showBottomPanel &&
         (signedIn ? (
-          <div className="reading-actions" hidden={!chrome.selection} ref={readingActionsRef}>
-            {actions.highlightsEnabled && chrome.selection && (
-              <ParagraphPanel
-                key={`${chrome.selection.field}:${chrome.selection.paragraph.start}:${chrome.selection.paragraph.end}:${chrome.selection.highlightId ?? ""}:${relocating?.id ?? ""}`}
-                selected={chrome.selection}
-                mode={chrome.depth}
-                showOriginalButton={hasOriginal && chrome.selection.field === "translation"}
-                relocating={Boolean(relocating)}
-                pending={mutation.isPending}
-                enterSplit={enterSplit}
-                dismiss={() => setChrome(closeChrome())}
-                act={paragraphAction}
-              />
-            )}
-          </div>
-        ) : session.isSuccess ? (
-          <div className="reading-actions" role="region" aria-label="登录" ref={readingActionsRef}>
+          <div className="reading-actions">{panel}</div>
+        ) : (
+          <div className="reading-actions" role="region" aria-label="登录">
             <div className="reading-actions-row">
               <span>请登录</span>
               <a href={`/auth?next=${encodeURIComponent(pathname + searchStr + hash)}`}>登录</a>
             </div>
           </div>
-        ) : null)}
+        ))}
+      {actions && chrome.dockVisible && !showBottomPanel && (
+        <ArticleDock
+          back={() => {
+            if (window.history.state && window.history.state.readerListPage != null) window.history.back();
+            else void navigate({ to: "/reader", search: readerSearch(category, listPage), replace: true });
+          }}
+          related={() => setRelatedOpen(true)}
+          favorite={Boolean(actions.favorite)}
+          pending={mutation.isPending}
+          hasOriginal={hasOriginal}
+          showOriginal={showOriginal}
+          toggleOriginal={toggleOriginal}
+          toggleFavorite={() => run({ type: "favorite", data: { favorite: actions.favorite ? "0" : "1" } })}
+          share={() => void shareArticle()}
+        />
+      )}
       <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={toast ? "" : undefined}>
         {toast?.message}
       </div>
