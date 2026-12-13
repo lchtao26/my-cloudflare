@@ -58,8 +58,8 @@ test("reader CSS stays on syntax Silk 80 can parse", () => {
   const article = readFileSync(new URL("../src/reader/article.tsx", import.meta.url), "utf8");
   const list = readFileSync(new URL("../src/routes/reader.tsx", import.meta.url), "utf8");
   assert.match(article, /has-toast/);
-  assert.match(article, /top:0/);
-  assert.doesNotMatch(article, /inset-block-start/);
+  const dock = readFileSync(new URL("../src/reader/article-menu.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(article + dock, /inset-block-start/);
   assert.match(list, /reader-surface reader-list/);
   assert.match(list, /classList\.add\("reader-list"\)/);
 });

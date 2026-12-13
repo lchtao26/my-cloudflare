@@ -3,6 +3,7 @@ import { canSelectParagraphText, type ParagraphDepth } from "./chrome.ts";
 import type { MarkdownNode } from "./explanation-markdown.ts";
 import { VOID_MARKDOWN_TAGS } from "./markdown-elements.ts";
 import type { ReaderField, ReaderParagraph, ResolvedHighlight } from "./data.ts";
+import { readingRows, type ParagraphSource } from "./reading-mode.ts";
 import { beginPress, installReleaseGuard, type PressHandle } from "./press-hold.ts";
 
 export type ParagraphSelection = {
@@ -75,11 +76,9 @@ function markedText(text: string, offset: number, highlights: ResolvedHighlight[
 
 export function ReadingBody({
   id,
-  field,
-  lang,
-  paragraphs,
+  body,
+  original,
   highlights,
-  hidden,
   selected,
   select,
   paragraphDepth = "paragraph",
@@ -88,11 +87,9 @@ export function ReadingBody({
   ignoreMarks = false,
 }: {
   id?: string;
-  field: ReaderField;
-  lang?: string;
-  paragraphs: ReaderParagraph[];
+  body: ParagraphSource;
+  original?: ParagraphSource;
   highlights: ResolvedHighlight[];
-  hidden?: boolean;
   selected?: ParagraphSelection | null;
   select?: (selection: ParagraphSelection) => void;
   paragraphDepth?: ParagraphDepth;
@@ -104,9 +101,9 @@ export function ReadingBody({
   const pressRef = useRef<PressHandle | null>(null);
   const releaseGuardRef = useRef<(() => void) | null>(null);
   const lastTouchRef = useRef(-Infinity);
-  const selectedIndex = !hidden && selected && selected.field === field ? paragraphs.findIndex(paragraph => isSameParagraph(paragraph, selected.paragraph)) : -1;
+  const rows = readingRows(body, original);
+  const selectedIndex = selected ? rows.findIndex(row => row.field === selected.field && isSameParagraph(row.paragraph, selected.paragraph)) : -1;
   const anchors = new Set<string>();
-  const marks = highlights.filter(mark => mark.field === field);
 
   function clearPress() {
     pressRef.current?.cancel();
@@ -141,7 +138,7 @@ export function ReadingBody({
     });
   }
 
-  useEffect(() => clearPress, [selectedIndex, paragraphDepth, hidden]);
+  useEffect(() => clearPress, [selectedIndex, paragraphDepth, body.field, original !== undefined]);
   useEffect(
     () => () => {
       clearPress();
@@ -155,11 +152,11 @@ export function ReadingBody({
     if (!select || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || window.getSelection()?.toString()) return;
     const index = targetParagraphIndex(event.target);
     if (index === null) return;
-    const paragraph = paragraphs[index];
-    if (!paragraph) return;
+    const row = rows[index];
+    if (!row) return;
     const highlightId = !ignoreMarks && event.target instanceof Element ? (event.target.closest("mark[data-hl]")?.getAttribute("data-hl") ?? null) : null;
     event.stopPropagation();
-    select({ field, paragraph, highlightId });
+    select({ field: row.field, paragraph: row.paragraph, highlightId });
   }
 
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -196,11 +193,11 @@ export function ReadingBody({
   }
 
   return (
-    <div ref={rootRef} id={id} className="excerpt-body" data-field={field} data-paragraph-actions={select ? "" : undefined} lang={lang} hidden={hidden} onClick={onClick} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onMouseDown={onMouseDown} onContextMenu={onContextMenu}>
-      {paragraphs.map((paragraph, index) => {
+    <div ref={rootRef} id={id} className="excerpt-body" data-field={original ? "bilingual" : body.field} data-paragraph-actions={select ? "" : undefined} lang={body.lang} onClick={onClick} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onMouseDown={onMouseDown} onContextMenu={onContextMenu}>
+      {rows.map(({ field, lang, paragraph, index }, position) => {
         let offset = paragraph.start;
-        const relevant = marks.filter(mark => mark.start < paragraph.end && mark.end > paragraph.start);
-        const isSelected = index === selectedIndex;
+        const relevant = highlights.filter(mark => mark.field === field && mark.start < paragraph.end && mark.end > paragraph.start);
+        const isSelected = position === selectedIndex;
         function render(nodes: MarkdownNode[]): ReactNode[] {
           return nodes.map((node, nodeIndex) => {
             if (node.type === "text") {
@@ -212,7 +209,7 @@ export function ReadingBody({
           });
         }
         return (
-          <div key={index} data-paragraph={index} data-selected={isSelected ? "" : undefined}>
+          <div key={`${field}:${index}`} lang={lang} data-field={field} data-paragraph={position} data-source-index={index} data-selected={isSelected ? "" : undefined}>
             {paragraph.parts.map((part, partIndex) => {
               if ("image" in part) return <img key={partIndex} src={part.image} alt="正文图片" />;
               if (part.markdown) return <Fragment key={partIndex}>{render(part.markdown)}</Fragment>;

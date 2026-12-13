@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState, type MouseEvent, type RefCallback } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefCallback } from "react";
 import { renderMarkdown } from "./markdown-elements.ts";
 import { canonicalText } from "./highlight-anchor.ts";
 import { type ReadCategory, type ReaderArticle } from "./data.ts";
@@ -16,6 +16,7 @@ import type { OriginalMatchScope } from "./paragraph-lines.ts";
 import type { TokenRange } from "./tokenize.ts";
 import { LoadingStatus } from "./loading.tsx";
 import { articleQuery, DirectConnectionError, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
+import { modeForHighlight, readMode, rememberMode, type ReadingMode, type ParagraphSource } from "./reading-mode.ts";
 import { useReaderScroll } from "./reading.ts";
 
 export function ArticleRoute({ code, category, page, shared, relocateId }: { code: string; category: ReadCategory; page: number; shared: boolean; relocateId?: string }) {
@@ -78,8 +79,11 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const unlocatedHighlights = actions?.unlocatedHighlights ?? [];
   const relocating = relocateId ? (unlocatedHighlights.find(mark => mark.id === relocateId) ?? null) : null;
   const anchoredMark = highlights.find(mark => hash === `hl-${mark.id}`);
-  const hasOriginal = data.original.length > 0;
-  const [showOriginal, setShowOriginal] = useState((anchoredMark?.field === "original" || relocating?.field === "original") && hasOriginal);
+  const hasOriginal = Boolean(actions && data.field === "translation" && data.body.length && data.original.length);
+  const [view, setView] = useState<ReadingMode>(() => (hasOriginal ? readMode(item.code) : "translation"));
+  const mode = hasOriginal ? view : "translation";
+  const scroller = useRef<HTMLElement | null>(null);
+  const pendingPosition = useRef<{ index: number; top: number } | null>(null);
   const [pinPrompt, setPinPrompt] = useState<ReaderAction | null>(null);
   const [resultPanel, setResultPanel] = useState<ReaderAction | null>(null);
   const [failure, setFailure] = useState<{ message: string; retry?: ReaderAction } | null>(null);
@@ -90,25 +94,15 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     const timer = window.setTimeout(() => setToast(null), 2400);
     return () => window.clearTimeout(timer);
   }, [toast]);
-  const syncedAnchor = useRef<string | null>(null);
-  const syncedRelocate = useRef<string | null>(null);
+  const syncedTarget = useRef<string | null>(null);
   const scrolledAnchor = useRef<string | null>(null);
   const modelAbort = useRef<AbortController | null>(null);
 
-  if (anchoredMark && syncedAnchor.current !== anchoredMark.id) {
-    syncedAnchor.current = anchoredMark.id;
-    if (anchoredMark.field !== "terms") {
-      const next = anchoredMark.field === "original" && hasOriginal;
-      if (showOriginal !== next) setShowOriginal(next);
-    }
-  }
-
-  if (relocating && syncedRelocate.current !== relocating.id) {
-    syncedRelocate.current = relocating.id;
-    if (relocating.field !== "terms") {
-      const next = relocating.field === "original" && hasOriginal;
-      if (showOriginal !== next) setShowOriginal(next);
-    }
+  const target = relocating || anchoredMark;
+  if (hasOriginal && target && syncedTarget.current !== target.id) {
+    syncedTarget.current = target.id;
+    const visible = modeForHighlight(mode, target.field);
+    if (visible !== mode) setView(visible);
   }
 
   function exitRelocate(targetHash?: string) {
@@ -126,6 +120,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
 
   const setMain = useCallback<RefCallback<HTMLElement>>(
     element => {
+      scroller.current = element;
       const cleanup = mainRef(element);
       if (!element || !anchoredMark || scrolledAnchor.current === hash) return cleanup;
       let timer = 0;
@@ -359,21 +354,27 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     if (actions && (chrome.dockVisible || chrome.selection)) setChrome(closeChrome());
   }
 
-  function toggleOriginal() {
+  function chooseMode(next: ReadingMode) {
+    rememberMode(item.code, next);
+    if (mode === next) return;
+    const main = scroller.current;
+    if (main && main.scrollTop > 0) {
+      const top = main.getBoundingClientRect().top;
+      const current = Array.from(main.querySelectorAll<HTMLElement>("article > .excerpt-body:not(#terms-body) > [data-source-index]")).find(row => row.getBoundingClientRect().bottom > top);
+      if (current) pendingPosition.current = { index: Number(current.dataset.sourceIndex), top: current.getBoundingClientRect().top };
+    }
     setChrome(clearParagraph);
-    setShowOriginal(value => {
-      const next = !value;
-      try {
-        localStorage.setItem(`read-view:${item.code}`, next ? "original" : "translation");
-      } catch {}
-      return next;
-    });
+    setView(next);
   }
 
-  async function shareArticle() {
-    const copied = await copyShareUrl(item.code);
-    setToast({ message: copied ? "已复制链接" : "复制失败，请重试" });
-  }
+  useLayoutEffect(() => {
+    const main = scroller.current;
+    const position = pendingPosition.current;
+    pendingPosition.current = null;
+    if (!main || !position) return;
+    const node = main.querySelector<HTMLElement>(`.excerpt-body:not(#terms-body) > [data-source-index="${position.index}"]`);
+    if (node) main.scrollTop += node.getBoundingClientRect().top - position.top;
+  }, [mode]);
 
   function selectParagraph(selection: ParagraphSelection) {
     setChrome(current => clickParagraphChrome(current, selection));
@@ -425,6 +426,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   );
   const originalTitle = data.originalTitle || item.title;
   const origTitleLang = data.originalTitle ? data.originalLang : item.titleLang;
+  const translated: ParagraphSource = { field: data.field, lang: data.lang, paragraphs: data.body };
+  const original: ParagraphSource = { field: "original", lang: data.originalLang, paragraphs: data.original };
   const showOriginalMetadata = Boolean(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title));
   return (
     <div
@@ -479,7 +482,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       <main className="reader-scroll" ref={setMain} onClick={actions ? showReadingActions : undefined} onWheel={watchScroll} onTouchMove={watchScroll} onScroll={hideOnScroll}>
         {syncError && <p role="status">阅读进度暂未同步，请检查网络后继续阅读。</p>}
         <article>
-          <h1 lang={item.titleLang}>{item.title}</h1>
+          <h1 lang={mode === "original" ? origTitleLang : item.titleLang}>{mode === "original" ? originalTitle : item.title}</h1>
           {(data.date || item.author) && (
             <p className="article-byline">
               <span className="author-row">
@@ -488,8 +491,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
               </span>
             </p>
           )}
-          <ReadingBody id="body-body" field={data.field} lang={data.lang} paragraphs={data.body} hidden={showOriginal} {...bodyProps} />
-          {hasOriginal && <ReadingBody id="original-body" field="original" lang={data.originalLang} paragraphs={data.original} hidden={!showOriginal} {...bodyProps} />}
+          <ReadingBody id={mode === "original" ? "original-body" : "body-body"} body={mode === "original" ? original : translated} original={mode === "bilingual" ? original : undefined} {...bodyProps} />
           {(showOriginalMetadata || data.publisher || data.chapter || data.date) && (
             <>
               <hr />
@@ -527,7 +529,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
             <>
               <hr />
               <p>名词解释</p>
-              <ReadingBody id="terms-body" field="terms" paragraphs={data.terms} {...bodyProps} />
+              <ReadingBody id="terms-body" body={{ field: "terms", paragraphs: data.terms }} {...bodyProps} />
             </>
           )}
         </article>
@@ -553,10 +555,10 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           favorite={Boolean(actions.favorite)}
           pending={mutation.isPending}
           hasOriginal={hasOriginal}
-          showOriginal={showOriginal}
-          toggleOriginal={toggleOriginal}
+          item={item}
+          mode={mode}
+          chooseMode={chooseMode}
           toggleFavorite={() => run({ type: "favorite", data: { favorite: actions.favorite ? "0" : "1" } })}
-          share={() => void shareArticle()}
         />
       )}
       <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={toast ? "" : undefined}>
@@ -646,26 +648,4 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         ))}
     </div>
   );
-}
-
-async function copyShareUrl(code: string): Promise<boolean> {
-  const url = new URL(`/s/${code}`, location.origin).href;
-  try {
-    await navigator.clipboard.writeText(url);
-    return true;
-  } catch {
-    const field = document.createElement("textarea");
-    field.value = url;
-    field.readOnly = true;
-    field.style.cssText = "position:fixed;top:0;opacity:0";
-    document.body.appendChild(field);
-    field.select();
-    try {
-      return document.execCommand("copy");
-    } catch {
-      return false;
-    } finally {
-      field.remove();
-    }
-  }
 }
