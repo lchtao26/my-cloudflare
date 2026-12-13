@@ -16,7 +16,7 @@ function page(direction: -1 | 1, readerColumn: boolean, column: ScrollRange & { 
     nextColumn.scrollTop = Math.min(max, Math.max(0, nextColumn.scrollTop + columnPageDelta(direction, nextColumn.clientHeight)));
   } else {
     const max = Math.max(0, nextDocument.scrollHeight - nextDocument.clientHeight);
-    nextDocument.scrollTop = Math.min(max, Math.max(0, nextDocument.scrollTop + windowPageDelta(direction, visibleHeight, lineHeight)));
+    nextDocument.scrollTop = Math.min(max, Math.max(0, nextDocument.scrollTop + windowPageDelta(direction, visibleHeight, lineHeight, nextDocument.scrollTop)));
   }
   const box = nested ? nextColumn : nextDocument;
   return { target: nested ? "column" : "document", progress: progressRatio(box.scrollTop, box), column: nextColumn, document: nextDocument };
@@ -65,6 +65,13 @@ test("the list pages the document even when its column is tall", () => {
   assert.equal(right.target, "document");
   assert.equal(right.column.scrollTop, 0);
   assert.equal(right.document.scrollTop, 672);
+});
+
+test("paging back to the top clears a rounded pixel for pull to refresh", () => {
+  const column = { scrollHeight: 5000, clientHeight: 900, scrollTop: 0 };
+  const documentRange = { scrollHeight: 5000, clientHeight: 800, scrollTop: 673 };
+  assert.equal(page(-1, false, column, documentRange, 700, 28).document.scrollTop, 0);
+  assert.equal(page(-1, false, column, { ...documentRange, scrollTop: 674 }, 700, 28).document.scrollTop, 2);
 });
 
 test("article scroll lock is a class rule Chrome 73 can parse", () => {

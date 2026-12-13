@@ -1162,3 +1162,22 @@ test("global search API queries the excerpts data source directly, paginates wit
   assert.equal(failed.status, 502);
   assert.deepEqual(await failed.json(), { error: "搜索失败，请稍后重试。" });
 });
+
+test("malformed reader and shared links offer a way back without echoing the bad code", async () => {
+  for (const path of ["/r/", "/s/bad%21code", "/r/fragment/extra"]) {
+    const url = "https://example.com" + path;
+    const response = await worker.fetch(new Request(url), {});
+    assert.equal(response.status, 404);
+    assert.match(response.headers.get("Content-Type")!, /text\/html/);
+    const html = await response.text();
+    assert.match(html, /未找到文章/);
+    assert.match(html, /href="\/reader">返回列表/);
+    assert.ok(!html.includes("bad%21code"));
+    const head = await worker.fetch(new Request(url, { method: "HEAD" }), {});
+    assert.equal(head.status, 404);
+    assert.equal(await head.text(), "");
+  }
+  const api = await worker.fetch(new Request("https://example.com/api/s/bad%21code"), {});
+  assert.equal(api.status, 404);
+  assert.doesNotMatch(api.headers.get("Content-Type")!, /text\/html/);
+});

@@ -226,7 +226,17 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
                 return (
                   <li key={item.id}>
                     {article && item.located ? (
-                      <Link className="item-link" to="/r/$code" params={{ code: article.code }} search={itemSearch} state={{ readerListPage: page, readerListCategory: category }} hash={`hl-${item.id}`} hashScrollIntoView={{ block: "center", behavior: "instant" }} data-code={article.code} data-page={query.data?.pageParams[itemPageIndex]}>
+                      <Link
+                        className="item-link"
+                        to="/r/$code"
+                        params={{ code: article.code }}
+                        search={itemSearch}
+                        state={{ readerListPage: page, readerListCategory: category }}
+                        hash={`hl-${item.id}`}
+                        hashScrollIntoView={{ block: "center", behavior: "instant" }}
+                        data-code={article.code}
+                        data-page={query.data?.pageParams[itemPageIndex]}
+                      >
                         {item.quote}
                         {meta}
                       </Link>

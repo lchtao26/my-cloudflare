@@ -4,6 +4,7 @@ import { createIsomorphicFn } from "@tanstack/react-start";
 import { getRequestHeader } from "@tanstack/react-start/server";
 import { useState, type ReactNode } from "react";
 import { readCategory, readPage } from "../reader/data.ts";
+import { ReaderDialog } from "../reader/dialog.tsx";
 import { isKindleBrowser } from "../reader/kindle.ts";
 import { KINDLE_BOOT_SCRIPT } from "../reader/kindle-boot.ts";
 import { readSessionQuery } from "../reader/queries.ts";
@@ -82,7 +83,7 @@ function ReadBar() {
 }
 
 function ReadBarHeader({ pathname, search, authenticated }: { pathname: string; search: string; authenticated: boolean | null }) {
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [panel, setPanel] = useState<"search" | "account" | null>(null);
   const params = new URLSearchParams(search);
   const category = readCategory(params.get("tab") ?? params.get("category"));
   const listPage = readPage(params.get("page"));
@@ -91,14 +92,32 @@ function ReadBarHeader({ pathname, search, authenticated }: { pathname: string; 
     <>
       <header className="read-bar">
         <div className="read-bar-side">
-          <button type="button" className="read-bar-icon" aria-label="搜索" onClick={() => setSearchOpen(true)}>
+          <button type="button" className="read-bar-icon" aria-label="搜索" onClick={() => setPanel("search")}>
             <SearchIcon />
           </button>
         </div>
         <p className="read-bar-title">Reader</p>
-        <div className="read-bar-side">{authenticated === false ? <a href={`/auth?next=${encodeURIComponent(next)}`}>登录</a> : null}</div>
+        <div className="read-bar-side">
+          {authenticated === false && <a href={`/auth?next=${encodeURIComponent(next)}`}>登录</a>}
+          {authenticated && (
+            <button type="button" aria-haspopup="dialog" onClick={() => setPanel("account")}>
+              账户
+            </button>
+          )}
+        </div>
       </header>
-      {searchOpen && <ReaderSearchDialog category={category} listPage={listPage} dismiss={() => setSearchOpen(false)} />}
+      {panel === "search" && <ReaderSearchDialog category={category} listPage={listPage} dismiss={() => setPanel(null)} />}
+      {panel === "account" && authenticated && (
+        <ReaderDialog id="account-dialog" label="账户" dismiss={() => setPanel(null)}>
+          <strong>此设备已登录</strong>
+          <form className="dialog-actions" method="post" action="/logout">
+            <button type="button" onClick={event => event.currentTarget.closest("dialog")?.close()}>
+              取消
+            </button>
+            <button type="submit">退出登录</button>
+          </form>
+        </ReaderDialog>
+      )}
     </>
   );
 }

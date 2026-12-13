@@ -65,9 +65,13 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const [relatedOpen, setRelatedOpen] = useState(false);
   const [relocateDeleteOpen, setRelocateDeleteOpen] = useState(false);
   const [chrome, setChrome] = useState<ReadingChrome>({ dockVisible: true, selection: null });
+  const [arrival, setArrival] = useState<string>();
   const dismissSelection = useCallback(() => setChrome(clearSelection), []);
   const { progress, syncError, remoteProgress, syncToRemote, dismissRemote, gutter, mainRef } = useReaderScroll(actions ? item.code : undefined, true, Boolean(hash), signedIn, () => {
-    if (!chrome.dockVisible && !chrome.selection) return false;
+    if (!chrome.dockVisible && !chrome.selection) {
+      setArrival(undefined);
+      return false;
+    }
     setChrome(escapeChrome);
     return true;
   });
@@ -126,6 +130,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           if (!node) return;
           node.scrollIntoView({ block: "center", behavior: "instant" });
           scrolledAnchor.current = hash;
+          setArrival(anchoredMark.id);
         }, 0);
       });
       return () => {
@@ -311,6 +316,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   function hideOnScroll() {
     if (!scrollIntent.current) return;
     scrollIntent.current = false;
+    setArrival(undefined);
     if (actions && (chrome.dockVisible || chrome.selection)) setChrome(closeChrome());
   }
 
@@ -362,7 +368,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const tapped = canTapHighlight && chrome.selection?.kind === "highlight" ? chrome.selection : null;
   const highlight = tapped && highlightTarget(data, tapped.id);
   const chooserOpen = Boolean(selected && signedIn);
-  const bodyProps = { highlights, holdParagraph: canHold ? holdParagraph : undefined };
+  const bodyProps = { highlights, arrival, holdParagraph: canHold ? holdParagraph : undefined };
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const retryByProxy = mutation.error instanceof DirectConnectionError;
   const originalTitle = data.originalTitle || item.title;
@@ -400,6 +406,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       </div>
       {relatedOpen && (
         <RelatedDialog
+          currentCode={item.code}
           keyword={[item.source, item.author]
             .map(part => part.trim())
             .filter(Boolean)
@@ -587,6 +594,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           result={mutation.data}
           error={modelError}
           retryByProxy={retryByProxy}
+          unavailable={mutation.error instanceof ReaderError && mutation.error.status === 503}
           retry={() => {
             const { action } = explanation;
             run(retryByProxy ? { ...action, viaProxy: true, data: { ...action.data, save: "0" } } : action);

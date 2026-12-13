@@ -27,7 +27,7 @@ export type ParagraphSource = {
   paragraphs: ReaderParagraph[];
 };
 
-type ReadingRow = Omit<ParagraphSource, "paragraphs"> & { paragraph: ReaderParagraph; index: number };
+type ReadingRow = Omit<ParagraphSource, "paragraphs"> & { paragraph: ReaderParagraph; parts: ReaderParagraph["parts"]; index: number };
 
 export function readingRows(body: ParagraphSource, original?: ParagraphSource): ReadingRow[] {
   const rows: ReadingRow[] = [];
@@ -35,8 +35,15 @@ export function readingRows(body: ParagraphSource, original?: ParagraphSource): 
   for (let index = 0; index < count; index++) {
     const source = original && original.paragraphs[index];
     const paragraph = body.paragraphs[index];
-    if (original && source) rows.push({ field: original.field, lang: original.lang, paragraph: source, index });
-    if (paragraph) rows.push({ field: body.field, lang: body.lang, paragraph, index });
+    if (original && source) rows.push({ field: original.field, lang: original.lang, paragraph: source, parts: source.parts, index });
+    if (!paragraph) continue;
+    // Keep the source paragraph intact for Zen and highlight offsets.
+    let parts = paragraph.parts;
+    if (source && parts.some(part => "image" in part)) {
+      parts = parts.filter(part => !("image" in part) || !source.parts.some(other => "image" in other && other.image === part.image));
+      if (!parts.some(part => "image" in part || part.text.trim() || part.markdown?.length)) continue;
+    }
+    rows.push({ field: body.field, lang: body.lang, paragraph, parts, index });
   }
   return rows;
 }

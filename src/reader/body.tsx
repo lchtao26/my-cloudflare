@@ -24,7 +24,7 @@ function lines(text: string): ReactNode {
   ));
 }
 
-function markedText(text: string, offset: number, highlights: ResolvedHighlight[], anchors: Set<string>) {
+function markedText(text: string, offset: number, highlights: ResolvedHighlight[], anchors: Set<string>, arrival?: string) {
   if (!highlights.length) return lines(text);
   const characters = [...text.matchAll(/\S/g)].map(match => match.index);
   const spans = highlights.flatMap(highlight => {
@@ -50,7 +50,7 @@ function markedText(text: string, offset: number, highlights: ResolvedHighlight[
     for (const span of newAnchors) anchors.add(span.id);
     const content = active.reduceRight<ReactNode>(
       (child, span) => (
-        <mark className="hl" data-hl={span.id}>
+        <mark className="hl" data-hl={span.id} data-arrival={span.id === arrival && newAnchors.includes(span) ? "" : undefined}>
           {child}
         </mark>
       ),
@@ -67,7 +67,7 @@ function markedText(text: string, offset: number, highlights: ResolvedHighlight[
   });
 }
 
-export function ReadingBody({ id, body, original, highlights, holdParagraph }: { id?: string; body: ParagraphSource; original?: ParagraphSource; highlights: ResolvedHighlight[]; holdParagraph?: (selection: ParagraphSelection) => void }) {
+export function ReadingBody({ id, body, original, highlights, arrival, holdParagraph }: { id?: string; body: ParagraphSource; original?: ParagraphSource; highlights: ResolvedHighlight[]; arrival?: string; holdParagraph?: (selection: ParagraphSelection) => void }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const pressRef = useRef<PressHandle | null>(null);
   const releaseGuardRef = useRef<(() => void) | null>(null);
@@ -163,13 +163,13 @@ export function ReadingBody({ id, body, original, highlights, holdParagraph }: {
 
   return (
     <div ref={rootRef} id={id} className="excerpt-body" data-field={original ? "bilingual" : body.field} data-hold={holdParagraph ? "" : undefined} lang={body.lang} onKeyDown={onKeyDown} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onMouseDown={onMouseDown} onContextMenu={onContextMenu}>
-      {rows.map(({ field, lang, paragraph, index }, position) => {
+      {rows.map(({ field, lang, paragraph, parts, index }, position) => {
         let offset = paragraph.start;
         const relevant = highlights.filter(mark => mark.field === field && mark.start < paragraph.end && mark.end > paragraph.start);
         function render(nodes: MarkdownNode[]): ReactNode[] {
           return nodes.map((node, nodeIndex) => {
             if (node.type === "text") {
-              const content = markedText(node.text, offset, relevant, anchors);
+              const content = markedText(node.text, offset, relevant, anchors, arrival);
               offset += node.text.replace(/\s/g, "").length;
               return <Fragment key={nodeIndex}>{content}</Fragment>;
             }
@@ -178,10 +178,10 @@ export function ReadingBody({ id, body, original, highlights, holdParagraph }: {
         }
         return (
           <div key={`${field}:${index}`} lang={lang} data-field={field} data-paragraph={position} data-source-index={index} tabIndex={holdParagraph && paragraph.end > paragraph.start ? 0 : undefined}>
-            {paragraph.parts.map((part, partIndex) => {
+            {parts.map((part, partIndex) => {
               if ("image" in part) return <img key={partIndex} src={part.image} alt="正文图片" />;
               if (part.markdown) return <Fragment key={partIndex}>{render(part.markdown)}</Fragment>;
-              const content = markedText(part.text, offset, relevant, anchors);
+              const content = markedText(part.text, offset, relevant, anchors, arrival);
               offset += part.text.replace(/\s/g, "").length;
               return <Fragment key={partIndex}>{content}</Fragment>;
             })}

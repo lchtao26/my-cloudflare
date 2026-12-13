@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { copyText } from "./clipboard.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import type { explanationMarkdown, MarkdownNode } from "./explanation-markdown.ts";
 import { renderMarkdown } from "./markdown-elements.ts";
@@ -68,12 +69,13 @@ type ExplanationProps = {
   result?: { markdown?: MarkdownNode[]; explanation?: string };
   pending: boolean;
   error?: string;
+  unavailable: boolean;
   retryByProxy: boolean;
   retry: () => void;
   dismiss: () => void;
 };
 
-export function ExplanationDialog({ session, lang, result, pending, error, retryByProxy, retry, dismiss }: ExplanationProps) {
+export function ExplanationDialog({ session, lang, result, pending, error, unavailable, retryByProxy, retry, dismiss }: ExplanationProps) {
   const [partial, setPartial] = useState("");
   const [parse, setParse] = useState<typeof explanationMarkdown>();
   const page = useRef<HTMLDivElement>(null);
@@ -102,14 +104,18 @@ export function ExplanationDialog({ session, lang, result, pending, error, retry
           <div id="explanation-text" aria-busy={pending}>
             {nodes ? renderMarkdown(nodes) : text}
           </div>
-          {error && <p role="alert">{error}</p>}
+          {error && <p role="alert">{unavailable ? "解释暂不可用。" : error}</p>}
         </div>
       </div>
       <div className="explanation-controls">
-        {error && (
-          <button type="button" onClick={retry}>
-            {retryByProxy ? "用代理重试" : "重试"}
-          </button>
+        {unavailable ? (
+          <CopyExcerpt quote={session.action.quote} />
+        ) : (
+          error && (
+            <button type="button" onClick={retry}>
+              {retryByProxy ? "用代理重试" : "重试"}
+            </button>
+          )
         )}
         <button className="zen-exit" type="button" aria-label="关闭解释" onClick={event => event.currentTarget.closest("dialog")?.close()}>
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
@@ -118,5 +124,14 @@ export function ExplanationDialog({ session, lang, result, pending, error, retry
         </button>
       </div>
     </ReaderDialog>
+  );
+}
+
+function CopyExcerpt({ quote }: { quote: string }) {
+  const [label, setLabel] = useState("复制摘录");
+  return (
+    <button type="button" aria-live="polite" onClick={async () => setLabel((await copyText(quote)) ? "已复制" : "复制失败，请重试")}>
+      {label}
+    </button>
   );
 }

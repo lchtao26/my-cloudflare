@@ -296,8 +296,10 @@ export function tokenize(quote: string, offset: number): Token[] {
   return tokens;
 }
 
-export function tokenizeGraphemes(quote: string, offset: number): Token[] {
-  const tokens: Token[] = [];
+type GraphemeToken = Exclude<Token, { kind: "mark" }>;
+
+export function tokenizeGraphemes(quote: string, offset: number): GraphemeToken[] {
+  const tokens: GraphemeToken[] = [];
   let quoteIndex = 0;
   let canonical = offset;
   for (const text of splitGraphemes(quote)) {

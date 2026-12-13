@@ -16,48 +16,12 @@ export function SearchIcon() {
 
 export function ReaderSearchDialog({ category, listPage, dismiss }: { category: ReadCategory; listPage: number; dismiss: () => void }) {
   const [draft, setDraft] = useState("");
-  const [submitted, setSubmitted] = useState("");
+  const search = useArticleSearch("");
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
-
-  const query = useInfiniteQuery<ReaderSearchResult, Error, InfiniteData<ReaderSearchResult, string | undefined>, readonly unknown[], string | undefined>({
-    queryKey: ["reader", "search", submitted],
-    initialPageParam: undefined,
-    queryFn: ({ pageParam, signal }) => searchArticles(submitted, pageParam, signal),
-    getNextPageParam: lastPage => (lastPage.hasMore && lastPage.nextCursor ? lastPage.nextCursor : undefined),
-    enabled: submitted.length > 0,
-    staleTime: 60_000,
-  });
-
-  const items: ReaderItem[] = [];
-  const seen = new Set<string>();
-  for (const page of query.data?.pages ?? []) {
-    for (const item of page.items) {
-      if (seen.has(item.code)) continue;
-      seen.add(item.code);
-      items.push(item);
-    }
-  }
-
-  function submitSearch() {
-    const trimmed = draft.trim();
-    if (!trimmed) {
-      setSubmitted("");
-      inputRef.current?.focus();
-      return;
-    }
-    if (trimmed === submitted) {
-      void query.refetch();
-      return;
-    }
-    setSubmitted(trimmed);
-  }
-
-  const returnSearch = { page: listPage === 1 ? undefined : listPage };
-  const searching = submitted.length > 0 && query.isPending;
 
   function closeDialog(target: HTMLElement) {
     const dialog = target.closest("dialog");
@@ -72,7 +36,8 @@ export function ReaderSearchDialog({ category, listPage, dismiss }: { category: 
           className="search-form"
           onSubmit={event => {
             event.preventDefault();
-            submitSearch();
+            search.submit(draft);
+            if (!draft.trim()) inputRef.current?.focus();
           }}
         >
           <label htmlFor="reader-search-input" className="visually-hidden">
@@ -85,7 +50,7 @@ export function ReaderSearchDialog({ category, listPage, dismiss }: { category: 
             type="search"
             enterKeyHint="search"
             autoComplete="off"
-            placeholder="搜索标题、作者或正文"
+            placeholder="关键词"
             value={draft}
             onChange={event => setDraft(event.currentTarget.value)}
             onKeyDown={event => {
@@ -100,32 +65,83 @@ export function ReaderSearchDialog({ category, listPage, dismiss }: { category: 
           </button>
         </form>
       </search>
-      <div className="search-body" aria-busy={query.isFetching}>
-        {!submitted && <p className="search-state">输入关键词搜索全部文章。</p>}
-        {searching && <p className="search-state">正在搜索…</p>}
-        {submitted && query.isError && items.length === 0 && (
-          <div className="search-state" role="alert">
-            <p>{query.error.message || "搜索失败，请稍后重试。"}</p>
-            <button type="button" className="btn" onClick={() => void query.refetch()}>
-              重试
-            </button>
-          </div>
-        )}
-        {submitted && !searching && !query.isError && items.length === 0 && (
-          <p className="search-state" role="status">
-            未找到与「{submitted}」相关的文章。
-          </p>
-        )}
-        {items.length > 0 && (
-          <>
+      <SearchResults search={search} category={category} listPage={listPage} />
+    </ReaderDialog>
+  );
+}
+
+export function useArticleSearch(initial: string) {
+  const [submitted, setSubmitted] = useState(initial);
+  const query = useInfiniteQuery<ReaderSearchResult, Error, InfiniteData<ReaderSearchResult, string | undefined>, readonly unknown[], string | undefined>({
+    queryKey: ["reader", "search", submitted],
+    initialPageParam: undefined,
+    queryFn: ({ pageParam, signal }) => searchArticles(submitted, pageParam, signal),
+    getNextPageParam: lastPage => (lastPage.hasMore && lastPage.nextCursor ? lastPage.nextCursor : undefined),
+    enabled: submitted.length > 0,
+    staleTime: 60_000,
+  });
+
+  function submit(value: string) {
+    const next = value.trim();
+    if (next && next === submitted) {
+      void query.refetch();
+    } else {
+      setSubmitted(next);
+    }
+  }
+
+  return { query, submitted, submit };
+}
+
+type SearchResultProps = {
+  search: ReturnType<typeof useArticleSearch>;
+  category: ReadCategory;
+  listPage: number;
+  related?: { currentCode: string; keyword: string; select: () => void };
+};
+
+export function SearchResults({ search: { query, submitted }, category, listPage, related }: SearchResultProps) {
+  const items = new Map<string, ReaderItem>();
+  for (const page of query.data?.pages ?? []) {
+    for (const item of page.items) {
+      if (related && related.currentCode === item.code && related.keyword === submitted) continue;
+      items.set(item.code, item);
+    }
+  }
+
+  return (
+    <div className="search-body" aria-busy={query.isFetching}>
+      {!submitted && <p className="search-state">{related ? "输入关键词后按回车搜索。" : "可搜标题、作者或正文"}</p>}
+      {submitted && query.isLoading && (
+        <p className="search-state" role="status">
+          正在搜索…
+        </p>
+      )}
+      {submitted && query.isSuccess && !query.isPaused && !items.size && !query.hasNextPage && (
+        <p className="search-state" role="status">
+          {related ? "未找到相关文章。" : `未找到与「${submitted}」相关的文章。`}
+        </p>
+      )}
+      {items.size > 0 && (
+        <>
+          {!related && (
             <p className="search-summary" role="status">
-              找到 {items.length}
+              找到 {items.size}
               {query.hasNextPage ? "+" : ""} 篇文章
             </p>
-            <ul className="search-results" role="list">
-              {items.map(item => (
-                <li key={item.code} lang={item.titleLang}>
-                  <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={returnSearch} state={{ readerListPage: listPage, readerListCategory: category }} data-code={item.code}>
+          )}
+          <ul className="search-results" role="list">
+            {[...items.values()].map(item => (
+              <li key={item.code} lang={item.titleLang}>
+                {item.code === related?.currentCode ? (
+                  <div aria-current="page">
+                    {item.title}
+                    <p className="meta" lang="zh-CN">
+                      正在阅读
+                    </p>
+                  </div>
+                ) : (
+                  <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={{ page: listPage === 1 ? undefined : listPage }} state={{ readerListPage: listPage, readerListCategory: category }} data-code={item.code} onClick={related?.select}>
                     {item.title}
                     {(item.source || item.author) && (
                       <p className="meta" lang="zh-CN">
@@ -135,27 +151,32 @@ export function ReaderSearchDialog({ category, listPage, dismiss }: { category: 
                       </p>
                     )}
                   </Link>
-                </li>
-              ))}
-            </ul>
-            {query.hasNextPage && (
-              <div className="search-more" aria-live="polite" aria-busy={query.isFetchingNextPage}>
-                {query.isFetchingNextPage ? (
-                  <p className="search-state">加载中…</p>
-                ) : query.isFetchNextPageError ? (
-                  <button type="button" className="btn" onClick={() => void query.fetchNextPage()}>
-                    加载失败，重试
-                  </button>
-                ) : (
-                  <button type="button" className="btn" onClick={() => void query.fetchNextPage()}>
-                    加载更多
-                  </button>
                 )}
-              </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {submitted && (query.isPaused || (query.isError && !query.isFetchNextPageError)) ? (
+        <div className={items.size ? "search-more" : "search-state"} role="alert">
+          <span>{query.isPaused ? "当前离线，联网后自动重试。" : query.error?.message || "搜索失败，请稍后重试。"}</span>
+          <button type="button" className="btn" onClick={() => void query.refetch({ cancelRefetch: false })}>
+            重试
+          </button>
+        </div>
+      ) : (
+        query.hasNextPage && (
+          <div className="search-more" aria-live="polite" aria-busy={query.isFetchingNextPage}>
+            {query.isFetchingNextPage ? (
+              <p className="search-state">加载中…</p>
+            ) : (
+              <button type="button" className="btn" onClick={() => void query.fetchNextPage()}>
+                {query.isFetchNextPageError ? "加载失败，重试" : "加载更多"}
+              </button>
             )}
-          </>
-        )}
-      </div>
-    </ReaderDialog>
+          </div>
+        )
+      )}
+    </div>
   );
 }

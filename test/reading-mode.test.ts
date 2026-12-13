@@ -65,3 +65,36 @@ test("single language and uneven bilingual bodies retain every paragraph in orde
   assert.deepEqual(quotes(readingRows(translated, { ...original, paragraphs: original.paragraphs.slice(0, 1) })), ["Hello", "你好", "世界"]);
   assert.deepEqual(quotes(readingRows({ ...translated, paragraphs: translated.paragraphs.slice(0, 1) }, original)), ["Hello", "你好", "world"]);
 });
+
+test("a paired cover appears once without an empty translation row or a shift in later source indices", () => {
+  const cover = { image: "/read/p/book/cover" };
+  const photo = { ...paragraph("", 0), parts: [{ text: "", markdown: [] }, cover, { text: "", markdown: [] }] };
+  const source = { ...original, paragraphs: [photo, paragraph("Next", 0)] };
+  const translation = { ...translated, paragraphs: [photo, paragraph("下一段", 0), photo] };
+  const rows = readingRows(translation, source);
+  assert.deepEqual(
+    rows.map(row => [row.field, row.index]),
+    [
+      ["original", 0],
+      ["original", 1],
+      ["translation", 1],
+      ["translation", 2],
+    ],
+  );
+  assert.equal(readingRows(translation)[0]!.paragraph.parts[1], cover);
+});
+
+test("bilingual image merging preserves both captions, other images and the original selection offsets", () => {
+  const common = { image: "/read/p/book/figure" };
+  const other = { image: "/read/p/book/map" };
+  const caption = { text: "图注" };
+  const source = { ...paragraph("Figure", 7), parts: [common, { text: "Figure" }] };
+  const translation = { ...paragraph("图注", 12), parts: [common, caption, other] };
+  const rows = readingRows({ ...translated, paragraphs: [translation] }, { ...original, paragraphs: [source] });
+  assert.deepEqual(
+    rows.map(row => row.parts),
+    [source.parts, [caption, other]],
+  );
+  assert.equal(rows[1]!.paragraph, translation);
+  assert.deepEqual(translation.parts, [common, caption, other]);
+});

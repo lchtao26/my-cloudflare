@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent } from "react";
 import type { ParagraphSelection } from "./body.tsx";
 import { matchingHighlight, type HighlightToolsAnchor } from "./chrome.ts";
 import type { ResolvedHighlight } from "./data.ts";
@@ -18,6 +18,8 @@ type CharDrag = {
   anchor: number;
   endpoint: number | null;
 };
+
+const closingPunctuation = new Set("，。！？、：；…％）】》〉」』〕”’.,!?:;%)]}");
 
 const explainIcon = (
   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -232,6 +234,15 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
     armHold(mode, index, event.clientX, event.clientY);
   }
 
+  function onCharTouchStart(event: TouchEvent<HTMLButtonElement>) {
+    if (event.touches.length !== 1) return;
+    const touch = event.touches[0]!;
+    // Chrome can retarget a tap in a space to a nearby character before dispatching click.
+    if (!document.elementFromPoint(touch.clientX, touch.clientY)?.classList.contains("token-space")) return;
+    releaseGuardRef.current?.();
+    releaseGuardRef.current = installReleaseGuard();
+  }
+
   function onCharPointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
     if (chooser.kind !== "chars" || charDragRef.current || !event.isPrimary || event.button !== 0) return;
     const { currentTarget, pointerId, clientX, clientY } = event;
@@ -242,8 +253,8 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
   function onCharPointerMove(event: ReactPointerEvent<HTMLButtonElement>) {
     const drag = charDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("button[data-char]");
-    const endpoint = hit && hit.parentElement === event.currentTarget.parentElement ? Number(hit.dataset.char) : (drag.endpoint ?? drag.anchor);
+    const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("#body-preview button[data-char]");
+    const endpoint = hit ? Number(hit.dataset.char) : (drag.endpoint ?? drag.anchor);
     if (endpoint === drag.endpoint) return;
     if (drag.endpoint === null) {
       if (endpoint === drag.anchor && Math.abs(event.clientX - drag.x) <= MOVE_SLOP_PX && Math.abs(event.clientY - drag.y) <= MOVE_SLOP_PX) return;
@@ -332,7 +343,54 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
     });
   }
 
-  let charIndex = 0;
+  function characterChoices(selected: ReadonlySet<number>) {
+    const choices: ReactNode[] = [];
+    let charIndex = 0;
+
+    function button(index: number) {
+      const ordinal = charIndex++;
+      return (
+        <button
+          key={index}
+          type="button"
+          className="token"
+          data-char={ordinal}
+          aria-pressed={selected.has(ordinal)}
+          onTouchStart={onCharTouchStart}
+          onPointerDown={onCharPointerDown}
+          onPointerMove={onCharPointerMove}
+          onPointerUp={onCharPointerUp}
+          onPointerCancel={onCharPointerCancel}
+          onLostPointerCapture={onCharPointerCancel}
+          onContextMenu={event => event.preventDefault()}
+          onClick={() => setChooser(current => toggleCharChoice(current, ordinal, selectableCharCount))}
+        >
+          {charTokens[index]!.text}
+        </button>
+      );
+    }
+
+    for (let index = 0; index < charTokens.length; index++) {
+      const token = charTokens[index]!;
+      if (token.kind === "space") {
+        choices.push(<span key={index} className={token.text.includes("\n") ? "token-break" : "token-space"} aria-hidden="true" />);
+        continue;
+      }
+      const first = index;
+      const buttons = [button(index)];
+      while (index + 1 < charTokens.length && closingPunctuation.has(charTokens[index + 1]!.text)) buttons.push(button(++index));
+      choices.push(
+        buttons.length === 1 ? (
+          buttons[0]
+        ) : (
+          <span key={first} className="token-group">
+            {buttons}
+          </span>
+        ),
+      );
+    }
+    return choices;
+  }
 
   return (
     <ReaderDialog id="zen-dialog" label="专注摘录" dismiss={dismiss} dismissOutside={false}>
@@ -341,42 +399,7 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
           <div className="zen-page">
             <div className="zen-quote-mark" aria-hidden="true" />
             <div id="body-preview" role="group" aria-label={previewLabel(chooser.kind)}>
-              {chooser.kind === "chars"
-                ? charTokens.map((token, index) => {
-                    if (token.kind === "space") {
-                      if (token.text.includes("\n")) return <span key={index} className="token-break" />;
-                      return <span key={index} className="token-space" aria-hidden="true" />;
-                    }
-                    if (token.kind === "mark") {
-                      return (
-                        <span key={index} className="token-mark">
-                          {token.text}
-                        </span>
-                      );
-                    }
-                    const ordinal = charIndex++;
-                    return (
-                      <button
-                        key={index}
-                        type="button"
-                        className="token"
-                        data-char={ordinal}
-                        aria-pressed={chooser.selectedChars.has(ordinal)}
-                        onPointerDown={onCharPointerDown}
-                        onPointerMove={onCharPointerMove}
-                        onPointerUp={onCharPointerUp}
-                        onPointerCancel={onCharPointerCancel}
-                        onLostPointerCapture={onCharPointerCancel}
-                        onContextMenu={event => event.preventDefault()}
-                        onClick={() => setChooser(current => toggleCharChoice(current, ordinal, selectableCharCount))}
-                      >
-                        {token.text}
-                      </button>
-                    );
-                  })
-                : chooser.kind === "lines"
-                  ? choiceRows(lines, chooser.selectedLines, "lines")
-                  : choiceRows(chooser.sentences, chooser.selectedSentences, "sentences", chooser.line.quote)}
+              {chooser.kind === "chars" ? characterChoices(chooser.selectedChars) : chooser.kind === "lines" ? choiceRows(lines, chooser.selectedLines, "lines") : choiceRows(chooser.sentences, chooser.selectedSentences, "sentences", chooser.line.quote)}
             </div>
           </div>
         </div>

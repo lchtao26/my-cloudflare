@@ -219,7 +219,8 @@ export const ZEN_STYLE = `
   white-space: normal;
 }
 #zen-dialog .token-break { flex: 0 0 100%; }
-#zen-dialog .token-space { flex: 0 0 0.4em; }
+#zen-dialog .token-space { flex: 0 0 0.4em; align-self: stretch; }
+#zen-dialog .token-group { display: flex; flex: none; flex-wrap: wrap; max-width: 100%; }
 #zen-dialog button.token {
   flex: none;
   touch-action: none;

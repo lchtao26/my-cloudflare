@@ -1349,7 +1349,7 @@ const worker = {
           }
           if (explaining) {
             const apiKey = env.AI302_API_KEY;
-            if (!apiKey && !direct) throw highlightError("解释服务未配置，请设置 AI302_API_KEY。", 503);
+            if (!apiKey && !direct) throw highlightError("解释暂不可用。", 503);
             checkAbort(request.signal);
             const highlights = data.get("save") === "1" ? await saveHighlights(db, id, excerpt.id, field, text, ranges, () => purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG])) : undefined;
             const saved = highlights ? { highlights } : {};
@@ -1431,6 +1431,10 @@ const worker = {
     const imageIds = imageMatch && NOTION_PAGE_ID.test(imageMatch[1] ?? "") && NOTION_PAGE_ID.test(imageMatch[2] ?? "") ? [imageMatch[1]!, imageMatch[2]!] : null;
     const usesExcerpts = isExcerptFeed || isEinkList || isEinkSearch || shortId !== null || Boolean(imageIds);
     if (!isBookFeed && !usesExcerpts && !coverId) {
+      if (!readerApi && /^\/[rs](?:\/|$)/.test(url.pathname) && (request.method === "GET" || request.method === "HEAD")) {
+        const page = einkDocument("未找到文章", '<h1>未找到文章</h1><p>请检查链接是否完整。</p><a class="btn" href="/reader">返回列表</a>');
+        return new Response(request.method === "HEAD" ? null : page, { status: 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+      }
       return readerApi ? highlightError("未找到文章。", 404) : new Response("Not found", { status: 404 });
     }
     if (request.method !== "GET" && request.method !== "HEAD") {

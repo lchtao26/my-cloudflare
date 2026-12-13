@@ -21,8 +21,9 @@ export function columnPageDelta(direction: -1 | 1, clientHeight: number): number
   return direction * Math.max(80, clientHeight);
 }
 
-export function windowPageDelta(direction: -1 | 1, visibleHeight: number, lineHeight: number): number {
-  return direction * Math.max(1, visibleHeight - lineHeight);
+export function windowPageDelta(direction: -1 | 1, visibleHeight: number, lineHeight: number, scrollTop: number): number {
+  const delta = direction * Math.max(1, visibleHeight - lineHeight);
+  return direction < 0 && scrollTop + delta <= 1 ? -scrollTop : delta;
 }
 
 export function gutterSide(clientX: number, left: number, right: number): -1 | 0 | 1 {

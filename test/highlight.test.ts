@@ -291,6 +291,7 @@ test("explanations require authentication, verify the selection, and send the se
   assert.equal((await post({ pin: "012345", quote: "伪造" })).status, 409);
   const unconfigured = await post({ pin: "012345" }, origin, { ...env, AI302_API_KEY: "" });
   assert.equal(unconfigured.status, 503);
+  assert.deepEqual(await unconfigured.json(), { error: "解释暂不可用。" });
   assert.equal(requests.length, 0);
   assert.equal((await post({ action: "verify", pin: "999999" })).status, 401);
   const verification = await post({ action: "verify", pin: "012345" });

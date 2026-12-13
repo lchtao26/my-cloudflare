@@ -294,7 +294,7 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
           const bottom = document.querySelector(".categories")?.getBoundingClientRect().top ?? window.innerHeight;
           const visibleHeight = Math.max(0, Math.min(window.innerHeight, bottom) - Math.max(0, top));
           const overlap = parseFloat(getComputedStyle(column).lineHeight) || 32;
-          window.scrollBy(0, windowPageDelta(direction, visibleHeight, overlap));
+          window.scrollBy(0, windowPageDelta(direction, visibleHeight, overlap, window.scrollY));
         }
       },
     },
