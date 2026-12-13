@@ -223,6 +223,7 @@ export const ZEN_STYLE = `
 #zen-dialog .token-space { flex: 0 0 0.4em; }
 #zen-dialog button.token {
   flex: none;
+  touch-action: none;
   min-width: 38px;
   min-height: 42px;
   margin: 0 2px 5px 0;

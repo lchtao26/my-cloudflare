@@ -439,6 +439,15 @@ export function toggleCharChoice(state: ChooserState, charIndex: number, charCou
   return { ...state, selectedChars: next };
 }
 
+export function selectCharRange(base: ChooserState, anchor: number, endpoint: number, charCount: number): ChooserState {
+  const first = Math.min(anchor, endpoint);
+  const last = Math.max(anchor, endpoint);
+  if (base.kind !== "chars" || first < 0 || last >= charCount) return base;
+  const selectedChars = new Set(base.selectedChars);
+  for (let index = first; index <= last; index++) selectedChars.add(index);
+  return { ...base, selectedChars };
+}
+
 export function refineLineChoice(state: ChooserState, lines: readonly ParagraphLine[], lineIndex: number): ChooserState {
   if (state.kind !== "lines" || lineIndex < 0 || lineIndex >= lines.length) return state;
   const line = lines[lineIndex]!;

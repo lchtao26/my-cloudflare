@@ -3,13 +3,21 @@ import type { ParagraphSelection } from "./body.tsx";
 import { matchingHighlight, type HighlightToolsAnchor } from "./chrome.ts";
 import type { ResolvedHighlight } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
-import { chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoice, resolveLineSentences, resolveParagraphLines, returnToParentChoice, toggleCharChoice, toggleLineChoice, toggleSentenceChoice, type ChooserState, type ChooserSubmit } from "./paragraph-lines.ts";
-import { beginPress, installReleaseGuard, type PressHandle } from "./press-hold.ts";
+import { chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoice, resolveLineSentences, resolveParagraphLines, returnToParentChoice, selectCharRange, toggleCharChoice, toggleLineChoice, toggleSentenceChoice, type ChooserState, type ChooserSubmit } from "./paragraph-lines.ts";
+import { beginPress, installReleaseGuard, MOVE_SLOP_PX, type PressHandle } from "./press-hold.ts";
 import { tokenizeGraphemes, type TokenRange } from "./tokenize.ts";
 
 type SubmitAction = "highlight" | "relocate" | "explain" | "copy";
 export type ParagraphAction = { type: SubmitAction; submit: ChooserSubmit } | { type: "delete"; id: string };
 type ChoiceMode = "lines" | "sentences";
+type CharDrag = {
+  base: Extract<ChooserState, { kind: "chars" }>;
+  pointerId: number;
+  x: number;
+  y: number;
+  anchor: number;
+  endpoint: number | null;
+};
 
 const explainIcon = (
   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -130,6 +138,7 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
   const pressRef = useRef<PressHandle | null>(null);
   const releaseGuardRef = useRef<(() => void) | null>(null);
   const lastTouchRef = useRef(-Infinity);
+  const charDragRef = useRef<CharDrag | null>(null);
 
   const activeTarget = chooser.kind === "chars" ? chooser.target : null;
   const charTokens = useMemo(() => (activeTarget ? tokenizeGraphemes(activeTarget.quote, activeTarget.start) : []), [activeTarget]);
@@ -183,6 +192,7 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
 
   useLayoutEffect(() => {
     if (chooser.kind === "chars") clearPress();
+    else charDragRef.current = null;
     const scroller = previewScrollRef.current;
     if (!scroller) return;
     if (chooser.kind === "lines") scroller.scrollTop = linesScrollTopRef.current;
@@ -220,6 +230,42 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
     if (window.PointerEvent || performance.now() - lastTouchRef.current < 1000) return;
     if (event.button !== 0) return clearPress();
     armHold(mode, index, event.clientX, event.clientY);
+  }
+
+  function onCharPointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (chooser.kind !== "chars" || charDragRef.current || !event.isPrimary || event.button !== 0) return;
+    const { currentTarget, pointerId, clientX, clientY } = event;
+    currentTarget.setPointerCapture(pointerId);
+    charDragRef.current = { base: chooser, pointerId, x: clientX, y: clientY, anchor: Number(currentTarget.dataset.char), endpoint: null };
+  }
+
+  function onCharPointerMove(event: ReactPointerEvent<HTMLButtonElement>) {
+    const drag = charDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("button[data-char]");
+    const endpoint = hit && hit.parentElement === event.currentTarget.parentElement ? Number(hit.dataset.char) : (drag.endpoint ?? drag.anchor);
+    if (endpoint === drag.endpoint) return;
+    if (drag.endpoint === null) {
+      if (endpoint === drag.anchor && Math.abs(event.clientX - drag.x) <= MOVE_SLOP_PX && Math.abs(event.clientY - drag.y) <= MOVE_SLOP_PX) return;
+      releaseGuardRef.current?.();
+      releaseGuardRef.current = installReleaseGuard();
+    }
+    drag.endpoint = endpoint;
+    setChooser(selectCharRange(drag.base, drag.anchor, endpoint, selectableCharCount));
+  }
+
+  function onCharPointerUp(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (charDragRef.current?.pointerId === event.pointerId) charDragRef.current = null;
+  }
+
+  function onCharPointerCancel(event: ReactPointerEvent<HTMLButtonElement>) {
+    const drag = charDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    charDragRef.current = null;
+    if (drag.endpoint === null) return;
+    releaseGuardRef.current?.();
+    releaseGuardRef.current = null;
+    setChooser(drag.base);
   }
 
   function refineFromKey(event: MouseEvent<HTMLButtonElement>, mode: ChoiceMode, index: number) {
@@ -310,7 +356,20 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
                     }
                     const ordinal = charIndex++;
                     return (
-                      <button key={index} type="button" className="token" aria-pressed={chooser.selectedChars.has(ordinal)} onClick={() => setChooser(current => toggleCharChoice(current, ordinal, selectableCharCount))}>
+                      <button
+                        key={index}
+                        type="button"
+                        className="token"
+                        data-char={ordinal}
+                        aria-pressed={chooser.selectedChars.has(ordinal)}
+                        onPointerDown={onCharPointerDown}
+                        onPointerMove={onCharPointerMove}
+                        onPointerUp={onCharPointerUp}
+                        onPointerCancel={onCharPointerCancel}
+                        onLostPointerCapture={onCharPointerCancel}
+                        onContextMenu={event => event.preventDefault()}
+                        onClick={() => setChooser(current => toggleCharChoice(current, ordinal, selectableCharCount))}
+                      >
                         {token.text}
                       </button>
                     );

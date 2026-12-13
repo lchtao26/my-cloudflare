@@ -12,6 +12,7 @@ import {
   resolveLineSentences,
   resolveParagraphLines as paragraphLines,
   returnToParentChoice,
+  selectCharRange,
   toggleCharChoice,
   toggleLineChoice,
   toggleSentenceChoice,
@@ -258,6 +259,41 @@ test("single-line paragraph opens directly in character selection with whole par
   const fresh = createChooserState(nextLines);
   assert.equal(fresh.kind, "lines");
   assert.equal(fresh.selectedLines.size, 0);
+});
+
+test("character dragging selects a contiguous quote in either direction and preserves earlier selections when it shrinks", () => {
+  const p = paragraph("甲乙丙 丁戊己", 20);
+  const lines = paragraphLines(p);
+  const base = toggleCharChoice(toggleCharChoice(createChooserState(lines), 0, 6), 5, 6);
+
+  for (const [anchor, endpoint] of [
+    [2, 5],
+    [5, 2],
+  ] as const) {
+    assert.deepEqual(chooserSubmit(selectCharRange(base, anchor, endpoint, 6), p, lines), {
+      kind: "ranges",
+      ranges: [
+        { start: 20, end: 21, quote: "甲" },
+        { start: 22, end: 26, quote: "丙 丁戊己" },
+      ],
+    });
+  }
+
+  assert.deepEqual(chooserSubmit(selectCharRange(base, 2, 3, 6), p, lines), {
+    kind: "ranges",
+    ranges: [
+      { start: 20, end: 21, quote: "甲" },
+      { start: 22, end: 24, quote: "丙 丁" },
+      { start: 25, end: 26, quote: "己" },
+    ],
+  });
+  assert.deepEqual(chooserSubmit(selectCharRange(base, 2, 1, 6), p, lines), {
+    kind: "ranges",
+    ranges: [
+      { start: 20, end: 23, quote: "甲乙丙" },
+      { start: 25, end: 26, quote: "己" },
+    ],
+  });
 });
 
 function assertParent(state: ChooserState, kind: LinesSnapshot["kind"] | SentencesSnapshot["kind"] | null) {
