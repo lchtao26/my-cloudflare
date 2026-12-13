@@ -12,7 +12,7 @@ Readers select a paragraph, lines, sentences, or characters to copy, highlight, 
 
 ## How to get to it (user POV)
 
-Open a normal `/r/{code}` article. Tap text to toggle the dock. Long-press a paragraph, including text with a highlight, to open Zen. The text starts unselected. Select text to narrow the action scope and deselect everything to restore whole-paragraph actions. Close to resume reading in place.
+Open a normal `/r/{code}` article. Tap plain text to toggle the dock. Tap a saved highlight to show 解释, 取消划线 and 复制 for that highlight. Long-press a paragraph, including text with a highlight, to open Zen. The text starts unselected. Select text to narrow the action scope and deselect everything to restore whole-paragraph actions. Close to resume reading in place.
 
 ## Driving it with Orca
 
@@ -20,11 +20,12 @@ Preconditions:
 
 - Selection/splitting and highlight CRUD require opt-in local auth plus migrated isolated local D1. They only read Notion content; no disposable Notion page is needed. AI tools require an explicitly authorized test `AI302_API_KEY` and incur upstream API calls. The parent helper omits AI keys even with local auth.
 
-- **Panel.** Tap a paragraph twice. Only the dock should toggle. Compare the paragraph positions and scroll offset before and after each tap. Long-press the paragraph. Verify no text is selected when you release. Choose 复制 and check the whole paragraph. Verify that the toolbar and close button stay in place when you select and deselect a sentence. When signed out, verify that only a long press prompts for login.
+- **Panel.** Tap unmarked text twice. Only the dock should toggle. Compare the paragraph positions and scroll offset before and after each tap. Long-press the paragraph. Verify no text is selected when you release. Choose 复制 and check the whole paragraph. Verify that the toolbar and close button stay in place when you select and deselect a sentence. When signed out, verify that only a long press prompts for login.
 - **Full-screen selection.** Long-press with the dock hidden and visible. Check each available level, including individual characters, spaces and punctuation. Confirm scrolling long content leaves the controls reachable. Select in reverse order and check the copied text in an isolated browser. With no text selected in a child view, verify that 复制 copies the whole paragraph. Return to the previous level and verify its selection and scroll offset. Close and check the article position and dock state.
 - **Save.** Choose 划线, require the chosen text visibly marked, leave and reopen the article, then find the record in 划线 and return through its hash link. Verify the corresponding local D1 row with a read-only query. Repeating an identical save must not duplicate the record.
-- **Delete.** Long-press a paragraph with a highlight saved during this run. For a partial highlight, select its exact range. Check that only a matching range offers 取消划线. Choose it and verify the mark disappears on reopen and its D1 row is absent. Keep other runs’ records intact.
-- **Explanation.** Test live AI only with authorized credentials. Try 解释 before and after selecting text. Check that the quotation matches the scope, the response streams, Markdown renders and interrupted requests offer a manual retry. Close during generation to check cancellation. The chooser should retain the selection. Whole-paragraph explanations leave highlights unchanged. Explicit selections are saved.
+- **Highlight actions.** Save two separate highlights in one paragraph. With the dock visible and hidden, tap a highlight and check that its toolbar appears without opening Zen, shifting the text or toggling the dock. Tap the same highlight to dismiss, then test switching between highlights. Tap between two underlined lines of a wrapped highlight. Check that the toolbar appears. Dismiss it, then tap the last line and choose 复制. Check the full text and immediate dismissal. Long-press a highlight to enter Zen.
+- **Delete.** Tap one of the two highlights saved during this run and choose 取消划线. Verify that the toolbar closes immediately, the other highlight remains and only the chosen row is gone in a fresh article read and local D1. In Zen, verify that selecting an exact match still offers 取消划线. Keep other runs’ records intact.
+- **Explanation.** Test live AI only with authorized credentials. Try 解释 before and after selecting text. Check that the quotation matches the scope, the response streams, Markdown renders and interrupted requests offer a manual retry. Close during generation to check cancellation. The chooser should retain the selection. Also open 解释 by tapping a saved highlight. Verify the exact excerpt, no duplicate save and a return to the article with the toolbar dismissed. Whole-paragraph explanations leave highlights unchanged. Explicit selections are saved.
 
 ## Gotchas
 
