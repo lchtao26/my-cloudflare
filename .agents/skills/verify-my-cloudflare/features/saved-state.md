@@ -1,6 +1,6 @@
 # Authorization and saved state
 
-Authorization enables favorites and private paragraph/progress tools. Favorites update Notion, while highlights and furthest reading progress use D1. Public reading remains available while signed out.
+Anyone can read articles and view highlights. Sign in for Zen, highlight edits, favorites and progress sync. Favorites update Notion. D1 stores highlights and the furthest reading position.
 
 ## Sub-features
 
@@ -12,7 +12,7 @@ Authorization enables favorites and private paragraph/progress tools. Favorites 
 
 ## How to get to it (user POV)
 
-Use the list's 登录 link or `/auth?next=/reader`; logout through `/logout`, which returns to `/reader`. Open article chrome and 文章操作 for 收藏. 收藏 is a category link. The remote-progress prompt appears on a normal article when another authorized session has progressed farther.
+Choose 登录 on the list or visit `/auth?next=/reader`. To sign out, choose 账户 → 退出登录. Use the article dock to change 收藏 and the 收藏 category to find saved articles. The remote-progress prompt appears on a normal article when another authorized session has progressed farther.
 
 ## Driving it with Orca
 
@@ -23,9 +23,10 @@ Preconditions:
 - Favorite success needs a disposable Notion seed or explicit permission with its original `已收藏` value independently recorded and safely restorable. Instapaper success needs separate credentials and disposable/restorable bookmark state; these are omitted by the helper. Keep all secrets out of evidence.
 
 - **Login.** Navigate through 登录, snapshot empty `#pin`, and use Orca `fill --element <fresh-ref> --value-stdin` with the secret read by a local subprocess. Six digits should auto-submit once. Require `/reader` or the requested valid `/r/{code}` URL and a read-only `/api/session` result of true in that browser. Discard the raw fill output; save only action success, destination, and session boolean. `/read` is not a supported `next` destination.
-- **Logout.** Navigate `/logout` as a user navigation; require `/reader` and session false. Reopen a public article and confirm it remains readable.
-- **Favorites.** Open permitted article chrome → 文章操作 → 收藏, then enter 收藏 and reopen the saved item. Inspect Notion 已收藏 independently. Restore the exact original value and prove restoration with a fresh read; do not assume every seed began unstarred. Without that prerequisite, record the menu/route and leave success unproved.
-- **Later.** Current article menu does not offer 加入待读. The API requires Instapaper credentials and adds a bookmark; any subsequent Notion ingestion is external to this app. Capture missing configuration as unreachable, without claiming the bookmark appears in the reader list or changing a Notion property. Successful bookmark creation needs a separately authorized restorable sandbox.
+- **Logout.** Open 账户 and check 此设备已登录. Choose 退出登录. Require `/reader` and session false. Test direct navigation to `/logout` separately. Reopen a public article and confirm it remains readable.
+- **Favorites.** With local auth configured, start signed out and tap 收藏 or 取消收藏 in the article dock. Check for 收藏验证 and choose 取消. Entering a valid PIN here can change Notion.
+- **Favorite write.** Without a safe seed, stop at the prompt and leave the write unproved. Otherwise sign in and toggle 收藏 from the dock. Check the 收藏 category and the Notion 已收藏 property against the expected state. Restore the exact original value and verify it with a fresh read.
+- **Later.** The dock has no 加入待读 button. With local auth and no Instapaper credentials, a signed-in JSON GET to `/read/add-later/{code}` prepares the form. An authenticated POST with a valid origin and CSRF token for an existing article returns 502 and the message `加入待读失败，请稍后再试。`. Keep the token out of evidence. Verify a successful bookmark only in a separately authorized, restorable sandbox. Notion ingestion runs outside this app.
 - **Progress.** In session A scroll farther and wait for the save; inspect local D1 `reading_progress`. In session B stay behind and open the same article. Require an offer without an automatic jump. Test 忽略, then a new farther position and 同步. Confirm rereading backward never reduces stored remote progress.
 - **Progress header.** With session B partway through the article, tap plain text to hide and show the dock. Check that the track aligns with both text edges, the prompt sits above the scrollport and only the track remains when the dock hides. Compare the first visible paragraph relative to the scrollport, the scroll range and the filled fraction before and after toggling and choosing 忽略. Check a narrow phone, a Kindle viewport and dark mode.
 
