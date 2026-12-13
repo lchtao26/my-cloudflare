@@ -17,12 +17,12 @@ Subscribe using the feed URL, open an item link in the browser, and load images 
 
 Preconditions:
 
-- Doctor passes. Book journeys require accessible populated book data; covers/images need actual seeded files. Instapaper requires four sandbox credentials omitted from baseline.
+- Doctor passes. Book journeys require accessible populated book data; covers/images need actual seeded files. The helper omits all four Instapaper credentials even with `--with-auth`. Successful bookmark feeds require a separately configured sandbox.
 
 - **Excerpt feed.** Run `curl --fail --silent --show-error --dump-header "$VERIFY_EVIDENCE/read-feed.headers" "$VERIFY_BASE/read.xml" --output "$VERIFY_EVIDENCE/read-feed.xml"`. Parse XML using Python `xml.etree.ElementTree`; require an RSS channel and at least one item with title, GUID, `/r/` link, and no embedded article prose. A description may contain exactly one image preview; parse it as an image element and verify its URL. Open an actual item URL in the owned browser using `orca goto`, snapshot, and require its article title/body.
 - **Book feed.** Capture `/book.xml` using the same curl pattern with separate files. Require title/link/GUID and description metadata. Check the seed's author/summary/source and optional proxied cover. Do not demand cover markup for a coverless seed.
-- **Images.** Extract an actual proxy path from a feed/detail and GET it with curl, saving headers and binary. Require successful image Content-Type and decodable pixels. A rendered broken-image icon is failure. No seeded image means this journey remains unreachable; do not invent a page or block ID.
-- **Instapaper.** In a configured sandbox capture `/read/later.xml?limit=25` and another supported folder URL, require bookmark title/link and requested scope. The baseline should record the missing-configuration response as unreachable, not a successful empty feed. That 503 uses `Cache-Control: no-store`, as does a successful Instapaper feed.
+- **Images.** Check the two proxies separately. Extract a `/book/p/` cover from the book feed and a `/read/p/` image from an excerpt feed or article. A direct external preview does not exercise the excerpt proxy. Fetch each local path with curl and save the headers and image bytes. Require successful image Content-Type and decodable pixels. A rendered broken-image icon is failure. If a seed is missing, record which proxy remains unverified.
+- **Instapaper.** Fetch `/read/later.xml?limit=25` and repeat with `&folder_id=archive`. On the local Worker, omit `--fail` so curl retains the error body. Expect 503 and `Cache-Control: no-store`. Record successful retrieval as unreachable. In a configured sandbox, verify the bookmark titles, links, requested folder, limit and `no-store` header.
 
 ## Gotchas
 
