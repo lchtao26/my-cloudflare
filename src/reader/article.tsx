@@ -370,6 +370,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const translated: ParagraphSource = { field: data.field, lang: data.lang, paragraphs: data.body };
   const original: ParagraphSource = { field: "original", lang: data.originalLang, paragraphs: data.original };
   const showOriginalMetadata = Boolean(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title));
+  const syncProgress = chrome.dockVisible && !relocating ? remoteProgress : null;
   return (
     <div
       className={toast && !chooserOpen ? "reader-surface reader-article has-toast" : "reader-surface reader-article"}
@@ -379,6 +380,24 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       }}
     >
       <title>{item.title}</title>
+      <div className="reading-progress" data-sync={syncProgress !== null ? "" : undefined}>
+        <div className="progress" aria-hidden="true">
+          <span className="progress-bar" style={{ width: `${progress * 100}%` }} />
+        </div>
+        {syncProgress !== null && (
+          <div className="progress-sync" role="region" aria-label="阅读进度同步">
+            <span>其他设备已读至 {Math.round(syncProgress * 100)}%</span>
+            <div className="progress-sync-actions">
+              <button type="button" onClick={syncToRemote}>
+                同步
+              </button>
+              <button type="button" onClick={dismissRemote}>
+                忽略
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
       {relatedOpen && (
         <RelatedDialog
           keyword={[item.source, item.author]
@@ -420,7 +439,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           </div>
         </div>
       )}
-      <main className="reader-scroll" data-dock={actions ? "" : undefined} data-sync={remoteProgress !== null && !relocating ? "" : undefined} ref={setMain} onClick={actions ? showReadingActions : undefined} onWheel={watchScroll} onTouchMove={watchScroll} onScroll={hideOnScroll}>
+      <main className="reader-scroll" data-dock={actions ? "" : undefined} ref={setMain} onClick={actions ? showReadingActions : undefined} onWheel={watchScroll} onTouchMove={watchScroll} onScroll={hideOnScroll}>
         {syncError && <p role="status">阅读进度暂未同步，请检查网络后继续阅读。</p>}
         <article>
           <h1 lang={mode === "original" ? origTitleLang : item.titleLang}>{mode === "original" ? originalTitle : item.title}</h1>
@@ -518,22 +537,6 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       )}
       <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={toast && !chooserOpen ? "" : undefined}>
         {!chooserOpen && toast?.message}
-      </div>
-      {chrome.dockVisible && !relocating && remoteProgress !== null && (
-        <div className="progress-sync" role="region" aria-label="阅读进度同步">
-          <span>其他设备已读至 {Math.round(remoteProgress * 100)}%</span>
-          <div className="progress-sync-actions">
-            <button type="button" onClick={syncToRemote}>
-              同步
-            </button>
-            <button type="button" onClick={dismissRemote}>
-              忽略
-            </button>
-          </div>
-        </div>
-      )}
-      <div className="progress" aria-hidden="true">
-        <span className="progress-bar" style={{ width: `${progress * 100}%` }} />
       </div>
       {relocating && relocateDeleteOpen && (
         <ReaderDialog id="highlight-delete-dialog" label="删除划线" dismiss={() => setRelocateDeleteOpen(false)}>

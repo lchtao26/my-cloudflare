@@ -79,7 +79,7 @@ export function HighlightTools({ anchor, pending, act, dismiss }: HighlightTools
     const viewport = window.visualViewport;
     const top = viewport?.offsetTop ?? 0;
     const bottom = top + (viewport?.height ?? window.innerHeight);
-    const min = Math.max(top, surface.querySelector(".progress-sync")?.getBoundingClientRect().bottom ?? 0) + 8;
+    const min = Math.max(top, surface.querySelector(".reader-scroll")?.getBoundingClientRect().top ?? 0) + 8;
     const max = Math.min(bottom, surface.querySelector(".article-dock-wrap")?.getBoundingClientRect().top ?? bottom) - toolbar.offsetHeight - 8;
     const rect = anchor.element.getBoundingClientRect();
     const below = rect.bottom + 10;
