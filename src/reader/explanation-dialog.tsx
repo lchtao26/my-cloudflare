@@ -36,7 +36,7 @@ function Excerpt({ quote, lang }: { quote: string; lang?: string }) {
   const [expanded, setExpanded] = useState(false);
   const [long, setLong] = useState(false);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const node = ref.current;
     if (!node || expanded) return;
     const measure = () => setLong(node.scrollHeight > node.clientHeight + 1);
