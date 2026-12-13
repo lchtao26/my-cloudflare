@@ -1,10 +1,11 @@
+import { explainBody, originalMatch, outputText, type JevResult, type ResponsesResult, type ReaderDirectConfig, originalRefineBody, originalFragmentIndices, selectionRanges, explainParagraphContext, originalPlan } from "./reader/ai.ts";
 import { captureException, logger } from "@sentry/core";
 import { generateRssFeed, type RssFeed } from "feedsmith";
 import { canonicalText, hashText, resolveAnchor } from "./reader/highlight-anchor.ts";
 import { formatMatchedOriginalUnits, resolveOriginalUnits, type OriginalMatchScope } from "./reader/paragraph-lines.ts";
 import { formatText } from "./format-text.ts";
 import { addInstapaper, instapaperFeed } from "./reader/instapaper.ts";
-import { favoriteRequest, type FavoriteBindings } from "./reader/favorite.ts";
+import { favoriteRequest, isReadAuthorized, type FavoriteBindings } from "./reader/favorite.ts";
 import { explanationMarkdown, type MarkdownNode } from "./reader/explanation-markdown.ts";
 import { EINK_STYLE } from "./reader/style.ts";
 import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderItem, type ReaderList, type ReaderParagraph, type ReaderSearchResult, type ResolvedHighlight, type UnlocatedHighlight } from "./reader/data.ts";
@@ -47,8 +48,6 @@ const SHORT_ID_PROPERTY = "ID";
 // IDs stay below 2^20, so a random code decodes to a valid ID only about 1 time in 4096.
 // Changing the keys or alphabet breaks every detail and share link already sent out.
 const SHORT_ID_LIMIT = 2 ** 20;
-const JEV_CANDIDATE_RADIUS = 3;
-const JEV_CANDIDATE_TEXT_LIMIT = 1200;
 const SHARE_CODE_KEYS = [0x3c6e, 0xa54f, 0x510e, 0x9b05];
 const SHARE_CODE_ALPHABET = "hqAiRYEFKT2xePmzuOfgrw4dBbNscH78S9kI30LQjpaGUJXonCMZ6ly15DtWvV";
 const SHARE_CODE = /^[0-9A-Za-z]{6}$/;
@@ -174,6 +173,8 @@ type NotionProperty = {
 type WorkerBindings = FavoriteBindings & {
   HIGHLIGHTS_DB?: D1Database;
   AI302_API_KEY?: string;
+  AI302_READER_API_KEY?: string;
+  AI302_READER_REGION?: string;
   INSTAPAPER_CONSUMER_ID?: string;
   INSTAPAPER_CONSUMER_SECRET?: string;
   INSTAPAPER_OAUTH_TOKEN?: string;
@@ -549,14 +550,7 @@ function bodyText(excerpt: Excerpt, field: string): string | null {
 function explainContext(excerpt: Excerpt, field: string, ranges: Array<{ start: number; end: number }>, mode: "paragraph" | "around") {
   const raw = fieldSource(excerpt, field);
   if (!raw) return "";
-  const paragraphs = readerParagraphs(raw, excerpt.id, "").filter(paragraph => paragraph.end > paragraph.start);
-  const index = paragraphs.findIndex(paragraph => paragraph.start <= ranges[0]!.start && ranges[0]!.start < paragraph.end);
-  if (index < 0) return "";
-  const chosen = mode === "paragraph" ? paragraphs.slice(Math.max(0, index - 1), index + 2) : [paragraphs[index - 1], paragraphs[index + 1]].filter(paragraph => paragraph !== undefined);
-  return chosen
-    .map(paragraph => paragraph.quote.trim())
-    .filter(Boolean)
-    .join("\n\n");
+  return explainParagraphContext(readerParagraphs(raw, excerpt.id, ""), ranges[0]!.start, mode);
 }
 
 async function resolveHighlights(excerpt: Excerpt, rows: HighlightRow[]): Promise<ResolvedHighlight[]> {
@@ -587,27 +581,6 @@ function throwIfClientAborted(signal: AbortSignal) {
   const reason: unknown = signal.reason;
   if (reason instanceof Error) throw reason;
   throw new DOMException("The operation was aborted.", "AbortError");
-}
-
-function originalFragmentIndices(text: string, count: number): number[] | null {
-  const trimmed = text.trim();
-  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-  const source = fenced ? fenced[1]! : trimmed;
-  const start = source.indexOf("{");
-  const end = source.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(source.slice(start, end + 1));
-  } catch {
-    return null;
-  }
-  if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { indices?: unknown }).indices)) return null;
-  const indices: number[] = [];
-  for (const value of (parsed as { indices: unknown[] }).indices) {
-    if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value < count) indices.push(value);
-  }
-  return indices.length > 0 ? indices : null;
 }
 
 async function fetchHighlightExcerpts(env: ConfiguredBindings, ids: number[]): Promise<Map<number, Excerpt>> {
@@ -1159,32 +1132,11 @@ function readerResponse(data: ReaderList | ReaderArticle | ReaderSearchResult, m
 }
 
 function highlightRanges(data: URLSearchParams): Array<{ start: number; end: number; quote: string }> {
-  const rangesJson = data.get("ranges");
-  let ranges: Array<{ start: number; end: number; quote: string }>;
-  if (rangesJson !== null) {
-    try {
-      ranges = JSON.parse(rangesJson);
-    } catch {
-      throw highlightError("选区无效。", 400);
-    }
-    if (!Array.isArray(ranges) || !ranges.length || ranges.length > 1500) throw highlightError("选区无效。", 400);
-  } else {
-    const start = data.get("start") || "";
-    const end = data.get("end") || "";
-    if (!/^(0|[1-9]\d{0,8})$/.test(start) || !/^(0|[1-9]\d{0,8})$/.test(end)) throw highlightError("选区无效。", 400);
-    ranges = [{ start: Number(start), end: Number(end), quote: data.get("quote") || "" }];
+  try {
+    return selectionRanges(data);
+  } catch {
+    throw highlightError("选区无效。", 400);
   }
-  let previousEnd = 0,
-    selectedLength = 0;
-  for (const [index, range] of ranges.entries()) {
-    if (!range || !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) || typeof range.quote !== "string" || range.end <= range.start || range.end > 999999999 || (index === 0 ? range.start < previousEnd : range.start <= previousEnd)) throw highlightError("选区无效。", 400);
-    const clean = canonicalText(range.quote);
-    if (clean.length !== range.end - range.start || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(clean)) throw highlightError("选区无效。", 400);
-    selectedLength += clean.length;
-    if (selectedLength > 1500) throw highlightError("选区无效。", 400);
-    previousEnd = range.end;
-  }
-  return ranges;
 }
 
 async function saveHighlights(db: D1Database, excerptNumber: number, pageId: string, field: string, text: string, ranges: Array<{ start: number; end: number; quote: string }>, onCommitted?: () => void): Promise<ResolvedHighlight[]> {
@@ -1304,6 +1256,11 @@ const worker = {
           if (!/^(original|translation|terms)$/.test(field)) throw highlightError("选区无效。", 400);
           const ranges = highlightRanges(data);
           if (relocating && ranges.length !== 1) throw highlightError("重新定位仅支持单个连续选区。", 400);
+          const directKey = env.AI302_READER_API_KEY?.trim();
+          const direct: ReaderDirectConfig | undefined =
+            data.get("direct") === "1" && (explaining || matchingOriginal) && directKey && directKey !== env.AI302_API_KEY?.trim() ? { kind: "ai302", apiKey: directKey, proxyAvailable: Boolean(env.AI302_API_KEY), origin: env.AI302_READER_REGION === "global" ? "https://api.302.ai" : "https://api.302ai.cn" } : undefined;
+          if (direct && (!request.headers.get("Accept")?.includes("application/json") || !(await isReadAuthorized(request, env)))) throw highlightError("请先登录。", 401);
+          if (direct && (matchingOriginal || data.get("save") !== "1")) return { direct };
           const { start } = ranges[0]!;
           if (!env.NOTION_TOKEN || !env.NOTION_EXCERPTS_DATA_SOURCE_ID) throw highlightError("文章服务未配置。", 503);
           const excerpt = await fetchExcerptByShortId({ NOTION_TOKEN: env.NOTION_TOKEN, NOTION_DATA_SOURCE_ID: env.NOTION_EXCERPTS_DATA_SOURCE_ID }, id);
@@ -1334,17 +1291,18 @@ const worker = {
             return { highlight, highlights: [highlight] };
           }
           if (explaining) {
-            if (!env.AI302_API_KEY) throw highlightError("解释服务未配置，请设置 AI302_API_KEY。", 503);
+            if (!env.AI302_API_KEY && !direct) throw highlightError("解释服务未配置，请设置 AI302_API_KEY。", 503);
             const highlights = data.get("save") === "1" ? await saveHighlights(db, id, excerpt.id, field, text, ranges, () => purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG])) : undefined;
+            if (direct) return { direct, ...(highlights ? { highlights } : {}) };
             const contextMode = data.get("context") === "paragraph" ? "paragraph" : data.get("context") === "around" ? "around" : "";
             const context = contextMode ? explainContext(excerpt, field, ranges, contextMode) : "";
             const timeout = AbortSignal.timeout(60000);
-            let result: { status?: string; output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> };
+            let result: ResponsesResult;
             try {
               const response = await fetch("https://api.302.ai/v1/responses", {
                 method: "POST",
                 headers: { Authorization: `Bearer ${env.AI302_API_KEY}`, "Content-Type": "application/json" },
-                body: JSON.stringify({ model: "gpt-6-luna", store: false, reasoning: { effort: "low" }, max_output_tokens: 1500, input: `文章标题：${excerpt.title}${context ? `\n上下文：\n${context}` : ""}\n\n解释一下：${ranges.map(range => range.quote).join("\n")}` }),
+                body: JSON.stringify(explainBody(excerpt.title, context, ranges.map(range => range.quote).join("\n"))),
                 signal: AbortSignal.any([request.signal, timeout]),
               });
               if (!response.ok) {
@@ -1364,18 +1322,13 @@ const worker = {
                 console.error("Explanation API request failed", metadata);
                 throw highlightError("解释服务暂不可用，请稍后再试。", 502);
               }
-              result = (await response.json()) as { status?: string; output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> };
+              result = (await response.json()) as ResponsesResult;
             } catch (error) {
               if (error instanceof Response) throw error;
               if (!request.signal.aborted && (timeout.aborted || (error instanceof Error && error.name === "TimeoutError"))) throw highlightError("解释超时，请重试。", 504);
               throw error;
             }
-            const explanation = result.output
-              ?.flatMap(item => (item.type === "message" ? item.content || [] : []))
-              .filter(part => part.type === "output_text" && typeof part.text === "string")
-              .map(part => part.text)
-              .join("\n")
-              .trim();
+            const explanation = outputText(result);
             if (!explanation || result.status === "incomplete") throw highlightError("未能生成完整解释，请稍后再试。", 502);
             return { explanation, markdown: explanationMarkdown(explanation), ...(highlights ? { highlights } : {}) };
           }
@@ -1388,31 +1341,16 @@ const worker = {
               .map(paragraph => paragraph.replace(IMAGE_TAG, " ").replace(HTML_IMG, " ").trim())
               .filter(paragraph => canonicalText(paragraph).length > 0);
             if (!allCandidates.length) throw highlightError("这篇文章没有可匹配的原文。", 400);
-            const estimatedIndex = Math.min(allCandidates.length - 1, Math.floor((start / Math.max(text.length, 1)) * allCandidates.length));
-            const firstCandidate = Math.max(0, estimatedIndex - JEV_CANDIDATE_RADIUS);
-            const lastCandidate = Math.min(allCandidates.length, estimatedIndex + JEV_CANDIDATE_RADIUS + 1);
-            const candidates = allCandidates.slice(firstCandidate, lastCandidate);
-            const criteria = Object.fromEntries(candidates.map((paragraph, index) => [`p${index}`, Array.from(paragraph).slice(0, JEV_CANDIDATE_TEXT_LIMIT).join("")]));
             const selectedQuote = ranges.map(range => range.quote).join("\n");
-            const jevState: Record<string, string> = { title: excerpt.originalTitle || excerpt.title, selected_paragraph: selectedQuote, estimated_source_position: `${estimatedIndex + 1} / ${allCandidates.length}` };
-            if (originalScope !== "paragraph") {
-              const containingParagraph = readerParagraphs(fieldSource(excerpt, field), excerpt.id, "")
-                .filter(paragraph => paragraph.end > paragraph.start)
-                .find(paragraph => paragraph.start <= start && start < paragraph.end);
-              jevState.selected_paragraph = containingParagraph?.quote.trim() || selectedQuote;
-              jevState.selected_excerpt = selectedQuote;
-            }
+            const containingQuote = originalScope === "paragraph" ? undefined : readerParagraphs(fieldSource(excerpt, field), excerpt.id, "").find(p => p.start <= start && start < p.end)?.quote || selectedQuote;
+            const { candidates, body } = originalPlan(allCandidates, excerpt.originalTitle || excerpt.title, start, text.length, selectedQuote, containingQuote);
             const timeout = AbortSignal.timeout(30000);
-            let result: { answers?: { match?: { type?: string; choice?: string; confidence?: number } } };
+            let result: JevResult;
             try {
               const response = await fetch("https://api.302.ai/typesafeai/v1/systemone", {
                 method: "POST",
                 headers: { Authorization: `Bearer ${env.AI302_API_KEY}`, "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  model: "jev-latest",
-                  state: JSON.stringify(jevState),
-                  questions: { match: { type: "choice", instructions: "从原文候选段落中，选择与所选译文段落内容最对应的原文。依据语义、实体、细节和段落主旨匹配，不要只按关键词匹配。若都不匹配，也选择最可能的一段。", criteria } },
-                }),
+                body: JSON.stringify(body),
                 signal: AbortSignal.any([request.signal, timeout]),
               });
               if (!response.ok) {
@@ -1432,18 +1370,15 @@ const worker = {
                 console.error("302.AI Jev request failed", metadata);
                 throw highlightError("原文匹配服务暂不可用，请稍后再试。", 502);
               }
-              result = (await response.json()) as { answers?: { match?: { type?: string; choice?: string; confidence?: number } } };
+              result = (await response.json()) as JevResult;
             } catch (error) {
               if (error instanceof Response) throw error;
               if (!request.signal.aborted && (timeout.aborted || (error instanceof Error && error.name === "TimeoutError"))) throw highlightError("原文匹配超时，请重试。", 504);
               throw error;
             }
-            const answer = result.answers?.match;
-            const choice = answer?.type === "choice" ? answer.choice || "" : "";
-            const confidence = answer?.confidence;
-            const index = /^p(?:0|[1-9]\d{0,2})$/.test(choice) ? Number(choice.slice(1)) : -1;
-            if (index < 0 || index >= candidates.length || typeof confidence !== "number") throw highlightError("未能匹配原文段落，请稍后再试。", 502);
-            const matchedRaw = candidates[index]!;
+            const match = originalMatch(result, candidates);
+            if (!match) throw highlightError("未能匹配原文段落，请稍后再试。", 502);
+            const { matched: matchedRaw, confidence } = match;
             if (originalScope === "paragraph") return { paragraph: matchedRaw, confidence };
             const matchedParagraph = readerParagraphs(matchedRaw, excerpt.id, "").find(paragraph => paragraph.end > paragraph.start);
             const units = matchedParagraph ? resolveOriginalUnits(matchedParagraph, originalScope) : [];
@@ -1453,13 +1388,7 @@ const worker = {
               const response = await fetch("https://api.302.ai/v1/responses", {
                 method: "POST",
                 headers: { Authorization: `Bearer ${env.AI302_API_KEY}`, "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  model: "gpt-6-luna",
-                  store: false,
-                  reasoning: { effort: "low" },
-                  max_output_tokens: 256,
-                  input: `选中的译文：\n${selectedQuote}\n\n原文候选片段（按 0 开始编号）：\n${units.map((unit, unitIndex) => `${unitIndex}: ${unit.quote}`).join("\n")}\n\n只返回 JSON {"indices":[...]}，indices 是与选中译文对应的原文片段从 0 开始的下标。译文跨多个片段时可以返回多个下标。`,
-                }),
+                body: JSON.stringify(originalRefineBody(selectedQuote, units)),
                 signal: AbortSignal.any([request.signal, refineTimeout]),
               });
               throwIfClientAborted(request.signal);
@@ -1479,14 +1408,9 @@ const worker = {
                 logOriginalRefineFailure(metadata);
                 return { paragraph: matchedRaw, confidence };
               }
-              const refinedResult = (await response.json()) as { output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> } | null;
+              const refinedResult = (await response.json()) as ResponsesResult | null;
               throwIfClientAborted(request.signal);
-              const refinedText = refinedResult?.output
-                ?.flatMap(item => (item.type === "message" ? item.content || [] : []))
-                .filter(part => part.type === "output_text" && typeof part.text === "string")
-                .map(part => part.text)
-                .join("\n")
-                .trim();
+              const refinedText = outputText(refinedResult);
               const indices = refinedText ? originalFragmentIndices(refinedText, units.length) : null;
               const refined = indices ? formatMatchedOriginalUnits(matchedParagraph, units, indices) : "";
               if (!refined) {

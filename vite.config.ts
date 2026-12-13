@@ -4,12 +4,16 @@ import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const uploadSourceMaps = Boolean(env.SENTRY_AUTH_TOKEN && env.SENTRY_ORG && env.SENTRY_PROJECT);
   return {
     plugins: [
-      cloudflare({ viteEnvironment: { name: "ssr" } }),
+      cloudflare({
+        viteEnvironment: { name: "ssr" },
+        // With secrets.required, Wrangler only loads .dev.vars entries for declared bindings.
+        config: command === "serve" ? config => ({ vars: { ...config.vars, AI302_READER_API_KEY: "", AI302_READER_REGION: "" } }) : undefined,
+      }),
       tanstackStart({ spa: { enabled: true, maskPath: "/s/000000" } }),
       react(),
       sentryTanstackStart({

@@ -15,7 +15,7 @@ import { ArticleMenu } from "./article-menu.tsx";
 import type { OriginalMatchScope } from "./paragraph-lines.ts";
 import type { TokenRange } from "./tokenize.ts";
 import { LoadingStatus } from "./loading.tsx";
-import { articleQuery, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
+import { articleQuery, DirectConnectionError, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
 import { useReaderScroll } from "./reading.ts";
 import { elementIsReadingScrollport } from "./scroll-target.ts";
 
@@ -148,8 +148,11 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     [anchoredMark, hash, mainRef],
   );
 
+  useEffect(() => () => modelAbort.current?.abort(), [item.code]);
+
   const mutation = useMutation({
-    mutationFn: ({ action, pin, signal }: { action: ReaderAction; pin?: string; signal?: AbortSignal }) => performAction(item.code, action, pin, signal),
+    retry: false,
+    mutationFn: ({ action, pin, signal }: { action: ReaderAction; pin?: string; signal?: AbortSignal }) => performAction(item.code, action, pin, signal, data),
     onSuccess: async (result, { action }) => {
       if (action.type === "favorite") {
         await updateArticleCache(queryClient, item.code, "favorites", current => (current.actions ? { ...current, actions: { ...current.actions, favorite: Boolean(result.favorite) } } : current));
@@ -419,6 +422,17 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const selectedParagraph = chrome.open ? chrome.selection : null;
   const paragraphDepth = chrome.open ? chrome.depth : "paragraph";
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
+  const retryByProxy = mutation.error instanceof DirectConnectionError;
+  const modelErrorActions = resultPanel && !mutation.isPending && modelError && (
+    <div className="dialog-actions">
+      <button type="button" onClick={dismissResult}>
+        关闭
+      </button>
+      <button type="button" onClick={() => run(retryByProxy ? { ...resultPanel, viaProxy: true, data: { ...resultPanel.data, save: "0" } } : resultPanel)}>
+        {retryByProxy ? "用代理重试" : "重试"}
+      </button>
+    </div>
+  );
   const originalTitle = data.originalTitle || item.title;
   const origTitleLang = data.originalTitle ? data.originalLang : item.titleLang;
   const showOriginalMetadata = Boolean(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title));
@@ -678,32 +692,14 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
                 </p>
               </section>
             </div>
-            {!mutation.isPending && modelError && (
-              <div className="dialog-actions">
-                <button type="button" onClick={dismissResult}>
-                  关闭
-                </button>
-                <button type="button" onClick={() => run(resultPanel)}>
-                  重试
-                </button>
-              </div>
-            )}
+            {modelErrorActions}
           </ReaderDialog>
         ) : (
           <ReaderDialog id="explanation-dialog" label="段落解释" dismiss={dismissResult}>
             <div id="explanation-text" aria-live="polite" role={modelError ? "alert" : undefined}>
               {mutation.isPending ? "正在解释…" : (modelError ?? (mutation.data?.markdown ? renderMarkdown(mutation.data.markdown) : mutation.data?.explanation))}
             </div>
-            {!mutation.isPending && modelError && (
-              <div className="dialog-actions">
-                <button type="button" onClick={dismissResult}>
-                  关闭
-                </button>
-                <button type="button" onClick={() => run(resultPanel)}>
-                  重试
-                </button>
-              </div>
-            )}
+            {modelErrorActions}
           </ReaderDialog>
         ))}
     </div>

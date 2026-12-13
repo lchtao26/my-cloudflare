@@ -1468,3 +1468,62 @@ test("validateArticleSearch, removeHighlightFromListCaches, and relocate error r
   assert.match(calls.at(-1)?.input ?? "", new RegExp(`^/api/r/${relocateCode}\\?_=\\d+$`));
   assert.equal(calls.at(-1)?.cache, "no-store");
 });
+
+test("reader direct credentials require explicit authenticated JSON POST and preserve proxy defaults", async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "private-key", AI302_READER_API_KEY: "reader-key" };
+  const { csrf, cookie } = await highlightSession(env);
+  let notionCalls = 0,
+    paidCalls = 0;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    if (String(input).includes("api.notion.com")) {
+      notionCalls++;
+      return Response.json({ results: [page] });
+    }
+    if (String(input).includes("api.302.ai")) {
+      paidCalls++;
+      return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "解释" }] }] });
+    }
+    throw new Error("Unexpected request");
+  });
+  const post = (data: Record<string, string>, changes: Record<string, string> = {}, bindings = env) =>
+    worker.fetch(
+      new Request(url, { method: "POST", headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", ...changes }, body: new URLSearchParams({ csrf, action: "explain", field: "translation", start: "5", end: "7", quote: "重复", ...data }) }),
+      bindings,
+    );
+  const get = await worker.fetch(new Request(url, { headers: { Cookie: cookie, Accept: "application/json" } }), env);
+  assert.ok(!(await get.text()).includes("reader-key"));
+  for (const action of ["explain", "original"]) {
+    const response = await post({ action, direct: "1" });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(((await response.json()) as { direct: unknown }).direct, { kind: "ai302", apiKey: "reader-key", proxyAvailable: true, origin: "https://api.302ai.cn" });
+  }
+  assert.equal(notionCalls, 0, "read-only direct operations use the already loaded article");
+  assert.equal(paidCalls, 0);
+  assert.equal((await post({ direct: "1" }, { Origin: "https://evil.example" })).status, 403);
+  assert.equal((await post({ direct: "1", csrf: "0".repeat(64) })).status, 403);
+  assert.equal((await post({ direct: "1" }, { Cookie: cookie.split("; ")[0]! })).status, 401);
+  const html = await post({ direct: "1" }, { Accept: "text/html" });
+  assert.ok(!(await html.text()).includes("reader-key"));
+  const global = await post({ direct: "1" }, {}, { ...env, AI302_READER_REGION: "global" } as typeof env);
+  assert.equal(((await global.json()) as { direct: { origin: string } }).direct.origin, "https://api.302.ai");
+  const saved = await post({ direct: "1", save: "1" });
+  assert.equal(saved.status, 200);
+  assert.equal(((await saved.json()) as { highlights: unknown[] }).highlights.length, 1);
+  assert.equal(paidCalls, 0, "saving validates on the server without invoking a paid model");
+  const stale = await post({ direct: "1", save: "1", quote: "不符" });
+  assert.equal(stale.status, 409);
+  for (const bindings of [
+    { ...env, AI302_READER_API_KEY: "" },
+    { ...env, AI302_READER_API_KEY: "private-key" },
+  ]) {
+    const response = await post({ direct: "1" }, {}, bindings);
+    assert.equal(response.status, 200);
+    assert.ok(!(await response.text()).includes("apiKey"));
+  }
+  const legacy = await post({});
+  assert.equal(legacy.status, 200);
+  assert.equal(paidCalls, 3, "missing dedicated key, reused key and legacy callers retain the proxy");
+});

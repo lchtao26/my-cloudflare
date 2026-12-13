@@ -1,3 +1,4 @@
+import type { ReaderDirectConfig } from "./ai.ts";
 import { queryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { categoryTab, readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderSearchResult, type ResolvedHighlight } from "./data.ts";
 import type { MarkdownNode } from "./explanation-markdown.ts";
@@ -251,13 +252,16 @@ type ReaderActionResult = {
   id?: string;
 };
 
+export class DirectConnectionError extends Error {}
+
 export type ReaderAction = {
   type: "favorite" | "add-later" | "highlight" | "relocate" | "delete" | "explain" | "original";
   data: Record<string, string>;
   quote?: string;
+  viaProxy?: true;
 };
 
-export async function performAction(code: string, action: ReaderAction, pin?: string, signal?: AbortSignal) {
+export async function performAction(code: string, action: ReaderAction, pin?: string, signal?: AbortSignal, article?: ReaderArticle): Promise<ReaderActionResult> {
   const endpoint = action.type === "favorite" || action.type === "add-later" ? action.type : "highlight";
   const path = `/read/${endpoint}/${encodeURIComponent(code)}`;
   const options = { cache: "no-store" as const, signal };
@@ -268,13 +272,23 @@ export async function performAction(code: string, action: ReaderAction, pin?: st
     // leave the user authenticated for the next attempt.
     await requestJson(path, { ...options, method: "POST", body: new URLSearchParams({ csrf, action: "verify", pin: pin! }) }, "验证失败，请重试。");
   }
-  return requestJson<ReaderActionResult>(
+  const requestDirect = article && !action.viaProxy && (action.type === "explain" || action.type === "original");
+  const { direct, ...result } = await requestJson<ReaderActionResult & { direct?: ReaderDirectConfig }>(
     path,
     {
       ...options,
       method: "POST",
-      body: new URLSearchParams({ ...action.data, csrf, ...(pin && endpoint !== "highlight" ? { pin } : {}) }),
+      body: new URLSearchParams({ ...action.data, ...(requestDirect ? { direct: "1" } : {}), csrf, ...(pin && endpoint !== "highlight" ? { pin } : {}) }),
     },
     "操作失败，请稍后重试。",
   );
+  if (!direct || !article) return result;
+  const { runDirectAi, DirectError } = await import("./ai.ts");
+  try {
+    return { ...result, ...(await runDirectAi(direct, article, action.data, signal)) };
+  } catch (error) {
+    if (error instanceof DirectError && error.status === 0 && direct.proxyAvailable) throw new DirectConnectionError("无法读取直连结果，可能受网络或跨域限制。重试可能重复计费。");
+    if (isAbort(error) || error instanceof DirectError) throw error;
+    throw new ReaderError("AI 请求失败，请重试。", 502);
+  }
 }
