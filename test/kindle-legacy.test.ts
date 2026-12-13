@@ -48,7 +48,7 @@ test("reader CSS stays on syntax Silk 80 can parse", () => {
   assert.doesNotMatch(EINK_STYLE, /(?:^|[^-\w])inset\s*:/);
   assert.doesNotMatch(EINK_STYLE, /:is\(/);
   assert.doesNotMatch(EINK_STYLE, /:has\(/);
-  assert.doesNotMatch(EINK_STYLE, /margin-inline\s*:/);
+  assert.doesNotMatch(EINK_STYLE, /(?:^|[^-\w])(?:margin|padding)-inline\s*:/i, "Use margin-left, margin-right, padding-left and padding-right for Chrome 73 and Silk 80.");
   const flexWithGap = EINK_STYLE.split("}").filter(rule => /display\s*:\s*flex/.test(rule) && /gap\s*:/.test(rule));
   assert.deepEqual(flexWithGap, []);
   assert.match(EINK_STYLE, /\.categories\{[^}]*display:grid;[^}]*gap:0\.2rem/);
