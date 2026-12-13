@@ -350,7 +350,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   function showReadingActions(event: MouseEvent<HTMLElement>) {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const target = event.target;
-    if (!(target instanceof Element) || target.closest("a,button,img") || window.getSelection()?.toString()) return;
+    if (!(target instanceof Element) || target.closest("a,button") || window.getSelection()?.toString()) return;
     event.stopPropagation();
     const element = canTapHighlight && target.closest<HTMLElement>("mark[data-hl]");
     if (element && element.dataset.hl) {
