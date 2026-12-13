@@ -397,7 +397,7 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
     <ReaderDialog id="zen-dialog" label="专注摘录" dismiss={dismiss} dismissOutside={false}>
       <div id="body-actions" data-mode={chooser.kind}>
         <div id="body-preview-scroll" ref={previewScrollRef}>
-          <div className="zen-page">
+          <div className="zen-page reader-column">
             <div className="zen-quote-mark" aria-hidden="true" />
             <div id="body-preview" role="group" aria-label={previewLabel(chooser.kind)}>
               {chooser.kind === "chars" ? characterChoices(chooser.selectedChars) : chooser.kind === "lines" ? choiceRows(lines, chooser.selectedLines, "lines") : choiceRows(chooser.sentences, chooser.selectedSentences, "sentences", chooser.line.quote)}

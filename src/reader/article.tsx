@@ -387,7 +387,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       }}
     >
       <title>{item.title}</title>
-      <div className="reading-progress" data-sync={syncProgress !== null ? "" : undefined}>
+      <div className="reading-progress reader-column" data-sync={syncProgress !== null ? "" : undefined}>
         <div className="progress" aria-hidden="true">
           <span className="progress-bar" style={{ width: `${progress * 100}%` }} />
         </div>
@@ -419,7 +419,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         />
       )}
       {actions && relocating && (
-        <div className="relocate-bar" role="region" aria-label="重新定位划线">
+        <div className="relocate-bar reader-column" role="region" aria-label="重新定位划线">
           <div className="relocate-bar-row">
             <div className="relocate-bar-copy">
               <p className="relocate-bar-quote">重新定位：{relocating.quote}</p>
@@ -444,7 +444,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           </div>
         </div>
       )}
-      <main className="reader-scroll" data-dock={actions ? "" : undefined} ref={setMain} onClick={actions ? showReadingActions : undefined} onWheel={watchScroll} onTouchMove={watchScroll} onScroll={hideOnScroll}>
+      <main className="reader-scroll reader-column" data-dock={actions ? "" : undefined} ref={setMain} onClick={actions ? showReadingActions : undefined} onWheel={watchScroll} onTouchMove={watchScroll} onScroll={hideOnScroll}>
         {syncError && <p role="status">阅读进度暂未同步，请检查网络后继续阅读。</p>}
         <article>
           <h1 lang={mode === "original" ? origTitleLang : item.titleLang}>{mode === "original" ? originalTitle : item.title}</h1>

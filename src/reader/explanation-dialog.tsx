@@ -36,7 +36,7 @@ function Excerpt({ quote, lang }: { quote: string; lang?: string }) {
   const [expanded, setExpanded] = useState(false);
   const [long, setLong] = useState(false);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const node = ref.current;
     if (!node || expanded) return;
     const measure = () => setLong(node.scrollHeight > node.clientHeight + 1);
@@ -92,7 +92,7 @@ export function ExplanationDialog({ session, lang, result, pending, error, unava
   return (
     <ReaderDialog id="explanation-dialog" label="段落解释" dismiss={dismiss} dismissOutside={false}>
       <div className="explanation-scroll" ref={page}>
-        <div className="explanation-page">
+        <div className="explanation-page reader-column">
           <Excerpt quote={session.action.quote} lang={lang} />
           <div className="explanation-heading">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" aria-hidden="true">
