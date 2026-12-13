@@ -1276,6 +1276,67 @@ test("reader direct credentials require explicit authenticated JSON POST and pre
   assert.equal(paidCalls, 3, "missing dedicated key, reused key and legacy callers retain the proxy");
 });
 
+test("study reuses authenticated selection and streaming without saving a highlight even when save=1", async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "private-key", AI302_READER_API_KEY: "reader-key" };
+  const { csrf, cookie } = await highlightSession(env);
+  const header = '["en","这是正文选区。",["原始的。"]]\n';
+  const entry = '[1,"Original","/əˈrɪdʒənəl/","形容词","最初的。","The original text.","原文。","该词修饰什么？","它修饰 text。","original",0,null]';
+  const frame = (type: string, fields: object) => `data: ${JSON.stringify({ type, ...fields })}\n\n`;
+  let upstreamCalls = 0;
+  t.mock.method(AbortSignal, "timeout", (milliseconds: number) => {
+    assert.equal(milliseconds, 150_000);
+    return new AbortController().signal;
+  });
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
+    assert.equal(input, "https://api.302.ai/v1/responses");
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.stream, true);
+    assert.match(body.input, /"选文":\["Original"\]/);
+    upstreamCalls++;
+    return new Response(frame("response.output_text.delta", { delta: header }) + frame("response.output_text.delta", { delta: entry }) + frame("response.completed", { response: { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: header + entry }] }] } }), {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+  const post = (changes: Record<string, string> = {}, headers: Record<string, string> = {}) =>
+    worker.fetch(
+      new Request(url, {
+        method: "POST",
+        headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", ...headers },
+        body: new URLSearchParams({ csrf, action: "study", field: "original", start: "0", end: "8", quote: "Original", save: "1", stream: "1", ...changes }),
+      }),
+      env,
+    );
+
+  assert.equal((await post({}, { Origin: "https://wrong.example" })).status, 403);
+  assert.equal((await post({ csrf: "0".repeat(64) })).status, 403);
+  assert.equal((await post({}, { Cookie: cookie.split("; ")[0]! })).status, 401);
+  assert.equal((await post({ quote: "Unedited" })).status, 409);
+
+  const direct = await post({ direct: "1" });
+  assert.equal(direct.status, 200);
+  assert.deepEqual(await direct.json(), { ok: true, favorite: true, direct: { kind: "ai302", apiKey: "reader-key", proxyAvailable: true, origin: "https://api.302ai.cn" } });
+  assert.equal(upstreamCalls, 0);
+  const response = await post();
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /^application\/x-ndjson/);
+  assert.deepEqual(
+    (await response.text())
+      .trim()
+      .split("\n")
+      .map(line => JSON.parse(line)),
+    [
+      { type: "delta", delta: header },
+      { type: "delta", delta: entry },
+      { type: "result", result: { ok: true, favorite: true, explanation: header + entry } },
+    ],
+  );
+  assert.equal(upstreamCalls, 1);
+  assert.equal((sql.prepare("SELECT count(*) AS n FROM highlights").get() as { n: number }).n, 0);
+});
+
 test("proxy explanation delivers text before completion and returns saved highlights", { timeout: 3000 }, async t => {
   const { db, sql } = database();
   t.after(() => sql.close());

@@ -1,4 +1,4 @@
-import { explainBody, explainParagraphContext, readExplanation, selectionRanges, type ReaderDirectConfig } from "./reader/ai.ts";
+import { explainParagraphContext, readAiResult, readerAiRequest, selectionRanges, type ReaderAiRequest, type ReaderDirectConfig } from "./reader/ai.ts";
 import { captureException, logger } from "@sentry/core";
 import { generateRssFeed, type RssFeed } from "feedsmith";
 import { canonicalText, hashText, resolveAnchor } from "./reader/highlight-anchor.ts";
@@ -6,7 +6,7 @@ import { formatText } from "./format-text.ts";
 import { addInstapaper, instapaperFeed } from "./reader/instapaper.ts";
 import { favoriteRequest, isReadAuthorized, type FavoriteBindings } from "./reader/favorite.ts";
 import { explanationMarkdown, type MarkdownNode } from "./reader/explanation-markdown.ts";
-import { checkAbort, EXPLANATION_STREAM_TYPE, InvalidExplanationStream, type ExplanationFrame } from "./reader/explanation-stream.ts";
+import { checkAbort, EXPLANATION_STREAM_TYPE, InvalidExplanationStream, isReaderAiAction, type ExplanationFrame } from "./reader/explanation-stream.ts";
 import { EINK_STYLE } from "./reader/style.ts";
 import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderItem, type ReaderList, type ReaderParagraph, type ReaderSearchResult, type ResolvedHighlight, type UnlocatedHighlight } from "./reader/data.ts";
 import {
@@ -571,15 +571,15 @@ function highlightError(message: string, status: number): Response {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }
 
-async function proxyExplanation(apiKey: string, body: ReturnType<typeof explainBody>, signal: AbortSignal, onDelta?: (delta: string) => void) {
-  const timeout = AbortSignal.timeout(60000);
+async function proxyAi(apiKey: string, request: ReaderAiRequest, signal: AbortSignal, onDelta?: (delta: string) => void) {
+  const timeout = AbortSignal.timeout(request.timeout);
   const upstreamSignal = AbortSignal.any([signal, timeout]);
   try {
     checkAbort(signal);
     const response = await fetch("https://api.302.ai/v1/responses", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify(onDelta ? { ...body, stream: true } : body),
+      body: JSON.stringify(onDelta ? { ...request.body, stream: true } : request.body),
       signal: upstreamSignal,
     });
     if (!response.ok) {
@@ -597,12 +597,12 @@ async function proxyExplanation(apiKey: string, body: ReturnType<typeof explainB
       if (requestId) metadata.request_id = requestId;
       logger.error("Explanation API request failed", metadata);
       console.error("Explanation API request failed", metadata);
-      throw highlightError("解释服务暂不可用，请稍后再试。", 502);
+      throw highlightError(`${request.label}服务暂不可用，请稍后再试。`, 502);
     }
-    return await readExplanation(response, upstreamSignal, onDelta);
+    return await readAiResult(response, request, upstreamSignal, onDelta);
   } catch (error) {
-    if (!signal.aborted && (timeout.aborted || (error instanceof Error && error.name === "TimeoutError"))) throw highlightError("解释超时，请重试。", 504);
-    if (error instanceof InvalidExplanationStream || error instanceof SyntaxError) throw highlightError("未能生成完整解释，请稍后再试。", 502);
+    if (!signal.aborted && (timeout.aborted || (error instanceof Error && error.name === "TimeoutError"))) throw highlightError(`${request.label}超时，请重试。`, 504);
+    if (error instanceof InvalidExplanationStream || error instanceof SyntaxError) throw highlightError(`未能生成完整${request.resultLabel}，请稍后再试。`, 502);
     throw error;
   }
 }
@@ -1305,20 +1305,21 @@ const worker = {
               throw highlightError("取消划线失败，请稍后再试。", 502);
             }
           }
-          if (action && action !== "highlight" && action !== "relocate" && action !== "explain") throw highlightError("操作无效。", 400);
+          const usesAi = isReaderAiAction(action);
+          if (action && action !== "highlight" && action !== "relocate" && !usesAi) throw highlightError("操作无效。", 400);
           const relocating = action === "relocate";
+          const save = action === "explain" && data.get("save") === "1";
           const relocateId = relocating ? data.get("id") || "" : "";
           if (relocating && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(relocateId)) throw highlightError("划线无效。", 400);
           const field = data.get("field") || "";
-          const explaining = action === "explain";
           if (!/^(original|translation|terms)$/.test(field)) throw highlightError("选区无效。", 400);
           const ranges = highlightRanges(data);
           if (relocating && ranges.length !== 1) throw highlightError("重新定位仅支持单个连续选区。", 400);
           const directKey = env.AI302_READER_API_KEY?.trim();
           const direct: ReaderDirectConfig | undefined =
-            data.get("direct") === "1" && explaining && directKey && directKey !== env.AI302_API_KEY?.trim() ? { kind: "ai302", apiKey: directKey, proxyAvailable: Boolean(env.AI302_API_KEY), origin: env.AI302_READER_REGION === "global" ? "https://api.302.ai" : "https://api.302ai.cn" } : undefined;
+            data.get("direct") === "1" && usesAi && directKey && directKey !== env.AI302_API_KEY?.trim() ? { kind: "ai302", apiKey: directKey, proxyAvailable: Boolean(env.AI302_API_KEY), origin: env.AI302_READER_REGION === "global" ? "https://api.302.ai" : "https://api.302ai.cn" } : undefined;
           if (direct && (!request.headers.get("Accept")?.includes("application/json") || !(await isReadAuthorized(request, env)))) throw highlightError("请先登录。", 401);
-          if (direct && data.get("save") !== "1") return { direct };
+          if (direct && !save) return { direct };
           if (!env.NOTION_TOKEN || !env.NOTION_EXCERPTS_DATA_SOURCE_ID) throw highlightError("文章服务未配置。", 503);
           const excerpt = await fetchExcerptByShortId({ NOTION_TOKEN: env.NOTION_TOKEN, NOTION_DATA_SOURCE_ID: env.NOTION_EXCERPTS_DATA_SOURCE_ID }, id);
           if (!excerpt) throw highlightError("未找到文章。", 404);
@@ -1347,20 +1348,20 @@ const worker = {
             purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG]);
             return { highlight, highlights: [highlight] };
           }
-          if (explaining) {
+          if (usesAi) {
             const apiKey = env.AI302_API_KEY;
-            if (!apiKey && !direct) throw highlightError("解释暂不可用。", 503);
+            if (!apiKey && !direct) throw highlightError(action === "study" ? "学习暂不可用。" : "解释暂不可用。", 503);
             checkAbort(request.signal);
-            const highlights = data.get("save") === "1" ? await saveHighlights(db, id, excerpt.id, field, text, ranges, () => purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG])) : undefined;
+            const highlights = save ? await saveHighlights(db, id, excerpt.id, field, text, ranges, () => purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG])) : undefined;
             const saved = highlights ? { highlights } : {};
             if (direct) return { direct, ...saved };
             const contextMode = data.get("context") === "paragraph" ? "paragraph" : data.get("context") === "around" ? "around" : "";
             const context = contextMode ? explainContext(excerpt, field, ranges, contextMode) : "";
-            const body = explainBody(excerpt.title, context, ranges.map(range => range.quote).join("\n"));
+            const aiRequest = readerAiRequest(action, excerpt.title, context, ranges.map(range => range.quote).join("\n"));
             if (data.get("stream") === "1" && request.headers.get("Accept")?.includes("application/json")) {
-              return streamExplanation(request.signal, async (signal, onDelta) => ({ ok: true, favorite: desired, ...(await proxyExplanation(apiKey!, body, signal, onDelta)), ...saved }));
+              return streamExplanation(request.signal, async (signal, onDelta) => ({ ok: true, favorite: desired, ...(await proxyAi(apiKey!, aiRequest, signal, onDelta)), ...saved }));
             }
-            return { ...(await proxyExplanation(apiKey!, body, request.signal)), ...saved };
+            return { ...(await proxyAi(apiKey!, aiRequest, request.signal)), ...saved };
           }
           const highlights = await saveHighlights(db, id, excerpt.id, field, text, ranges, () => purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG]));
           return data.get("ranges") === null ? { highlight: highlights[0], highlights } : { highlights };
