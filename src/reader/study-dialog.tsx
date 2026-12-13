@@ -413,6 +413,7 @@ function StudyContent({ quote, lang, lesson, pending, error, unavailable, retryB
   }
 
   const link = { selected, show, lang: language, source: true, jump };
+  const currentSentence = !navigation.inDictionary && selected ? Number(selected.split("-")[0]) : navigation.sentence;
   const recovery = error && (
     <button className="study-retry" type="button" aria-live={unavailable ? "polite" : undefined} onClick={unavailable ? async () => setCopy((await copyText(quote)) ? "已复制" : "复制失败，请重试") : retry}>
       {unavailable ? copy : retryByProxy ? "用代理重试" : "重试"}
@@ -507,13 +508,13 @@ function StudyContent({ quote, lang, lesson, pending, error, unavailable, retryB
             </div>
             {count > 1 && (
               <div className="study-pager" role="group" aria-label="切换句子">
-                <button type="button" aria-label="上一句" disabled={navigation.sentence === 0} onClick={() => goToSentence(navigation.sentence - 1)}>
+                <button type="button" aria-label="上一句" disabled={currentSentence === 0} onClick={() => goToSentence(currentSentence - 1)}>
                   {arrow}
                 </button>
                 <span>
-                  {navigation.sentence + 1} / {count}
+                  {currentSentence + 1} / {count}
                 </span>
-                <button type="button" aria-label="下一句" disabled={navigation.sentence >= count - 1} onClick={() => goToSentence(navigation.sentence + 1)}>
+                <button type="button" aria-label="下一句" disabled={currentSentence >= count - 1} onClick={() => goToSentence(currentSentence + 1)}>
                   {arrow}
                 </button>
               </div>

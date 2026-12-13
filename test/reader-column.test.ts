@@ -137,6 +137,16 @@ test("study keeps the Zen selection, shows readings inline, and restores the dic
   await button("下一句").click();
   assert.equal(await button("下一句").isDisabled(), true);
   assert.ok(await dialog.getByRole("heading", { name: "第 2 句" }).evaluate(node => node.getBoundingClientRect().top < 55));
+  await dialog
+    .locator("section")
+    .filter({ has: page.getByText("买伞。", { exact: true }) })
+    .last()
+    .getByText("看原文")
+    .click();
+  assert.equal(await dialog.locator("blockquote [data-selected] rt").textContent(), "かさ");
+  assert.equal(await button("下一句").isDisabled(), true);
+  await button("上一句").click();
+  assert.equal(await button("上一句").isDisabled(), true);
   await button("关闭学习").click();
   await page.getByRole("dialog", { name: "专注摘录" }).waitFor();
 });
