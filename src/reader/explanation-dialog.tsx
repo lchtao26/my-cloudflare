@@ -2,12 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { copyText } from "./clipboard.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import type { explanationMarkdown, MarkdownNode } from "./explanation-markdown.ts";
+import type { ReaderAiAction } from "./explanation-stream.ts";
 import { renderMarkdown } from "./markdown-elements.ts";
 import type { ReaderAction } from "./queries.ts";
 
-export type ExplanationAction = ReaderAction & { type: "explain"; quote: string };
+export type ExcerptAiAction = ReaderAction & { type: ReaderAiAction; quote: string };
 
-export function createExplanation(action: ExplanationAction) {
+export function createExcerptSession(action: ExcerptAiAction) {
   let text = "";
   let display: ((text: string) => void) | undefined;
   const controller = new AbortController();
@@ -28,8 +29,6 @@ export function createExplanation(action: ExplanationAction) {
     },
   };
 }
-
-type Explanation = ReturnType<typeof createExplanation>;
 
 function Excerpt({ quote, lang }: { quote: string; lang?: string }) {
   const ref = useRef<HTMLParagraphElement>(null);
@@ -63,8 +62,8 @@ function Excerpt({ quote, lang }: { quote: string; lang?: string }) {
   );
 }
 
-type ExplanationProps = {
-  session: Explanation;
+export type ExcerptDialogProps = {
+  session: ReturnType<typeof createExcerptSession>;
   lang?: string;
   result?: { markdown?: MarkdownNode[]; explanation?: string };
   pending: boolean;
@@ -75,7 +74,7 @@ type ExplanationProps = {
   dismiss: () => void;
 };
 
-export function ExplanationDialog({ session, lang, result, pending, error, unavailable, retryByProxy, retry, dismiss }: ExplanationProps) {
+export function ExplanationDialog({ session, lang, result, pending, error, unavailable, retryByProxy, retry, dismiss }: ExcerptDialogProps) {
   const [partial, setPartial] = useState("");
   const [parse, setParse] = useState<typeof explanationMarkdown>();
   const page = useRef<HTMLDivElement>(null);

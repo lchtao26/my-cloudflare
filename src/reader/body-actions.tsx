@@ -7,7 +7,8 @@ import { chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoi
 import { beginPress, installReleaseGuard, MOVE_SLOP_PX, type PressHandle } from "./press-hold.ts";
 import { tokenizeGraphemes, type TokenRange } from "./tokenize.ts";
 
-type SubmitAction = "highlight" | "relocate" | "explain" | "copy";
+type TextAction = "highlight" | "explain" | "study" | "copy";
+type SubmitAction = TextAction | "relocate";
 export type ParagraphAction = { type: SubmitAction; submit: ChooserSubmit } | { type: "delete"; id: string };
 type ChoiceMode = "lines" | "sentences";
 type CharDrag = {
@@ -27,6 +28,12 @@ const explainIcon = (
   </svg>
 );
 
+export const studyIcon = (
+  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3.5 5.5a1 1 0 0 1 1-1h3.2c1.7 0 3.2.7 4.3 1.8 1.1-1.1 2.6-1.8 4.3-1.8h3.2a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-3.2c-1.7 0-3.2.7-4.3 1.8-1.1-1.1-2.6-1.8-4.3-1.8H4.5a1 1 0 0 1-1-1zM12 6.3v14" />
+  </svg>
+);
+
 function highlightIcon(marking = false) {
   return (
     <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -43,12 +50,16 @@ const copyIcon = (
   </svg>
 );
 
-function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled: boolean; onAction: (type: "explain" | "highlight" | "copy") => void }) {
+function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled: boolean; onAction: (type: TextAction) => void }) {
   return (
     <>
       <button id="body-explain" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("explain")}>
         {explainIcon}
         解释
+      </button>
+      <button id="body-study" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("study")}>
+        {studyIcon}
+        学习
       </button>
       <button id={marked ? "body-unhighlight" : "body-highlight"} type="button" aria-disabled={disabled || undefined} onClick={() => onAction("highlight")}>
         {highlightIcon(marked)}
@@ -65,7 +76,7 @@ function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled
 type HighlightToolsProps = {
   anchor: HighlightToolsAnchor;
   pending: boolean;
-  act: (type: "explain" | "delete" | "copy") => void;
+  act: (type: Exclude<TextAction, "highlight"> | "delete") => void;
   dismiss: () => void;
 };
 
