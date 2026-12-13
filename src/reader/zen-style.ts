@@ -142,13 +142,12 @@ export const ZEN_STYLE = `
   flex-direction: column;
   align-self: center;
   width: 100%;
-  max-width: 540px;
   min-height: 0;
   margin-top: 54px;
   margin-top: calc(54px + env(safe-area-inset-top, 0px));
   margin-bottom: 108px;
   margin-bottom: calc(108px + env(safe-area-inset-bottom, 0px));
-  padding: 20px 28px 0;
+  padding-top: 20px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
@@ -379,11 +378,11 @@ export const ZEN_STYLE = `
   }
 }
 @media (max-width: 375px), (max-height: 700px) {
-  #zen-dialog #body-preview-scroll { padding: 16px 24px 0; }
+  #zen-dialog #body-preview-scroll { padding-top: 16px; }
   #zen-dialog #body-preview { font-size: 23px; line-height: 1.92; }
 }
 @media (max-width: 340px), (max-height: 600px) {
-  #zen-dialog #body-preview-scroll { padding: 14px 22px 0; }
+  #zen-dialog #body-preview-scroll { padding-top: 14px; }
   #zen-dialog #body-preview { font-size: 22px; line-height: 1.88; }
   #zen-tools button,
   .highlight-tools button { font-size: 13px; }
