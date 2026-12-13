@@ -150,7 +150,8 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
   const disabled = pending || multiRange || !submit;
   const mark = submit && !relocating ? matchingHighlight(selected, submit, highlights) : undefined;
   const parent = chooser.kind === "lines" ? null : chooser.parent;
-  const hint = multiRange ? "请选择连续内容" : parent && submit?.kind === "paragraph" ? "未选择时默认整段" : null;
+  const defaultScope = submit?.kind === "paragraph" ? "整段" : submit?.kind === "focus" ? (parent?.kind === "lines" ? "整行" : "整句") : null;
+  const hint = multiRange ? "请选择连续内容" : parent && defaultScope ? `未选择时默认${defaultScope}` : null;
 
   function clearPress() {
     pressRef.current?.cancel();
@@ -412,7 +413,7 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
           </div>
         )}
         <div id="zen-tools">
-          <div id="body-actions-buttons" role="toolbar" aria-label={submit?.kind === "paragraph" ? "整段操作" : "选中文字操作"}>
+          <div id="body-actions-buttons" role="toolbar" aria-label={defaultScope ? `${defaultScope}操作` : "选中文字操作"}>
             {relocating ? (
               <button id="body-highlight" type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("relocate")}>
                 {highlightIcon()}

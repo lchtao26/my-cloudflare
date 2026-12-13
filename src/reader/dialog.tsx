@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
-export function ReaderDialog({ id, label, dismiss, dismissOutside = true, children }: { id: string; label: string; dismiss: () => void; dismissOutside?: boolean; children: ReactNode }) {
+export function ReaderDialog({ id, className, label, dismiss, dismissOutside = true, children }: { id: string; className?: string; label: string; dismiss: () => void; dismissOutside?: boolean; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pressedOutside = useRef(false);
   useLayoutEffect(() => {
@@ -16,6 +16,7 @@ export function ReaderDialog({ id, label, dismiss, dismissOutside = true, childr
   return (
     <dialog
       id={id}
+      className={className}
       ref={dialog}
       aria-label={label}
       closedby={dismissOutside ? "any" : "closerequest"}
@@ -35,5 +36,15 @@ export function ReaderDialog({ id, label, dismiss, dismissOutside = true, childr
     >
       {children}
     </dialog>
+  );
+}
+
+export function ArticlePanelClose() {
+  return (
+    <button className="article-panel-close" type="button" aria-label="关闭" onClick={event => event.currentTarget.closest("dialog")?.close()}>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+        <path d="M5 5l14 14M19 5L5 19" />
+      </svg>
+    </button>
   );
 }

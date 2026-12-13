@@ -8,6 +8,7 @@ import { articleQuery, listKey, listQuery, performAction, ReaderError, readerSea
 import { LoadingStatus } from "../reader/loading.tsx";
 import { usePullToRefresh } from "../reader/pull-to-refresh.ts";
 import { useReaderScroll } from "../reader/reading.ts";
+import { ArticleByline } from "../reader/search-dialog.tsx";
 
 export const Route = createFileRoute("/reader")({
   ssr: false,
@@ -203,13 +204,7 @@ function CategoryList({ category, page }: { category: ReturnType<typeof readCate
                 <li key={item.code} lang={item.titleLang}>
                   <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={search} state={{ readerListPage: page, readerListCategory: category }} data-code={item.code}>
                     {item.title}
-                    {(item.source || item.author) && (
-                      <p className="meta" lang="zh-CN">
-                        {item.source && <span className="source">{item.source}</span>}
-                        {item.source && item.author && " · "}
-                        {item.author}
-                      </p>
-                    )}
+                    <ArticleByline item={item} />
                   </Link>
                 </li>
               ))}

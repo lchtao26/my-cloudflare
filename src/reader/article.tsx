@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefCallback } from "react";
 import { createExplanation, ExplanationDialog, type ExplanationAction } from "./explanation-dialog.tsx";
-import { type ReadCategory, type ReaderArticle } from "./data.ts";
+import { readerByline, type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
 import { HighlightTools, ParagraphChooser, type ParagraphAction } from "./body-actions.tsx";
 import { clearSelection, clickHighlightChrome, clickSurfaceChrome, closeChrome, escapeChrome, highlightTarget, holdParagraphChrome, type ReadingChrome } from "./chrome.ts";
@@ -283,7 +283,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       run({
         type,
         quote: text,
-        data: { action: type, field, ranges: JSON.stringify(ranges), ...(submit.kind === "paragraph" ? { context: "around" } : { context: "paragraph", save: "1" }) },
+        data: { action: type, field, ranges: JSON.stringify(ranges), context: submit.kind === "paragraph" ? "around" : "paragraph", ...(submit.kind === "ranges" && { save: "1" }) },
       });
       return;
     }
@@ -371,6 +371,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const bodyProps = { highlights, arrival, holdParagraph: canHold ? holdParagraph : undefined };
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const retryByProxy = mutation.error instanceof DirectConnectionError;
+  const byline = readerByline(item);
   const originalTitle = data.originalTitle || item.title;
   const origTitleLang = data.originalTitle ? data.originalLang : item.titleLang;
   const translated: ParagraphSource = { field: data.field, lang: data.lang, paragraphs: data.body };
@@ -407,10 +408,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       {relatedOpen && (
         <RelatedDialog
           currentCode={item.code}
-          keyword={[item.source, item.author]
-            .map(part => part.trim())
-            .filter(Boolean)
-            .join(" ")}
+          keyword={[byline.source, byline.author].filter(Boolean).join(" ")}
           category={category}
           listPage={listPage}
           dismiss={() => setRelatedOpen(false)}

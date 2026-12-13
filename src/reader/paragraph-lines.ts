@@ -44,7 +44,7 @@ export type ChooserState =
       parent: LinesSnapshot | SentencesSnapshot | null;
     };
 
-export type ChooserSubmit = { kind: "ranges"; ranges: TokenRange[] } | { kind: "paragraph" };
+export type ChooserSubmit = { kind: "ranges"; ranges: TokenRange[] } | { kind: "focus"; ranges: [TokenRange] } | { kind: "paragraph" };
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const CJK_BREAKS = new Set(["。", "！", "？", "；", "…"]);
@@ -507,7 +507,10 @@ export function returnToParentChoice(state: ChooserState): ChooserState {
 export function chooserSubmit(state: ChooserState, paragraph: ReaderParagraph, lines: readonly ParagraphLine[], charTokens?: readonly Token[]): ChooserSubmit | null {
   if (!lines.length || paragraph.end <= paragraph.start) return null;
   const selected = state.kind === "lines" ? state.selectedLines : state.kind === "sentences" ? state.selectedSentences : state.selectedChars;
-  if (!selected.size) return { kind: "paragraph" };
+  if (!selected.size) {
+    if (state.kind === "chars" && state.parent !== null) return { kind: "focus", ranges: [state.target] };
+    return { kind: "paragraph" };
+  }
   let ranges: TokenRange[];
   if (state.kind === "chars") {
     const tokens = charTokens ? [...charTokens] : tokenizeGraphemes(state.target.quote, state.target.start);

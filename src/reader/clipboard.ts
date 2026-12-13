@@ -1,4 +1,4 @@
-export async function copyText(text: string, input?: HTMLInputElement): Promise<boolean> {
+export async function copyText(text: string, target?: HTMLElement): Promise<boolean> {
   if (!text) return false;
   const previous = document.activeElement;
   const container = document.querySelector("dialog[open]") || document.body;
@@ -6,9 +6,9 @@ export async function copyText(text: string, input?: HTMLInputElement): Promise<
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
-    if (!container.isConnected || (input && !input.isConnected)) return false;
-    const field = input || document.createElement("textarea");
-    if (!input) {
+    if (!container.isConnected || (target && !target.isConnected)) return false;
+    const field = target ? null : document.createElement("textarea");
+    if (field) {
       field.value = text;
       field.readOnly = true;
       field.className = "visually-hidden";
@@ -16,15 +16,26 @@ export async function copyText(text: string, input?: HTMLInputElement): Promise<
     }
     let copied = false;
     try {
-      field.focus({ preventScroll: true });
-      field.select();
+      if (target) {
+        const selection = window.getSelection();
+        if (!selection) return false;
+        target.focus({ preventScroll: true });
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      } else if (field) {
+        field.focus({ preventScroll: true });
+        field.select();
+      }
       copied = document.execCommand("copy");
       return copied;
     } catch {
       return false;
     } finally {
-      if (!input) field.remove();
-      if ((!input || copied) && previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+      if (field) field.remove();
+      if (target && copied) window.getSelection()?.removeAllRanges();
+      if ((!target || copied) && previous instanceof HTMLElement) previous.focus({ preventScroll: true });
     }
   }
 }

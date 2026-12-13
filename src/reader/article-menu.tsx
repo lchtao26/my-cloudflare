@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { copyText } from "./clipboard.ts";
 import type { ReaderArticle } from "./data.ts";
-import { ReaderDialog } from "./dialog.tsx";
+import { ArticlePanelClose, ReaderDialog } from "./dialog.tsx";
 import type { ReadingMode } from "./reading-mode.ts";
 
 type ArticleDockProps = {
@@ -22,39 +22,28 @@ const readingModes: { mode: ReadingMode; label: string }[] = [
   { mode: "bilingual", label: "双语对照" },
 ];
 
-function closePanel(button: HTMLButtonElement) {
-  const dialog = button.closest("dialog");
-  if (dialog) dialog.close();
-}
-
-function PanelClose() {
-  return (
-    <button className="article-panel-close" type="button" aria-label="关闭" onClick={event => closePanel(event.currentTarget)}>
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-        <path d="M5 5l14 14M19 5L5 19" />
-      </svg>
-    </button>
-  );
-}
-
 function ShareDialog({ item, dismiss }: { item: ReaderArticle["item"]; dismiss: () => void }) {
-  const url = new URL(`/s/${item.code}`, location.origin).href;
-  const urlRef = useRef<HTMLInputElement>(null);
+  const url = new URL(`/s/${item.code}`, location.origin);
+  const urlRef = useRef<HTMLDivElement>(null);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "manual">("idle");
 
   async function copyLink() {
-    if (urlRef.current) setCopyStatus((await copyText(url, urlRef.current)) ? "copied" : "manual");
+    if (urlRef.current) setCopyStatus((await copyText(url.href, urlRef.current)) ? "copied" : "manual");
   }
 
   return (
-    <ReaderDialog id="share-dialog" label="分享文章" dismiss={dismiss}>
-      <header className="share-dialog-header">
+    <ReaderDialog id="share-dialog" className="article-sheet" label="分享文章" dismiss={dismiss}>
+      <header className="article-sheet-header share-dialog-header">
         <h2>分享文章</h2>
-        <PanelClose />
+        <ArticlePanelClose />
       </header>
       <h3 lang={item.titleLang}>{item.title}</h3>
       {item.author && <p className="share-dialog-author">{item.author}</p>}
-      <input ref={urlRef} className="share-dialog-url" type="text" aria-label="分享链接" readOnly value={url} />
+      <div ref={urlRef} className="share-dialog-url" role="group" aria-label="分享链接" tabIndex={0}>
+        {url.origin}
+        <wbr />
+        <span>{url.pathname}</span>
+      </div>
       <button className="share-dialog-copy" type="button" onClick={() => void copyLink()}>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="8" y="8" width="13" height="13" rx="2" />
@@ -123,7 +112,7 @@ export function ArticleDock({ favorite, pending, hasOriginal, item, mode, back, 
         <ReaderDialog id="reading-mode-dialog" label="阅读模式" dismiss={() => setPanel(null)}>
           <header className="reading-mode-header">
             <h2>阅读模式</h2>
-            <PanelClose />
+            <ArticlePanelClose />
           </header>
           <div className="reading-mode-options" role="group" aria-label="正文显示方式">
             {readingModes.map(option => (
@@ -132,7 +121,7 @@ export function ArticleDock({ favorite, pending, hasOriginal, item, mode, back, 
                 type="button"
                 aria-pressed={mode === option.mode}
                 onClick={event => {
-                  closePanel(event.currentTarget);
+                  event.currentTarget.closest("dialog")?.close();
                   chooseMode(option.mode);
                 }}
               >

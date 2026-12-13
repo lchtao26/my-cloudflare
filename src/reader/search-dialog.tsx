@@ -1,7 +1,7 @@
 import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import type { ReadCategory, ReaderItem, ReaderSearchResult } from "./data.ts";
+import { readerByline, type ReadCategory, type ReaderItem, type ReaderSearchResult } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { searchArticles } from "./queries.ts";
 
@@ -11,6 +11,18 @@ export function SearchIcon() {
       <path d="m21 21-4.34-4.34" />
       <circle cx="11" cy="11" r="8" />
     </svg>
+  );
+}
+
+export function ArticleByline({ item }: { item: ReaderItem }) {
+  const { source, author } = readerByline(item);
+  if (!source && !author) return null;
+  return (
+    <p className="meta" lang="zh-CN">
+      {source && <span className="source">{source}</span>}
+      {source && author && " · "}
+      {author}
+    </p>
   );
 }
 
@@ -143,13 +155,7 @@ export function SearchResults({ search: { query, submitted }, category, listPage
                 ) : (
                   <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={{ page: listPage === 1 ? undefined : listPage }} state={{ readerListPage: listPage, readerListCategory: category }} data-code={item.code} onClick={related?.select}>
                     {item.title}
-                    {(item.source || item.author) && (
-                      <p className="meta" lang="zh-CN">
-                        {item.source && <span className="source">{item.source}</span>}
-                        {item.source && item.author && " · "}
-                        {item.author}
-                      </p>
-                    )}
+                    <ArticleByline item={item} />
                   </Link>
                 )}
               </li>

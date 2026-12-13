@@ -26,6 +26,12 @@ export type ReaderItem = {
   author: string;
 };
 
+export function readerByline(item: Pick<ReaderItem, "source" | "author">) {
+  const source = item.source.trim();
+  const author = item.author.trim();
+  return { source, author: source === author ? "" : author };
+}
+
 export type ReaderHighlight = {
   id: string;
   code: string;
