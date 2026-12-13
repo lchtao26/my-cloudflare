@@ -2,6 +2,7 @@ import type { ReaderDirectConfig } from "./ai.ts";
 import { queryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { categoryTab, readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderSearchResult, type ResolvedHighlight } from "./data.ts";
 import type { MarkdownNode } from "./explanation-markdown.ts";
+import { checkAbort, EXPLANATION_STREAM_TYPE, InvalidExplanationStream, readStreamLines, type ExplanationFrame } from "./explanation-stream.ts";
 
 const HIGHLIGHT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -167,7 +168,7 @@ function isAbort(error: unknown): boolean {
   return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
 }
 
-async function requestJson<T>(path: string, init?: RequestInit, fallback = "暂时无法读取，请稍后重试。"): Promise<T> {
+async function requestJson<T>(path: string, init?: RequestInit, fallback = "暂时无法读取，请稍后重试。", read?: (response: Response) => Promise<T>): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set("Accept", "application/json");
   let response: Response;
@@ -186,9 +187,9 @@ async function requestJson<T>(path: string, init?: RequestInit, fallback = "暂�
     throw new ReaderError(data?.error || fallback, response.status, data?.requiresPin);
   }
   try {
-    return await response.json();
+    return await (read ? read(response) : response.json());
   } catch (error) {
-    if (isAbort(error)) throw error;
+    if (error instanceof ReaderError || isAbort(error)) throw error;
     throw new ReaderError(fallback, response.status);
   }
 }
@@ -251,6 +252,35 @@ type ReaderActionResult = {
   id?: string;
 };
 
+type ReaderActionResponse = ReaderActionResult & { direct?: ReaderDirectConfig };
+
+async function readExplanationAction(response: Response, signal: AbortSignal | undefined, onText: (text: string) => void): Promise<ReaderActionResponse> {
+  let text = "";
+  const result = response.headers.get("content-type")?.toLowerCase().startsWith(EXPLANATION_STREAM_TYPE)
+    ? await readStreamLines(response, signal, line => {
+        if (!line) return;
+        const frame = JSON.parse(line) as ExplanationFrame<ReaderActionResult> | null;
+        if (frame?.type === "delta" && typeof frame.delta === "string") {
+          if (frame.delta) {
+            text += frame.delta;
+            onText(text);
+          }
+          return;
+        }
+        if (frame?.type === "result" && typeof frame.result?.explanation === "string") return frame.result;
+        if (frame?.type === "error" && typeof frame.error === "string" && Number.isInteger(frame.status)) throw new ReaderError(frame.error, frame.status);
+        throw new InvalidExplanationStream();
+      }).catch(error => {
+        if (error instanceof ReaderError || isAbort(error)) throw error;
+        throw new ReaderError("解释连接已中断，请重试。", 502);
+      })
+    : await response.json<ReaderActionResponse>();
+  checkAbort(signal);
+  if (!text && result.explanation) onText(result.explanation);
+  checkAbort(signal);
+  return result;
+}
+
 export class DirectConnectionError extends Error {}
 
 export type ReaderAction = {
@@ -259,7 +289,7 @@ export type ReaderAction = {
   viaProxy?: true;
 };
 
-export async function performAction(code: string, action: ReaderAction, pin?: string, signal?: AbortSignal, article?: ReaderArticle): Promise<ReaderActionResult> {
+export async function performAction(code: string, action: ReaderAction, pin?: string, signal?: AbortSignal, article?: ReaderArticle, onText?: (text: string) => void): Promise<ReaderActionResult> {
   const endpoint = action.type === "favorite" || action.type === "add-later" ? action.type : "highlight";
   const path = `/read/${endpoint}/${encodeURIComponent(code)}`;
   const options = { cache: "no-store" as const, signal };
@@ -271,19 +301,21 @@ export async function performAction(code: string, action: ReaderAction, pin?: st
     await requestJson(path, { ...options, method: "POST", body: new URLSearchParams({ csrf, action: "verify", pin: pin! }) }, "验证失败，请重试。");
   }
   const requestDirect = article && !action.viaProxy && action.type === "explain";
-  const { direct, ...result } = await requestJson<ReaderActionResult & { direct?: ReaderDirectConfig }>(
+  const onExplanation = action.type === "explain" ? onText : undefined;
+  const { direct, ...result } = await requestJson<ReaderActionResponse>(
     path,
     {
       ...options,
       method: "POST",
-      body: new URLSearchParams({ ...action.data, ...(requestDirect ? { direct: "1" } : {}), csrf, ...(pin && endpoint !== "highlight" ? { pin } : {}) }),
+      body: new URLSearchParams({ ...action.data, ...(requestDirect ? { direct: "1" } : {}), ...(onExplanation ? { stream: "1" } : {}), csrf, ...(pin && endpoint !== "highlight" ? { pin } : {}) }),
     },
     "操作失败，请稍后重试。",
+    onExplanation && (response => readExplanationAction(response, signal, onExplanation)),
   );
   if (!direct || !article) return result;
   const { runDirectAi, DirectError } = await import("./ai.ts");
   try {
-    return { ...result, ...(await runDirectAi(direct, article, action.data, signal)) };
+    return { ...result, ...(await runDirectAi(direct, article, action.data, signal, onExplanation)) };
   } catch (error) {
     if (error instanceof DirectError && error.status === 0 && direct.proxyAvailable) throw new DirectConnectionError("无法读取直连结果，可能受网络或跨域限制。重试可能重复计费。");
     if (isAbort(error) || error instanceof DirectError) throw error;

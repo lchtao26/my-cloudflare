@@ -1,4 +1,4 @@
-import { explainBody, explainParagraphContext, outputText, selectionRanges, type ReaderDirectConfig, type ResponsesResult } from "./reader/ai.ts";
+import { explainBody, explainParagraphContext, readExplanation, selectionRanges, type ReaderDirectConfig } from "./reader/ai.ts";
 import { captureException, logger } from "@sentry/core";
 import { generateRssFeed, type RssFeed } from "feedsmith";
 import { canonicalText, hashText, resolveAnchor } from "./reader/highlight-anchor.ts";
@@ -6,6 +6,7 @@ import { formatText } from "./format-text.ts";
 import { addInstapaper, instapaperFeed } from "./reader/instapaper.ts";
 import { favoriteRequest, isReadAuthorized, type FavoriteBindings } from "./reader/favorite.ts";
 import { explanationMarkdown, type MarkdownNode } from "./reader/explanation-markdown.ts";
+import { checkAbort, EXPLANATION_STREAM_TYPE, InvalidExplanationStream, type ExplanationFrame } from "./reader/explanation-stream.ts";
 import { EINK_STYLE } from "./reader/style.ts";
 import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderItem, type ReaderList, type ReaderParagraph, type ReaderSearchResult, type ResolvedHighlight, type UnlocatedHighlight } from "./reader/data.ts";
 import {
@@ -568,6 +569,77 @@ async function resolveHighlights(excerpt: Excerpt, rows: HighlightRow[]): Promis
 
 function highlightError(message: string, status: number): Response {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+}
+
+async function proxyExplanation(apiKey: string, body: ReturnType<typeof explainBody>, signal: AbortSignal, onDelta?: (delta: string) => void) {
+  const timeout = AbortSignal.timeout(60000);
+  const upstreamSignal = AbortSignal.any([signal, timeout]);
+  try {
+    checkAbort(signal);
+    const response = await fetch("https://api.302.ai/v1/responses", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify(onDelta ? { ...body, stream: true } : body),
+      signal: upstreamSignal,
+    });
+    if (!response.ok) {
+      const failure = (await response.json().catch(error => {
+        if (error instanceof Error && error.name === "TimeoutError") throw error;
+        return null;
+      })) as { error?: { type?: unknown; code?: unknown; err_code?: unknown } } | null;
+      checkAbort(upstreamSignal);
+      const metadata: Record<string, string | number | boolean> = { status: response.status };
+      for (const field of ["type", "code", "err_code"] as const) {
+        const value = failure?.error?.[field];
+        if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") metadata[field] = value;
+      }
+      const requestId = response.headers.get("request-id");
+      if (requestId) metadata.request_id = requestId;
+      logger.error("Explanation API request failed", metadata);
+      console.error("Explanation API request failed", metadata);
+      throw highlightError("解释服务暂不可用，请稍后再试。", 502);
+    }
+    return await readExplanation(response, upstreamSignal, onDelta);
+  } catch (error) {
+    if (!signal.aborted && (timeout.aborted || (error instanceof Error && error.name === "TimeoutError"))) throw highlightError("解释超时，请重试。", 504);
+    if (error instanceof InvalidExplanationStream || error instanceof SyntaxError) throw highlightError("未能生成完整解释，请稍后再试。", 502);
+    throw error;
+  }
+}
+
+function streamExplanation<T>(requestSignal: AbortSignal, run: (signal: AbortSignal, onDelta: (delta: string) => void) => Promise<T>): Response {
+  const canceled = new AbortController();
+  const signal = AbortSignal.any([requestSignal, canceled.signal]);
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (frame: ExplanationFrame<T>) => {
+        if (!signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(frame) + "\n"));
+      };
+      try {
+        const result = await run(signal, delta => send({ type: "delta", delta }));
+        send({ type: "result", result });
+      } catch (error) {
+        if (!signal.aborted) {
+          let message = "请求失败，请稍后再试。";
+          let status = 502;
+          if (error instanceof Response) {
+            status = error.status;
+            const body = await error.json<{ error?: string }>().catch(() => null);
+            if (typeof body?.error === "string" && body.error) message = body.error;
+          }
+          if (status >= 500) captureException(new Error(`Explanation operation returned ${status}`));
+          send({ type: "error", error: message, status });
+        }
+      } finally {
+        if (!canceled.signal.aborted) controller.close();
+      }
+    },
+    cancel() {
+      canceled.abort();
+    },
+  });
+  return new Response(stream, { headers: { "Content-Type": `${EXPLANATION_STREAM_TYPE}; charset=utf-8`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }
 
 async function fetchHighlightExcerpts(env: ConfiguredBindings, ids: number[]): Promise<Map<number, Excerpt>> {
@@ -1217,7 +1289,7 @@ const worker = {
         request,
         env,
         code,
-        async (_desired, data) => {
+        async (desired, data) => {
           const action = data.get("action") || "";
           if (action === "verify") return { verified: true };
           if (action === "delete") {
@@ -1276,46 +1348,19 @@ const worker = {
             return { highlight, highlights: [highlight] };
           }
           if (explaining) {
-            if (!env.AI302_API_KEY && !direct) throw highlightError("解释服务未配置，请设置 AI302_API_KEY。", 503);
+            const apiKey = env.AI302_API_KEY;
+            if (!apiKey && !direct) throw highlightError("解释服务未配置，请设置 AI302_API_KEY。", 503);
+            checkAbort(request.signal);
             const highlights = data.get("save") === "1" ? await saveHighlights(db, id, excerpt.id, field, text, ranges, () => purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG])) : undefined;
-            if (direct) return { direct, ...(highlights ? { highlights } : {}) };
+            const saved = highlights ? { highlights } : {};
+            if (direct) return { direct, ...saved };
             const contextMode = data.get("context") === "paragraph" ? "paragraph" : data.get("context") === "around" ? "around" : "";
             const context = contextMode ? explainContext(excerpt, field, ranges, contextMode) : "";
-            const timeout = AbortSignal.timeout(60000);
-            let result: ResponsesResult;
-            try {
-              const response = await fetch("https://api.302.ai/v1/responses", {
-                method: "POST",
-                headers: { Authorization: `Bearer ${env.AI302_API_KEY}`, "Content-Type": "application/json" },
-                body: JSON.stringify(explainBody(excerpt.title, context, ranges.map(range => range.quote).join("\n"))),
-                signal: AbortSignal.any([request.signal, timeout]),
-              });
-              if (!response.ok) {
-                const failure = (await response.json().catch(error => {
-                  if (error instanceof Error && error.name === "TimeoutError") throw error;
-                  return null;
-                })) as { error?: { type?: unknown; code?: unknown; err_code?: unknown } } | null;
-                if (!request.signal.aborted && timeout.aborted) throw highlightError("解释超时，请重试。", 504);
-                const metadata: Record<string, string | number | boolean> = { status: response.status };
-                for (const field of ["type", "code", "err_code"] as const) {
-                  const value = failure?.error?.[field];
-                  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") metadata[field] = value;
-                }
-                const requestId = response.headers.get("request-id");
-                if (requestId) metadata.request_id = requestId;
-                logger.error("Explanation API request failed", metadata);
-                console.error("Explanation API request failed", metadata);
-                throw highlightError("解释服务暂不可用，请稍后再试。", 502);
-              }
-              result = (await response.json()) as ResponsesResult;
-            } catch (error) {
-              if (error instanceof Response) throw error;
-              if (!request.signal.aborted && (timeout.aborted || (error instanceof Error && error.name === "TimeoutError"))) throw highlightError("解释超时，请重试。", 504);
-              throw error;
+            const body = explainBody(excerpt.title, context, ranges.map(range => range.quote).join("\n"));
+            if (data.get("stream") === "1" && request.headers.get("Accept")?.includes("application/json")) {
+              return streamExplanation(request.signal, async (signal, onDelta) => ({ ok: true, favorite: desired, ...(await proxyExplanation(apiKey!, body, signal, onDelta)), ...saved }));
             }
-            const explanation = outputText(result);
-            if (!explanation || result.status === "incomplete") throw highlightError("未能生成完整解释，请稍后再试。", 502);
-            return { explanation, markdown: explanationMarkdown(explanation), ...(highlights ? { highlights } : {}) };
+            return { ...(await proxyExplanation(apiKey!, body, request.signal)), ...saved };
           }
           const highlights = await saveHighlights(db, id, excerpt.id, field, text, ranges, () => purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG]));
           return data.get("ranges") === null ? { highlight: highlights[0], highlights } : { highlights };

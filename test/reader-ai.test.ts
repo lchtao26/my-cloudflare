@@ -27,6 +27,7 @@ const article: ReaderArticle = {
 const config: ReaderDirectConfig = { kind: "ai302", proxyAvailable: true, origin: "https://api.302ai.cn", apiKey: "dedicated-key" };
 const data = { action: "explain", field: "translation", start: "0", end: "4", quote: "选中文本" };
 const output = (text: string) => Response.json({ output: [{ type: "message", content: [{ type: "output_text", text }] }] });
+const event = (type: string, fields: object = {}) => `data: ${JSON.stringify({ type, ...fields })}\r\n\r\n`;
 
 test("direct explanation uses an allowlisted origin, safe Markdown, and privacy request options", async t => {
   let count = 0;
@@ -40,6 +41,7 @@ test("direct explanation uses an allowlisted origin, safe Markdown, and privacy 
     assert.equal((init?.headers as Record<string, string>).Authorization, "Bearer dedicated-key");
     const body = JSON.parse(init?.body as string);
     assert.equal(body.store, false);
+    assert.equal(body.stream, undefined);
     assert.match(body.input, /文章标题：译文标题/);
     return output("<script>alert(1)</script> **解释**");
   });
@@ -171,4 +173,85 @@ test("a blocked response offers an explicit proxy retry without automatic replay
   const result = await performAction("abcdef", { ...action, viaProxy: true }, undefined, undefined, article);
   assert.equal(result.explanation, "代理解释");
   assert.deepEqual([direct, proxy], [1, 1]);
+});
+
+test("direct explanation reports cumulative text before completion with split UTF-8 SSE", { timeout: 3000 }, async t => {
+  const encoder = new TextEncoder();
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      upstream = controller;
+    },
+  });
+  t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    assert.equal(JSON.parse(String(init?.body)).stream, true);
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+  });
+  const chunks: string[] = [];
+  let report!: () => void;
+  const first = new Promise<void>(resolve => {
+    report = resolve;
+  });
+  const pending = runDirectAi(config, article, data, undefined, text => {
+    chunks.push(text);
+    report();
+  });
+  const prefix = encoder.encode('data: {"type":"response.output_text.delta",\n');
+  const rest = encoder.encode('data: "delta":"解释😀"}\r\n\r\n');
+  upstream.enqueue(prefix);
+  upstream.enqueue(rest.subarray(0, 17));
+  upstream.enqueue(rest.subarray(17, rest.length - 1));
+  upstream.enqueue(rest.subarray(rest.length - 1));
+  await first;
+  assert.deepEqual(chunks, ["解释😀"]);
+  upstream.enqueue(encoder.encode(event("response.reasoning_text.delta", { delta: "private reasoning" })));
+  upstream.enqueue(encoder.encode(event("response.output_text.delta", { delta: "结束" })));
+  upstream.enqueue(encoder.encode(event("response.completed", { response: await output("解释😀结束").json() })));
+  const result = await pending;
+  assert.deepEqual(chunks, ["解释😀", "解释😀结束"]);
+  assert.equal(result.explanation, "解释😀结束");
+  assert.ok(result.markdown.length);
+});
+
+test("direct streamed explanations cancel pending body reads on dismissal or timeout", { timeout: 3000 }, async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let cancelled = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(event("response.output_text.delta", { delta: "开头" })));
+      },
+      cancel() {
+        cancelled++;
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+  });
+  for (const timeout of [false, true]) {
+    const controller = new AbortController();
+    const pending = runDirectAi(config, article, data, controller.signal, () => {
+      if (timeout) t.mock.timers.tick(60000);
+      else controller.abort();
+    });
+    if (timeout) await assert.rejects(pending, error => error instanceof DirectError && error.status === 504);
+    else await assert.rejects(pending, { name: "AbortError" });
+  }
+  assert.equal(cancelled, 2);
+});
+
+test("direct streaming accepts JSON fallback and rejects unfinished or malformed SSE without retry", async t => {
+  let body: string | Uint8Array<ArrayBuffer> = "";
+  const fetch = t.mock.method(globalThis, "fetch", async () => (body ? new Response(body, { headers: { "content-type": "text/event-stream" } }) : output("最终解释")));
+  const chunks: string[] = [];
+  const result = await runDirectAi(config, article, data, undefined, text => chunks.push(text));
+  assert.equal(result.explanation, "最终解释");
+  assert.deepEqual(chunks, ["最终解释"]);
+  for (const failure of [event("response.incomplete"), event("response.failed"), event("error"), 'data: {"type":false}\n\n', "data: invalid\n\n", "data: [DONE]\n\n", event("response.output_text.delta", { delta: "开头" }), Uint8Array.of(0xf0)]) {
+    body = failure;
+    await assert.rejects(
+      runDirectAi(config, article, data, undefined, () => {}),
+      error => error instanceof DirectError && error.status === 502,
+    );
+  }
+  assert.equal(fetch.mock.callCount(), 9);
 });

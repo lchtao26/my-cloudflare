@@ -1,16 +1,17 @@
 import type { ReaderArticle, ReaderParagraph } from "./data.ts";
 import { canonicalText } from "./highlight-anchor.ts";
 import { explanationMarkdown } from "./explanation-markdown.ts";
+import { checkAbort, InvalidExplanationStream, readStreamLines } from "./explanation-stream.ts";
 
 export type ReaderDirectConfig = { kind: "ai302"; apiKey: string; proxyAvailable: boolean; origin: "https://api.302ai.cn" | "https://api.302.ai" };
 type Range = { start: number; end: number; quote: string };
-export type ResponsesResult = { status?: string; output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> };
+type ResponsesResult = { status?: string; output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> };
 
 export function explainBody(title: string, context: string, quote: string) {
   return { model: "gpt-6-luna", store: false, reasoning: { effort: "low" }, max_output_tokens: 1500, input: `文章标题：${title}${context ? `\n上下文：\n${context}` : ""}\n\n解释一下：${quote}` };
 }
 
-export function outputText(result: ResponsesResult | null): string {
+function outputText(result: ResponsesResult | null): string {
   if (!Array.isArray(result?.output)) return "";
   return result.output
     .flatMap(item => (item?.type === "message" && Array.isArray(item.content) ? item.content : []))
@@ -18,6 +19,40 @@ export function outputText(result: ResponsesResult | null): string {
     .map(part => part.text)
     .join("\n")
     .trim();
+}
+
+export async function readExplanation(response: Response, signal?: AbortSignal, onDelta?: (delta: string) => void) {
+  let result: ResponsesResult | null;
+  if (onDelta && response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) {
+    let data: string[] = [];
+    result = await readStreamLines(response, signal, line => {
+      if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      if (line !== "" || data.length === 0) return;
+      const payload = data.join("\n");
+      data = [];
+      if (payload === "[DONE]") throw new InvalidExplanationStream();
+      const event = JSON.parse(payload) as { type?: string; delta?: string; response?: ResponsesResult } | null;
+      if (typeof event?.type !== "string") throw new InvalidExplanationStream();
+      switch (event.type) {
+        case "response.output_text.delta":
+          if (typeof event.delta !== "string") throw new InvalidExplanationStream();
+          if (event.delta) onDelta(event.delta);
+          break;
+        case "response.completed":
+          return event.response ?? null;
+        case "response.failed":
+        case "response.incomplete":
+        case "error":
+          throw new InvalidExplanationStream();
+      }
+    });
+  } else {
+    result = (await response.json()) as ResponsesResult | null;
+  }
+  checkAbort(signal);
+  const explanation = outputText(result);
+  if (!explanation || (result?.status !== undefined && result.status !== "completed")) throw new InvalidExplanationStream();
+  return { explanation, markdown: explanationMarkdown(explanation) };
 }
 
 export class DirectError extends Error {
@@ -28,11 +63,7 @@ export class DirectError extends Error {
   }
 }
 
-function checkAbort(signal?: AbortSignal) {
-  if (signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError");
-}
-
-async function directJson(config: ReaderDirectConfig, body: ReturnType<typeof explainBody>, signal?: AbortSignal): Promise<ResponsesResult> {
+async function directExplanation(config: ReaderDirectConfig, body: ReturnType<typeof explainBody>, signal?: AbortSignal, onText?: (text: string) => void) {
   if (config.kind !== "ai302" || (config.origin !== "https://api.302ai.cn" && config.origin !== "https://api.302.ai") || !config.apiKey) throw new DirectError("AI 直连配置无效。", 503);
   checkAbort(signal);
   const controller = new AbortController();
@@ -47,7 +78,7 @@ async function directJson(config: ReaderDirectConfig, body: ReturnType<typeof ex
     const response = await fetch(config.origin + "/v1/responses", {
       method: "POST",
       headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(onText ? { ...body, stream: true } : body),
       signal: controller.signal,
       credentials: "omit",
       redirect: "error",
@@ -56,13 +87,25 @@ async function directJson(config: ReaderDirectConfig, body: ReturnType<typeof ex
     });
     checkAbort(signal);
     if (!response.ok) throw new DirectError(response.status === 401 ? "AI 直连凭证无效，请联系管理员。" : "AI 服务暂不可用，请稍后再试。", response.status);
-    const result = (await response.json()) as ResponsesResult;
+    let text = "";
+    const result = await readExplanation(
+      response,
+      controller.signal,
+      onText &&
+        (delta => {
+          text += delta;
+          onText(text);
+        }),
+    );
+    checkAbort(signal);
+    if (onText && !text) onText(result.explanation);
     checkAbort(signal);
     return result;
   } catch (error) {
     checkAbort(signal);
     if (timedOut) throw new DirectError("AI 请求超时，请重试。", 504);
     if (error instanceof DirectError) throw error;
+    if (error instanceof InvalidExplanationStream) throw new DirectError("未能生成完整解释，请稍后再试。", 502);
     if (error instanceof SyntaxError) throw new DirectError("AI 服务返回的数据无效，请稍后重试。", 502);
     throw new DirectError("无法直连 AI，请检查网络或浏览器的跨域访问限制后重试。");
   } finally {
@@ -111,7 +154,7 @@ export function explainParagraphContext(source: ReaderParagraph[], start: number
     .join("\n\n");
 }
 
-export async function runDirectAi(config: ReaderDirectConfig, article: ReaderArticle, data: Record<string, string>, signal?: AbortSignal) {
+export async function runDirectAi(config: ReaderDirectConfig, article: ReaderArticle, data: Record<string, string>, signal?: AbortSignal, onText?: (text: string) => void) {
   if (data.action !== "explain") throw new DirectError("操作无效。", 400);
   const paragraphs = data.field === article.field ? article.body : data.field === "original" ? article.original : data.field === "terms" ? article.terms : [];
   const ranges = selectionRanges(new URLSearchParams(data));
@@ -120,8 +163,5 @@ export async function runDirectAi(config: ReaderDirectConfig, article: ReaderArt
   const start = ranges[0]!.start;
   const selectedQuote = ranges.map(range => range.quote).join("\n");
   const context = explainParagraphContext(paragraphs, start, data.context || "");
-  const result = await directJson(config, explainBody(article.item.title, context, selectedQuote), signal);
-  const explanation = outputText(result);
-  if (!explanation || result.status === "incomplete") throw new DirectError("未能生成完整解释，请稍后再试。", 502);
-  return { explanation, markdown: explanationMarkdown(explanation) };
+  return directExplanation(config, explainBody(article.item.title, context, selectedQuote), signal, onText);
 }

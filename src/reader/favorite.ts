@@ -127,7 +127,7 @@ async function readForm(request: Request, maxBytes = 4096): Promise<URLSearchPar
   return new URLSearchParams(new TextDecoder().decode(bytes));
 }
 
-export async function favoriteRequest(request: Request, env: FavoriteBindings, code: string, favorite: (desired: boolean, data: URLSearchParams) => Promise<boolean | Record<string, unknown>>, render: DocumentRenderer, options: { maxBytes?: number; errorMessage?: string } = {}): Promise<Response> {
+export async function favoriteRequest(request: Request, env: FavoriteBindings, code: string, favorite: (desired: boolean, data: URLSearchParams) => Promise<boolean | Record<string, unknown> | Response>, render: DocumentRenderer, options: { maxBytes?: number; errorMessage?: string } = {}): Promise<Response> {
   const url = new URL(request.url);
   const params = new URLSearchParams();
   const page = url.searchParams.get("page");
@@ -192,7 +192,12 @@ export async function favoriteRequest(request: Request, env: FavoriteBindings, c
     const expiry = String(Math.floor(Date.now() / 1000) + SESSION_SECONDS);
     const session = `${expiry}.${hex(await sign(key, `session:${expiry}:${env.FAVORITE_PIN}`))}`;
     const names = cookieNames(request);
-    return reply(`<h1>${desired ? "已收藏" : "已取消收藏"}</h1>${backLink(code, returnQuery)}`, 200, [`${names.session}=${session}; Path=/; Max-Age=${SESSION_SECONDS}${names.secure}; HttpOnly; SameSite=Strict`], "", { ok: true, favorite: desired, ...(typeof result === "object" ? result : {}) });
+    const sessionCookie = `${names.session}=${session}; Path=/; Max-Age=${SESSION_SECONDS}${names.secure}; HttpOnly; SameSite=Strict`;
+    if (result instanceof Response) {
+      result.headers.append("Set-Cookie", sessionCookie);
+      return result;
+    }
+    return reply(`<h1>${desired ? "已收藏" : "已取消收藏"}</h1>${backLink(code, returnQuery)}`, 200, [sessionCookie], "", { ok: true, favorite: desired, ...(typeof result === "object" ? result : {}) });
   } catch (error) {
     if (request.signal.aborted) return new Response(null, { status: 499 });
     if (error instanceof Response) {

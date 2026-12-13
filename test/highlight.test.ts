@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import worker, { shareCode } from "../src/index.ts";
 import type { ReaderArticle, ReaderList, ResolvedHighlight } from "../src/reader/data.ts";
 import { renderMarkdown } from "../src/reader/markdown-elements.ts";
-import { articleQuery, listKey, ReaderError, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader, updateArticleCache, validateArticleSearch } from "../src/reader/queries.ts";
+import { articleQuery, listKey, performAction, ReaderError, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader, updateArticleCache, validateArticleSearch } from "../src/reader/queries.ts";
 
 const origin = "https://example.com",
   code = shareCode(42),
@@ -1273,4 +1273,140 @@ test("reader direct credentials require explicit authenticated JSON POST and pre
   const legacy = await post({});
   assert.equal(legacy.status, 200);
   assert.equal(paidCalls, 3, "missing dedicated key, reused key and legacy callers retain the proxy");
+});
+
+test("proxy explanation delivers text before completion and returns saved highlights", { timeout: 3000 }, async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "private-key" };
+  const { csrf, cookie } = await highlightSession(env);
+  const encoder = new TextEncoder();
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  let streamed: Response | undefined;
+  let calls = 0;
+  const send = (type: string, fields: object) => upstream.enqueue(encoder.encode(`data: ${JSON.stringify({ type, ...fields })}\n\n`));
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (input === `/read/highlight/${code}`) {
+      const headers = new Headers(init?.headers);
+      headers.set("Origin", origin);
+      headers.set("Cookie", cookie);
+      const response = await worker.fetch(new Request(url, { ...init, headers }), env);
+      if (init?.method === "POST") {
+        assert.equal((init.body as URLSearchParams).get("csrf"), csrf);
+        assert.equal((init.body as URLSearchParams).get("stream"), "1");
+        streamed = response;
+      }
+      return response;
+    }
+    if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
+    assert.equal(input, "https://api.302.ai/v1/responses");
+    assert.equal(JSON.parse(String(init?.body)).stream, true);
+    if (++calls === 2) return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "最终说明" }] }] });
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        upstream = controller;
+        send("response.reasoning_text.delta", { delta: "private reasoning" });
+        send("response.output_text.delta", { delta: "说明" });
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+  });
+  const chunks: string[] = [];
+  let report!: () => void;
+  const first = new Promise<void>(resolve => {
+    report = resolve;
+  });
+  const action = { type: "explain", viaProxy: true, data: { action: "explain", field: "translation", start: "5", end: "7", quote: "重复", save: "1" } } as const;
+  const pending = performAction(code, action, undefined, undefined, undefined, text => {
+    chunks.push(text);
+    report();
+  });
+  await first;
+  assert.deepEqual(chunks, ["说明"]);
+  assert.match(streamed?.headers.get("content-type") || "", /^application\/x-ndjson/);
+  assert.match(streamed?.headers.get("set-cookie") || "", /__Host-read-session=/);
+  assert.equal(streamed?.headers.get("cache-control"), "no-store");
+  send("response.output_text.delta", { delta: "完毕" });
+  send("response.completed", { response: { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "说明完毕" }] }] } });
+  const result = await pending;
+  assert.deepEqual(chunks, ["说明", "说明完毕"]);
+  assert.equal(result.explanation, "说明完毕");
+  assert.ok(result.markdown?.length);
+  assert.equal(result.highlights?.length, 1);
+  assert.equal((sql.prepare("SELECT id FROM highlights").get() as { id: string }).id, result.highlights?.[0]?.id);
+  assert.ok(!JSON.stringify(result).includes("private"));
+  const fallback: string[] = [];
+  const fallbackResult = await performAction(code, { ...action, data: { ...action.data, save: "0" } }, undefined, undefined, undefined, text => fallback.push(text));
+  assert.deepEqual(fallback, ["最终说明"]);
+  assert.equal(fallbackResult.explanation, "最终说明");
+  assert.equal(calls, 2);
+  assert.equal((sql.prepare("SELECT count(*) AS n FROM highlights").get() as { n: number }).n, 1);
+});
+
+test("proxy explanation authorizes streaming and safely handles upstream failure, timeout and downstream cancellation", { timeout: 3000 }, async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "private-key" };
+  const { csrf, cookie } = await highlightSession(env);
+  const encoder = new TextEncoder();
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  let upstreamSignal: AbortSignal | null | undefined;
+  let cancelled = 0;
+  let timer!: AbortController;
+  let calls = 0;
+  const send = (payload: string) => upstream.enqueue(encoder.encode(`data: ${payload}\n\n`));
+  t.mock.method(AbortSignal, "timeout", (milliseconds: number) => {
+    assert.equal(milliseconds, 60000);
+    timer = new AbortController();
+    return timer.signal;
+  });
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
+    assert.equal(input, "https://api.302.ai/v1/responses");
+    calls++;
+    upstreamSignal = init?.signal;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        upstream = controller;
+        send('{"type":"response.output_text.delta","delta":"说明"}');
+      },
+      cancel() {
+        cancelled++;
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+  });
+  const post = (changes: Record<string, string> = {}, headers: Record<string, string> = {}) =>
+    worker.fetch(
+      new Request(url, {
+        method: "POST",
+        headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", ...headers },
+        body: new URLSearchParams({ csrf, stream: "1", action: "explain", field: "translation", start: "5", end: "7", quote: "重复", ...changes }),
+      }),
+      env,
+    );
+  assert.equal((await post({}, { Origin: "https://wrong.example" })).status, 403);
+  assert.equal((await post({ csrf: "0".repeat(64) })).status, 403);
+  assert.equal((await post({}, { Cookie: cookie.split("; ")[0]! })).status, 401);
+  assert.equal(calls, 0);
+  const decoder = new TextDecoder();
+  for (const failure of ["malformed", "incomplete", "timeout", "cancel"] as const) {
+    const response = await post();
+    const body = response.body!.getReader();
+    const first = await body.read();
+    assert.deepEqual(JSON.parse(decoder.decode(first.value)), { type: "delta", delta: "说明" });
+    if (failure === "cancel") {
+      await body.cancel();
+      assert.equal(upstreamSignal?.aborted, true);
+      continue;
+    }
+    if (failure === "timeout") timer.abort();
+    else if (failure === "incomplete") send('{"type":"response.incomplete","error":{"message":"private-key"}}');
+    else send("malformed private-key");
+    const next = await body.read();
+    assert.deepEqual(JSON.parse(decoder.decode(next.value)), failure === "timeout" ? { type: "error", error: "解释超时，请重试。", status: 504 } : { type: "error", error: "未能生成完整解释，请稍后再试。", status: 502 });
+    assert.equal((await body.read()).done, true);
+  }
+  assert.equal(cancelled, 4);
+  assert.equal(calls, 4);
 });
