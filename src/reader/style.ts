@@ -192,6 +192,7 @@ export const EINK_STYLE = [
   ".reader-toast{position:fixed;z-index:4;bottom:24px;bottom:calc(24px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);padding:7px 16px;border:1px solid currentColor;border-radius:20px;color:var(--article-ink);background:var(--article-paper);font:14px/1.5 sans-serif;white-space:nowrap;pointer-events:none}.reader-toast:not([data-visible]){display:none}.article-dock-wrap~.reader-toast,.reader-surface.has-toast .reading-actions~.reader-toast{bottom:86px;bottom:calc(86px + env(safe-area-inset-bottom,0px))}",
 
   "mark.hl{background:none;color:inherit;border-bottom:2px solid #000}",
+  ".excerpt-body[data-hold] mark.hl{padding-top:0.25em;cursor:pointer}",
 
   ZEN_STYLE,
 

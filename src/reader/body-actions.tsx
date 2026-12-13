@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent } from "react";
 import type { ParagraphSelection } from "./body.tsx";
-import { matchingHighlight } from "./chrome.ts";
+import { matchingHighlight, type HighlightToolsAnchor } from "./chrome.ts";
 import type { ResolvedHighlight } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoice, resolveLineSentences, resolveParagraphLines, returnToParentChoice, toggleCharChoice, toggleLineChoice, toggleSentenceChoice, type ChooserState, type ChooserSubmit } from "./paragraph-lines.ts";
@@ -32,6 +32,87 @@ const copyIcon = (
     <path d="M5 15H4.8A1.8 1.8 0 0 1 3 13.2V4.8A1.8 1.8 0 0 1 4.8 3h8.4A1.8 1.8 0 0 1 15 4.8V5" />
   </svg>
 );
+
+function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled: boolean; onAction: (type: "explain" | "highlight" | "copy") => void }) {
+  return (
+    <>
+      <button id="body-explain" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("explain")}>
+        {explainIcon}
+        解释
+      </button>
+      <button id={marked ? "body-unhighlight" : "body-highlight"} type="button" aria-disabled={disabled || undefined} onClick={() => onAction("highlight")}>
+        {highlightIcon(marked)}
+        {marked ? "取消划线" : "划线"}
+      </button>
+      <button id="body-copy" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("copy")}>
+        {copyIcon}
+        复制
+      </button>
+    </>
+  );
+}
+
+type HighlightToolsProps = {
+  anchor: HighlightToolsAnchor;
+  pending: boolean;
+  act: (type: "explain" | "delete" | "copy") => void;
+  dismiss: () => void;
+};
+
+export function HighlightTools({ anchor, pending, act, dismiss }: HighlightToolsProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const toolbar = ref.current;
+    const surface = toolbar?.closest(".reader-article");
+    if (!toolbar || !surface || !anchor.element.isConnected) {
+      dismiss();
+      return;
+    }
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop ?? 0;
+    const bottom = top + (viewport?.height ?? window.innerHeight);
+    const min = Math.max(top, surface.querySelector(".progress-sync")?.getBoundingClientRect().bottom ?? 0) + 8;
+    const max = Math.min(bottom, surface.querySelector(".article-dock-wrap")?.getBoundingClientRect().top ?? bottom) - toolbar.offsetHeight - 8;
+    const rect = anchor.element.getBoundingClientRect();
+    const below = rect.bottom + 10;
+    const above = rect.top - toolbar.offsetHeight - 10;
+    const line = Array.from(anchor.element.getClientRects()).find(bounds => bounds.top <= anchor.y && anchor.y <= bounds.bottom);
+    const belowLine = (line?.bottom ?? anchor.y) + 10;
+    const aboveLine = (line?.top ?? anchor.y) - toolbar.offsetHeight - 10;
+    const position = below <= max ? below : above >= min ? above : belowLine <= max ? belowLine : aboveLine;
+    toolbar.style.top = Math.max(min, Math.min(position, max)) + "px";
+    toolbar.style.left = (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth) / 2 + "px";
+
+    const outside = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Element && !toolbar.contains(target) && (!target.closest("mark[data-hl]") || target.closest("a"))) dismiss();
+    };
+    document.addEventListener("click", outside, true);
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    viewport?.addEventListener("resize", dismiss);
+    viewport?.addEventListener("scroll", dismiss);
+    return () => {
+      document.removeEventListener("click", outside, true);
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+      viewport?.removeEventListener("resize", dismiss);
+      viewport?.removeEventListener("scroll", dismiss);
+    };
+  }, [anchor, dismiss]);
+
+  return (
+    <div ref={ref} id="body-actions-buttons" className="highlight-tools" role="toolbar" aria-label="划线操作">
+      <TextActions
+        marked
+        disabled={pending}
+        onAction={type => {
+          if (!pending) act(type === "highlight" ? "delete" : type);
+        }}
+      />
+    </div>
+  );
+}
 
 function previewLabel(kind: ChooserState["kind"]) {
   if (kind === "lines") return "选择行";
@@ -256,20 +337,7 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
                 更新划线
               </button>
             ) : (
-              <>
-                <button id="body-explain" type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("explain")}>
-                  {explainIcon}
-                  解释
-                </button>
-                <button id={mark ? "body-unhighlight" : "body-highlight"} type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("highlight")}>
-                  {highlightIcon(Boolean(mark))}
-                  {mark ? "取消划线" : "划线"}
-                </button>
-                <button id="body-copy" type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("copy")}>
-                  {copyIcon}
-                  复制
-                </button>
-              </>
+              <TextActions marked={Boolean(mark)} disabled={disabled} onAction={runSubmit} />
             )}
           </div>
           {parent && (

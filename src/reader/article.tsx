@@ -4,8 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import { createExplanation, ExplanationDialog, type ExplanationAction } from "./explanation-dialog.tsx";
 import { type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
-import { ParagraphChooser, type ParagraphAction } from "./body-actions.tsx";
-import { clearParagraph, clickSurfaceChrome, closeChrome, holdParagraphChrome, type ReadingChrome } from "./chrome.ts";
+import { HighlightTools, ParagraphChooser, type ParagraphAction } from "./body-actions.tsx";
+import { clearSelection, clickHighlightChrome, clickSurfaceChrome, closeChrome, escapeChrome, highlightTarget, holdParagraphChrome, type ReadingChrome } from "./chrome.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { PinForm } from "./pin-dialog.tsx";
 import { RelatedDialog } from "./related-dialog.tsx";
@@ -65,9 +65,10 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const [relatedOpen, setRelatedOpen] = useState(false);
   const [relocateDeleteOpen, setRelocateDeleteOpen] = useState(false);
   const [chrome, setChrome] = useState<ReadingChrome>({ dockVisible: true, selection: null });
+  const dismissSelection = useCallback(() => setChrome(clearSelection), []);
   const { progress, syncError, remoteProgress, syncToRemote, dismissRemote, gutter, mainRef } = useReaderScroll(actions ? item.code : undefined, true, Boolean(hash), signedIn, () => {
     if (!chrome.dockVisible && !chrome.selection) return false;
-    setChrome(closeChrome());
+    setChrome(escapeChrome);
     return true;
   });
   const highlights = actions?.highlights ?? [];
@@ -100,7 +101,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   }
 
   function exitRelocate(targetHash?: string) {
-    setChrome(clearParagraph);
+    dismissSelection();
     setRelocateDeleteOpen(false);
     void navigate({
       to: "/r/$code",
@@ -238,15 +239,28 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     setToast({ message: copied ? "已复制" : "复制失败，请检查剪贴板权限" });
   }
 
+  function deleteHighlight(id: string) {
+    run({ type: "delete", data: { action: "delete", id } });
+  }
+
+  function highlightAction(type: "copy" | "explain" | "delete") {
+    if (!highlight || mutation.isPending) return;
+    dismissSelection();
+    const { id, field, range } = highlight;
+    if (type === "copy") void copySelection(range.quote);
+    else if (type === "delete") deleteHighlight(id);
+    else run({ type, quote: range.quote, data: { action: type, field, ranges: JSON.stringify([range]), context: "paragraph" } });
+  }
+
   function paragraphAction(action: ParagraphAction) {
-    if (!chrome.selection || mutation.isPending) return;
+    if (!selected || mutation.isPending) return;
     const { type } = action;
     if (type === "delete") {
-      setChrome(clearParagraph);
-      run({ type, data: { action: type, id: action.id } });
+      dismissSelection();
+      deleteHighlight(action.id);
       return;
     }
-    const { field, paragraph } = chrome.selection;
+    const { field, paragraph } = selected;
     const { start, end, quote } = paragraph;
     const { submit } = action;
     const ranges = submit.kind === "paragraph" ? [{ start, end, quote }] : submit.ranges;
@@ -271,10 +285,10 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     const target: ReaderAction["data"] = submit.kind === "paragraph" ? { field, start: String(start), end: String(end), quote } : { field, ranges: JSON.stringify(ranges) };
     if (type === "relocate") {
       if (!relocating || ranges.length !== 1) return;
-      setChrome(clearParagraph);
+      dismissSelection();
       run({ type, data: { ...target, action: type, id: relocating.id } });
     } else {
-      setChrome(clearParagraph);
+      dismissSelection();
       run({ type, data: target });
     }
   }
@@ -283,7 +297,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     if (!actions) return;
     function keys(event: KeyboardEvent) {
       if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
-      if (event.key === "Escape") setChrome(closeChrome());
+      if (event.key === "Escape") setChrome(escapeChrome);
       if (["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(event.key)) scrollIntent.current = true;
     }
     document.addEventListener("keydown", keys);
@@ -309,7 +323,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       const current = Array.from(main.querySelectorAll<HTMLElement>("article > .excerpt-body:not(#terms-body) > [data-source-index]")).find(row => row.getBoundingClientRect().bottom > top);
       if (current) pendingPosition.current = { index: Number(current.dataset.sourceIndex), top: current.getBoundingClientRect().top };
     }
-    setChrome(clearParagraph);
+    dismissSelection();
     setView(next);
   }
 
@@ -332,11 +346,21 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     const target = event.target;
     if (!(target instanceof Element) || target.closest("a,button,img") || window.getSelection()?.toString()) return;
     event.stopPropagation();
+    const element = canTapHighlight && target.closest<HTMLElement>("mark[data-hl]");
+    if (element && element.dataset.hl) {
+      const id = element.dataset.hl;
+      const anchor = { element, y: event.clientY };
+      setChrome(current => clickHighlightChrome(current, id, anchor));
+      return;
+    }
     setChrome(clickSurfaceChrome);
   }
 
   const canHold = Boolean(actions?.highlightsEnabled && login.isSuccess);
-  const selected = canHold ? chrome.selection : null;
+  const canTapHighlight = canHold && signedIn && !relocating;
+  const selected = canHold && chrome.selection?.kind === "paragraph" ? chrome.selection : null;
+  const tapped = canTapHighlight && chrome.selection?.kind === "highlight" ? chrome.selection : null;
+  const highlight = tapped && highlightTarget(data, tapped.id);
   const chooserOpen = Boolean(selected && signedIn);
   const bodyProps = { highlights, holdParagraph: canHold ? holdParagraph : undefined };
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
@@ -451,6 +475,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           )}
         </article>
       </main>
+      {tapped && highlight && <HighlightTools anchor={tapped.anchor} pending={mutation.isPending} act={highlightAction} dismiss={dismissSelection} />}
       {selected &&
         (signedIn ? (
           <ParagraphChooser
@@ -461,7 +486,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
             pending={mutation.isPending}
             dismiss={() => {
               setToast(null);
-              setChrome(clearParagraph);
+              dismissSelection();
             }}
             act={paragraphAction}
           />
@@ -523,7 +548,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
               disabled={mutation.isPending}
               onClick={() => {
                 setRelocateDeleteOpen(false);
-                run({ type: "delete", data: { action: "delete", id: relocating.id } });
+                deleteHighlight(relocating.id);
               }}
             >
               确认删除

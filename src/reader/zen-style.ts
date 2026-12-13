@@ -249,19 +249,32 @@ export const ZEN_STYLE = `
   pointer-events: none;
 }
 #zen-dialog #body-actions-buttons {
-  display: flex;
   flex: 1 1 0;
+  margin-right: 12px;
+}
+.highlight-tools {
+  --zen-ink: var(--article-ink);
+  --zen-paper: var(--article-paper);
+  position: fixed;
+  z-index: 3;
+  transform: translateX(-50%);
+  width: 264px;
+  max-width: calc(100% - 24px);
+  box-shadow: 0 0 0 2px var(--article-paper);
+}
+#body-actions-buttons {
+  display: flex;
   align-items: center;
   min-width: 0;
   height: 52px;
-  margin-right: 12px;
   padding: 4px;
   border-radius: 26px;
   background: var(--zen-ink);
   color: var(--zen-paper);
   pointer-events: auto;
 }
-#zen-dialog #zen-tools button {
+#zen-tools button,
+.highlight-tools button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -273,7 +286,7 @@ export const ZEN_STYLE = `
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-#zen-dialog #body-actions-buttons button {
+#body-actions-buttons button {
   flex: 1 1 0;
   min-width: 44px;
   height: 44px;
@@ -283,24 +296,24 @@ export const ZEN_STYLE = `
   background: transparent;
   color: inherit;
 }
-#zen-dialog #body-actions-buttons button + button { margin-left: 4px; }
-#zen-dialog #body-actions-buttons #body-highlight,
-#zen-dialog #body-actions-buttons #body-unhighlight { flex-grow: 1.45; }
-#zen-dialog #body-actions-buttons button svg {
+#body-actions-buttons button + button { margin-left: 4px; }
+#body-actions-buttons #body-highlight,
+#body-actions-buttons #body-unhighlight { flex-grow: 1.45; }
+#body-actions-buttons button svg {
   flex: none;
   width: 16px;
   height: 16px;
   margin-right: 6px;
 }
-#zen-dialog #body-actions-buttons button:focus {
+#body-actions-buttons button:focus {
   outline-color: currentColor;
   outline-offset: -3px;
 }
-#zen-dialog #body-actions-buttons button[aria-disabled="true"] {
+#body-actions-buttons button[aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }
-#zen-dialog #body-actions-buttons button:active {
+#body-actions-buttons button:active {
   background: var(--zen-paper);
   color: var(--zen-ink);
 }
@@ -371,8 +384,9 @@ export const ZEN_STYLE = `
 @media (max-width: 340px), (max-height: 600px) {
   #zen-dialog #body-preview-scroll { padding: 14px 22px 0; }
   #zen-dialog #body-preview { font-size: 22px; line-height: 1.88; }
-  #zen-dialog #zen-tools button { font-size: 13px; }
-  #zen-dialog #body-actions-buttons button svg { width: 15px; height: 15px; margin-right: 5px; }
-  #zen-dialog #body-actions-buttons button + button { margin-left: 2px; }
+  #zen-tools button,
+  .highlight-tools button { font-size: 13px; }
+  #body-actions-buttons button svg { width: 15px; height: 15px; margin-right: 5px; }
+  #body-actions-buttons button + button { margin-left: 2px; }
 }
 `;
