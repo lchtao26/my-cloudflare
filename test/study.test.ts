@@ -64,6 +64,14 @@ test("sense and pronunciation refer to the selected form, even when the dictiona
   assert.equal(completeStudy("left", raw), true);
 });
 
+test("English phrases keep their reading and meaning when the model reduces the head to one word", () => {
+  const raw = '["en","强调截止时间。",["到中午。"]]\n[1,"By noon","/baɪ nuːn/","介词短语","到中午。","By noon, it was dry.","到中午就干了。","和 at 一样吗？","这里强调截止时间。","noon",0,null,"/nuːn/"]';
+  const entry = parseStudy("By noon", raw)?.sentences[0].entries[0];
+  assert.equal(entry?.head, "By noon");
+  assert.equal(entry?.reading, "/baɪ nuːn/");
+  assert.equal(entry?.headReading, undefined);
+});
+
 test("an embedded substring does not hide a later English word, including after typographic apostrophes", () => {
   const raw = '["en","这里是短语。",["实际上。"]]\n[1,"in","/ɪn/","介词","在。","In practice.","实际上。","有何用法？","组成短语。","",1,null]';
   const lesson = parseStudy("Within view, in practice.", raw);

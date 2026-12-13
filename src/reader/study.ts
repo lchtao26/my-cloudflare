@@ -34,6 +34,7 @@ export function studyBody(title: string, context: string, quote: string) {
 [1,"I","/aɪ/","代词","我，作主语。","I agree.","我同意。","为什么总是大写？","即使在句中，表示我的 I 也要大写。","",1,null,""]
 [1,"changed my mind","/tʃeɪndʒd maɪ maɪnd/","短语","改变主意。changed 是过去式。","She changed her mind.","她改主意了。","能用 the mind 吗？","这里说谁改变主意，就用谁的物主代词。","change one's mind",0,null,"/tʃeɪndʒ wʌnz maɪnd/"]
 总览为 [语言代码,结合原词点出语气或关键语法的一两句中文,逐句中译数组]。选文共 ${sentences.length} 句，译文严格一一对应，各句中译自然衔接，连在一起就能读完整段。
+译文要像中文母语者在同一场景中会说的话。习语按上下文意译，避免生硬直译。词典原形要保留整个搭配和必要的介词、助动词，不能把短语缩成其中一个单词。没有合适的原形就留空。
 词条为 [句子序号从1开始,原文片段,读音,中文词性,本句释义,原语言新例句,例句中译,追问,回答,词典原形或空串,基础词标志,日语音调或null,原形的读音或空串]。每项都是纯文本，序号、标志、音调为数字。每条都要有读音、释义、新例句、译文和问答，包括最简单的词。原形与原词相同则原形和原形读音都填空串。
 按词或固定搭配切分，原文片段必须连续逐字复制，保留大小写与变形，去掉两端标点，互不重叠。${long ? "长段落逐句保留最值得学的搭配、语法和实词，每句至少一条，合计约30条，短句也不能跳过。" : "逐词覆盖，不漏掉虚词。固定搭配和习语要合并，别把整句当一个词。"}日语名词、助词、助动词分列，复合动词和语法搭配讲完整。不要猜测原文有省略。
 每个词条先根据所在句的动词、搭配、时态判断具体作用，再写释义和例句。日语尤其注意自动词与他动词。同一个「を」可能标记离开的起点（家を出る）、经过的路径（道を歩く）或动作对象（本を読む），绝不能一律当作宾语。英文短语动词、习语要按语境整体解释。举例必须体现选文里的相同语法和词义。
@@ -89,7 +90,8 @@ function addEntry(sentence: StudySentence, row: unknown[], lang: string) {
   if (start < 0) return;
   const end = start + fragment.length;
   const word = text.slice(start, end);
-  const head = filled(row[9]) ? row[9].trim() : word;
+  const base = filled(row[9]) ? row[9].trim() : word;
+  const head = lang === "en" && /\s/.test(word) && !/\s/.test(base) ? word : base;
   const pitch = row[11];
   const entry: StudyEntry = { word, start, end, head, reading, pos, gloss, example, translation, question, answer, brief: row[10] === 1 };
   if (head !== word && filled(row[12])) entry.headReading = row[12].trim();
