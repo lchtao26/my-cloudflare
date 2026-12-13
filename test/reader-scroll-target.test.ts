@@ -73,7 +73,7 @@ test("article scroll lock is a class rule Chrome 73 can parse", () => {
   assert.match(EINK_STYLE, /\.reader-surface\.reader-article\{display:flex;flex-direction:column;height:100vh;height:100dvh;min-height:0;padding:0;overflow:hidden;\}/);
   assert.match(EINK_STYLE, /@media \(min-width:440px\)\{\.reader-surface\.reader-article\{padding-right:0;padding-left:0;\}\}/);
   assert.match(EINK_STYLE, /\.progress\{order:-2;flex:none;height:3px;/);
-  assert.match(EINK_STYLE, /\.progress-sync\{order:-1;flex:none;/);
+  assert.match(EINK_STYLE, /\.progress-sync\{position:fixed;top:3px;/);
   const classRule = EINK_STYLE.split("}").find(rule => rule.includes("html.reader-article,body.reader-article{"));
   assert.ok(classRule);
   assert.equal(classRule.includes(":has("), false);

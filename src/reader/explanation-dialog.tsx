@@ -1,0 +1,121 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ReaderDialog } from "./dialog.tsx";
+import type { explanationMarkdown, MarkdownNode } from "./explanation-markdown.ts";
+import { renderMarkdown } from "./markdown-elements.ts";
+import type { ReaderAction } from "./queries.ts";
+
+export type ExplanationAction = ReaderAction & { type: "explain"; quote: string };
+
+export function createExplanation(action: ExplanationAction) {
+  let text = "";
+  let display: ((text: string) => void) | undefined;
+  const controller = new AbortController();
+  return {
+    action,
+    controller,
+    onText(next: string) {
+      if (controller.signal.aborted) return;
+      text = next;
+      display?.(text);
+    },
+    subscribe(update: (text: string) => void) {
+      display = update;
+      update(text);
+      return () => {
+        display = undefined;
+      };
+    },
+  };
+}
+
+type Explanation = ReturnType<typeof createExplanation>;
+
+function Excerpt({ quote, lang }: { quote: string; lang?: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [long, setLong] = useState(false);
+
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || expanded) return;
+    const measure = () => setLong(node.scrollHeight > node.clientHeight + 1);
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [quote, expanded]);
+
+  return (
+    <blockquote className="explanation-quote">
+      <p id="explanation-quote" ref={ref} lang={lang} className={expanded ? undefined : "collapsed"}>
+        {quote}
+      </p>
+      {long && (
+        <button type="button" aria-expanded={expanded} aria-controls="explanation-quote" onClick={() => setExpanded(!expanded)}>
+          {expanded ? "收起" : "展开摘录"}
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="m3 6 5 5 5-5" />
+          </svg>
+        </button>
+      )}
+    </blockquote>
+  );
+}
+
+type ExplanationProps = {
+  session: Explanation;
+  lang?: string;
+  result?: { markdown?: MarkdownNode[]; explanation?: string };
+  pending: boolean;
+  error?: string;
+  retryByProxy: boolean;
+  retry: () => void;
+  dismiss: () => void;
+};
+
+export function ExplanationDialog({ session, lang, result, pending, error, retryByProxy, retry, dismiss }: ExplanationProps) {
+  const [partial, setPartial] = useState("");
+  const [parse, setParse] = useState<typeof explanationMarkdown>();
+  const page = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (page.current) page.current.scrollTop = 0;
+    return session.subscribe(setPartial);
+  }, [session]);
+  useEffect(() => {
+    void import("./explanation-markdown.ts").then(module => setParse(() => module.explanationMarkdown)).catch(() => {});
+  }, []);
+  const text = result?.explanation || partial;
+  const nodes = result?.markdown || (parse && text ? parse(text) : null);
+
+  return (
+    <ReaderDialog id="explanation-dialog" label="段落解释" dismiss={dismiss} dismissOutside={false}>
+      <div className="explanation-scroll" ref={page}>
+        <div className="explanation-page">
+          <Excerpt quote={session.action.quote} lang={lang} />
+          <div className="explanation-heading">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3.5l1.6 4.9L18.5 10l-4.9 1.6L12 16.5l-1.6-4.9L5.5 10l4.9-1.6L12 3.5zM18.5 16.5l.7 2.1 2.1.7-2.1.7-.7 2.1-.7-2.1-2.1-.7 2.1-.7.7-2.1z" />
+            </svg>
+            解释
+            <span role="status">{pending ? (partial ? "生成中…" : "正在生成…") : ""}</span>
+          </div>
+          <div id="explanation-text" aria-busy={pending}>
+            {nodes ? renderMarkdown(nodes) : text}
+          </div>
+          {error && <p role="alert">{error}</p>}
+        </div>
+      </div>
+      <div className="explanation-controls">
+        {error && (
+          <button type="button" onClick={retry}>
+            {retryByProxy ? "用代理重试" : "重试"}
+          </button>
+        )}
+        <button className="zen-exit" type="button" aria-label="关闭解释" onClick={event => event.currentTarget.closest("dialog")?.close()}>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+    </ReaderDialog>
+  );
+}

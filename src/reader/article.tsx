@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefCallback } from "react";
-import { renderMarkdown } from "./markdown-elements.ts";
+import { createExplanation, ExplanationDialog, type ExplanationAction } from "./explanation-dialog.tsx";
+import type { TokenRange } from "./tokenize.ts";
 import { canonicalText } from "./highlight-anchor.ts";
-import { type ReadCategory, type ReaderArticle } from "./data.ts";
+import { type ReadCategory, type ReaderArticle, type ReaderField } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
 import { ParagraphPanel, type ParagraphAction } from "./body-actions.tsx";
 import { clearParagraph, clickParagraphChrome, clickSurfaceChrome, closeChrome, deletedHighlightChrome, dismissParagraph, enterSplitChrome, savedHighlightChrome, type ReadingChrome } from "./chrome.ts";
@@ -49,6 +50,8 @@ export function ArticleRoute({ code, category, page, shared, relocateId }: { cod
   return <Article data={query.data} category={category} page={page} listPage={listPage} relocateId={relocateId} />;
 }
 
+type ArticleAction = ExplanationAction | (ReaderAction & { type: Exclude<ReaderAction["type"], "explain"> });
+
 function isAbortError(error: unknown) {
   return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
 }
@@ -57,8 +60,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const { item, actions } = data;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const session = useQuery({ ...readSessionQuery(), enabled: Boolean(actions) });
-  const signedIn = session.data === true;
+  const login = useQuery({ ...readSessionQuery(), enabled: Boolean(actions) });
+  const signedIn = login.data === true;
   const pathname = useLocation({ select: location => location.pathname });
   const searchStr = useLocation({ select: location => location.searchStr });
   const hash = useLocation({ select: location => location.hash });
@@ -79,9 +82,9 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const mode = hasOriginal ? view : "translation";
   const scroller = useRef<HTMLElement | null>(null);
   const pendingPosition = useRef<{ index: number; top: number } | null>(null);
-  const [pinPrompt, setPinPrompt] = useState<ReaderAction | null>(null);
-  const [resultPanel, setResultPanel] = useState<ReaderAction | null>(null);
-  const [failure, setFailure] = useState<{ message: string; retry?: ReaderAction } | null>(null);
+  const [pinPrompt, setPinPrompt] = useState<ArticleAction | null>(null);
+  const [explanation, setExplanation] = useState<ReturnType<typeof createExplanation> | null>(null);
+  const [failure, setFailure] = useState<{ message: string; retry?: ArticleAction } | null>(null);
   const scrollIntent = useRef(false);
   const [toast, setToast] = useState<{ message: string } | null>(null);
   useEffect(() => {
@@ -91,7 +94,6 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   }, [toast]);
   const syncedTarget = useRef<string | null>(null);
   const scrolledAnchor = useRef<string | null>(null);
-  const modelAbort = useRef<AbortController | null>(null);
 
   const target = relocating || anchoredMark;
   if (hasOriginal && target && syncedTarget.current !== target.id) {
@@ -137,11 +139,11 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     [anchoredMark, hash, mainRef],
   );
 
-  useEffect(() => () => modelAbort.current?.abort(), [item.code]);
+  useEffect(() => () => explanation?.controller.abort(), [item.code, explanation]);
 
   const mutation = useMutation({
     retry: false,
-    mutationFn: ({ action, pin, signal }: { action: ReaderAction; pin?: string; signal?: AbortSignal }) => performAction(item.code, action, pin, signal, data),
+    mutationFn: ({ action, pin, session }: { action: ArticleAction; pin?: string; session: ReturnType<typeof createExplanation> | null }) => performAction(item.code, action, pin, session?.controller.signal, data, session?.onText),
     onSuccess: async (result, { action }) => {
       if (action.type === "favorite") {
         await updateArticleCache(queryClient, item.code, "favorites", current => (current.actions ? { ...current, actions: { ...current.actions, favorite: Boolean(result.favorite) } } : current));
@@ -190,25 +192,23 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     },
   });
 
-  function run(action: ReaderAction, pin?: string) {
+  function run(action: ArticleAction, pin?: string) {
     if (mutation.isPending) return;
     setFailure(null);
-    const controller = action.type === "explain" ? new AbortController() : null;
-    modelAbort.current = controller;
-    if (!pin && action.type === "explain") setResultPanel(action);
+    const session = action.type === "explain" ? createExplanation(action) : null;
+    if (session && pin) setPinPrompt(null);
+    setExplanation(session);
     mutation.mutate(
-      { action, pin, signal: controller?.signal },
+      { action, pin, session },
       {
         onError(error) {
           if (isAbortError(error)) return;
           if (error instanceof ReaderError && error.requiresPin) {
-            setResultPanel(null);
+            setExplanation(null);
             setPinPrompt(action);
           } else {
             setPinPrompt(null);
-            if (action.type === "explain") {
-              if (pin) setResultPanel(action);
-            } else {
+            if (!session) {
               setFailure({ message: error.message || "操作失败，请稍后重试。", retry: action });
             }
           }
@@ -237,7 +237,6 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
               history.replaceState(history.state, "", location.pathname + location.search);
             }
           }
-          if (pin && action.type === "explain") setResultPanel(action);
         },
       },
     );
@@ -248,9 +247,18 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     setToast({ message: copied ? "已复制" : "复制失败，请检查剪贴板权限" });
   }
 
+  function explain(field: ReaderField, ranges: TokenRange[], context?: "paragraph" | "around") {
+    run({
+      type: "explain",
+      quote: ranges.map(range => range.quote).join("\n"),
+      data: { action: "explain", field, ranges: JSON.stringify(ranges), ...(context ? { context } : {}), ...(context === "paragraph" ? { save: "1" } : {}) },
+    });
+  }
+
   const paragraphAction: ParagraphAction = (type, ranges) => {
     const selected = chrome.selection;
     if (!selected) return;
+    if (chrome.depth === "paragraph") setChrome(clearParagraph);
     if (type === "copy" && !selected.highlightId) {
       void copySelection(ranges ? ranges.map(range => range.quote).join("\n") : selected.paragraph.quote);
       return;
@@ -272,11 +280,10 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         setChrome(clearParagraph);
         run({ type, data: { field, ranges: JSON.stringify(ranges) } });
       } else if (type === "explain") {
-        run({ type, data: { action: type, field, ranges: JSON.stringify(ranges), save: "1", context: "paragraph" } });
+        explain(field, ranges, "paragraph");
       }
       return;
     }
-    if (relocating) setChrome(clearParagraph);
     if (type === "relocate") {
       if (!relocating) return;
       const { start, end, quote } = selected.paragraph;
@@ -306,7 +313,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         return;
       }
       if (type === "copy") void copySelection(quote);
-      else run({ type, data: { action: "explain", field: selected.field, ranges: JSON.stringify([{ start: mark.start, end: mark.end, quote }]) } });
+      else explain(selected.field, [{ start: mark.start, end: mark.end, quote }]);
       return;
     }
     const { start, end, quote } = selected.paragraph;
@@ -317,14 +324,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     }
     const field = selected.field;
     if (type === "highlight") run({ type, data: { field, start: String(start), end: String(end), quote } });
-    else if (type === "explain") run({ type, data: { action: type, field, ranges: JSON.stringify([{ start, end, quote }]), context: "around" } });
+    else if (type === "explain") explain(field, [{ start, end, quote }], "around");
   };
-
-  function dismissResult() {
-    const action = mutation.isPending ? mutation.variables?.action : undefined;
-    if (action && resultPanel?.type === action.type) modelAbort.current?.abort();
-    setResultPanel(null);
-  }
 
   useEffect(() => {
     if (!actions) return;
@@ -390,7 +391,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     setChrome(clickSurfaceChrome);
   }
 
-  const canSelectParagraph = Boolean(actions?.highlightsEnabled && session.isSuccess);
+  const canSelectParagraph = Boolean(actions?.highlightsEnabled && login.isSuccess);
   const selectedParagraph = canSelectParagraph ? chrome.selection : null;
   const paragraphDepth = chrome.depth;
   const panel = selectedParagraph && signedIn && (
@@ -421,16 +422,6 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   };
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const retryByProxy = mutation.error instanceof DirectConnectionError;
-  const modelErrorActions = resultPanel && !mutation.isPending && modelError && (
-    <div className="dialog-actions">
-      <button type="button" onClick={dismissResult}>
-        关闭
-      </button>
-      <button type="button" onClick={() => run(retryByProxy ? { ...resultPanel, viaProxy: true, data: { ...resultPanel.data, save: "0" } } : resultPanel)}>
-        {retryByProxy ? "用代理重试" : "重试"}
-      </button>
-    </div>
-  );
   const originalTitle = data.originalTitle || item.title;
   const origTitleLang = data.originalTitle ? data.originalLang : item.titleLang;
   const translated: ParagraphSource = { field: data.field, lang: data.lang, paragraphs: data.body };
@@ -465,10 +456,10 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           <div className="relocate-bar-row">
             <div className="relocate-bar-copy">
               <p className="relocate-bar-quote">重新定位：{relocating.quote}</p>
-              <p className="relocate-bar-note">{signedIn ? "点选段落或长按选字，然后点击「更新划线」" : session.isSuccess ? "请先登录后再重新定位" : "正在确认登录状态…"}</p>
+              <p className="relocate-bar-note">{signedIn ? "点选段落或长按选字，然后点击「更新划线」" : login.isSuccess ? "请先登录后再重新定位" : "正在确认登录状态…"}</p>
             </div>
             <div className="relocate-bar-actions">
-              {!signedIn && session.isSuccess && <a href={`/auth?next=${encodeURIComponent(pathname + searchStr + hash)}`}>登录</a>}
+              {!signedIn && login.isSuccess && <a href={`/auth?next=${encodeURIComponent(pathname + searchStr + hash)}`}>登录</a>}
               <button
                 type="button"
                 disabled={mutation.isPending}
@@ -486,7 +477,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           </div>
         </div>
       )}
-      <main className="reader-scroll" ref={setMain} onClick={actions ? showReadingActions : undefined} onWheel={watchScroll} onTouchMove={watchScroll} onScroll={hideOnScroll}>
+      <main className="reader-scroll" data-dock={actions ? "" : undefined} data-sync={remoteProgress !== null && !relocating ? "" : undefined} ref={setMain} onClick={actions ? showReadingActions : undefined} onWheel={watchScroll} onTouchMove={watchScroll} onScroll={hideOnScroll}>
         {syncError && <p role="status">阅读进度暂未同步，请检查网络后继续阅读。</p>}
         <article>
           <h1 lang={mode === "original" ? origTitleLang : item.titleLang}>{mode === "original" ? originalTitle : item.title}</h1>
@@ -546,28 +537,30 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         (signedIn ? (
           <div className="reading-actions">{panel}</div>
         ) : (
-          <div className="reading-actions" role="region" aria-label="登录">
+          <div className="reading-actions login-actions" role="region" aria-label="登录">
             <div className="reading-actions-row">
               <span>请登录</span>
               <a href={`/auth?next=${encodeURIComponent(pathname + searchStr + hash)}`}>登录</a>
             </div>
           </div>
         ))}
-      {actions && chrome.dockVisible && !showBottomPanel && (
-        <ArticleDock
-          back={() => {
-            if (window.history.state && window.history.state.readerListPage != null) window.history.back();
-            else void navigate({ to: "/reader", search: readerSearch(category, listPage), replace: true });
-          }}
-          related={() => setRelatedOpen(true)}
-          favorite={Boolean(actions.favorite)}
-          pending={mutation.isPending}
-          hasOriginal={hasOriginal}
-          item={item}
-          mode={mode}
-          chooseMode={chooseMode}
-          toggleFavorite={() => run({ type: "favorite", data: { favorite: actions.favorite ? "0" : "1" } })}
-        />
+      {actions && chrome.dockVisible && !(relocating && showBottomPanel) && (
+        <div className="article-dock-wrap">
+          <ArticleDock
+            back={() => {
+              if (window.history.state && window.history.state.readerListPage != null) window.history.back();
+              else void navigate({ to: "/reader", search: readerSearch(category, listPage), replace: true });
+            }}
+            related={() => setRelatedOpen(true)}
+            favorite={Boolean(actions.favorite)}
+            pending={mutation.isPending}
+            hasOriginal={hasOriginal}
+            item={item}
+            mode={mode}
+            chooseMode={chooseMode}
+            toggleFavorite={() => run({ type: "favorite", data: { favorite: actions.favorite ? "0" : "1" } })}
+          />
+        </div>
       )}
       <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={toast && !splitting ? "" : undefined}>
         {!splitting && toast?.message}
@@ -629,13 +622,20 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           </div>
         </ReaderDialog>
       )}
-      {resultPanel && (
-        <ReaderDialog id="explanation-dialog" label="段落解释" dismiss={dismissResult}>
-          <div id="explanation-text" aria-live="polite" role={modelError ? "alert" : undefined}>
-            {mutation.isPending ? "正在解释…" : (modelError ?? (mutation.data?.markdown ? renderMarkdown(mutation.data.markdown) : mutation.data?.explanation))}
-          </div>
-          {modelErrorActions}
-        </ReaderDialog>
+      {explanation && (
+        <ExplanationDialog
+          session={explanation}
+          lang={explanation.action.data.field === "original" ? data.originalLang : data.lang}
+          pending={mutation.isPending}
+          result={mutation.data}
+          error={modelError}
+          retryByProxy={retryByProxy}
+          retry={() => {
+            const { action } = explanation;
+            run(retryByProxy ? { ...action, viaProxy: true, data: { ...action.data, save: "0" } } : action);
+          }}
+          dismiss={() => setExplanation(null)}
+        />
       )}
     </div>
   );

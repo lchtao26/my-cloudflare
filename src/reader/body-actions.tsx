@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent } from "react";
 import type { ParagraphSelection } from "./body.tsx";
-import { canSelectParagraphText, type ParagraphDepth } from "./chrome.ts";
+import { canSelectParagraphText, paragraphToolsTop, type ParagraphAnchor, type ParagraphDepth } from "./chrome.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { chooserLeftAction, chooserReturnFocusIndex, chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoice, resolveLineSentences, resolveParagraphLines, returnToParentChoice, toggleCharChoice, toggleLineChoice, toggleSentenceChoice, type ChooserState } from "./paragraph-lines.ts";
 import { beginPress, installReleaseGuard, type PressHandle } from "./press-hold.ts";
@@ -316,38 +316,59 @@ function ParagraphChooser({ selected, relocating, pending, dismiss, act, toast }
   );
 }
 
-function placeParagraphTools(tools: HTMLDivElement | null) {
-  if (!tools || !tools.parentElement) return;
-  const paragraph = tools.parentElement;
-  const scroller = paragraph.closest<HTMLElement>(".reader-scroll");
-  if (!scroller) return;
+function placeParagraphTools(tools: HTMLDivElement | null, anchor?: ParagraphAnchor) {
+  const body = tools?.parentElement;
+  const paragraph = body?.querySelector<HTMLElement>("[data-selected]");
+  const scroller = body?.closest<HTMLElement>(".reader-scroll");
+  const surface = scroller?.closest<HTMLElement>(".reader-surface");
+  if (!tools || !body || !paragraph || !scroller || !surface) return;
+  const viewport = window.visualViewport;
 
   const place = () => {
-    const text = document.createRange();
-    text.setStart(paragraph, 0);
-    text.setEndBefore(tools);
-    const lines = text.getClientRects();
-    const last = lines[lines.length - 1];
-    const room = last ? paragraph.getBoundingClientRect().right - last.right : 0;
-    paragraph.classList.toggle("tools-below", room < tools.offsetWidth + 10);
-    const overflow = tools.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
-    if (overflow > 0) scroller.scrollTop += overflow + 8;
+    const row = paragraph.getBoundingClientRect();
+    const reading = scroller.getBoundingClientRect();
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const viewportLeft = viewport?.offsetLeft ?? 0;
+    const sync = surface.querySelector(".progress-sync")?.getBoundingClientRect();
+    const dock = surface.querySelector(".article-dock-wrap")?.getBoundingClientRect();
+    const minLeft = Math.max(reading.left, viewportLeft) + 8;
+    const maxRight = Math.min(reading.right, viewportLeft + (viewport?.width ?? window.innerWidth)) - 8;
+    const top = paragraphToolsTop(row, { top: Math.max(reading.top, viewportTop, sync?.bottom ?? 0), bottom: Math.min(reading.bottom, viewportTop + (viewport?.height ?? window.innerHeight), dock?.top ?? reading.bottom) }, tools.offsetHeight, anchor);
+    const width = tools.offsetWidth;
+    if (top === null || width > maxRight - minLeft) {
+      tools.style.visibility = "hidden";
+      return;
+    }
+    const center = (row.left + row.right - width) / 2;
+    tools.style.top = `${top}px`;
+    tools.style.left = `${Math.max(minLeft, Math.min(center, maxRight - width))}px`;
+    tools.style.visibility = "visible";
   };
 
   place();
   const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
-  if (observer) {
-    observer.observe(paragraph);
-    observer.observe(scroller);
-  } else window.addEventListener("resize", place);
+  observer?.observe(body);
+  observer?.observe(paragraph);
+  observer?.observe(scroller);
+  observer?.observe(tools);
+  const chromeObserver = new MutationObserver(place);
+  chromeObserver.observe(surface, { childList: true });
+  window.addEventListener("resize", place);
+  scroller.addEventListener("scroll", place, { passive: true });
+  viewport?.addEventListener("resize", place);
+  viewport?.addEventListener("scroll", place);
   return () => {
-    if (observer) observer.disconnect();
-    else window.removeEventListener("resize", place);
-    paragraph.classList.remove("tools-below");
+    observer?.disconnect();
+    chromeObserver.disconnect();
+    window.removeEventListener("resize", place);
+    scroller.removeEventListener("scroll", place);
+    viewport?.removeEventListener("resize", place);
+    viewport?.removeEventListener("scroll", place);
   };
 }
 
 export function ParagraphPanel({ selected, mode, relocating = false, pending, enterSplit, dismiss, act, toast }: { selected: ParagraphSelection; mode: ParagraphDepth; relocating?: boolean; pending: boolean; enterSplit: () => void; dismiss: () => void; act: ParagraphAction; toast?: string }) {
+  const toolsRef = useCallback((tools: HTMLDivElement | null) => placeParagraphTools(tools, selected.anchor), [selected]);
   const marking = !relocating && selected.highlightId !== null;
   if (mode === "split" && !marking && canSelectParagraphText(selected)) {
     return <ParagraphChooser key={`${selected.field}:${selected.paragraph.start}:${selected.paragraph.end}`} selected={selected} relocating={relocating} pending={pending} dismiss={dismiss} act={act} toast={toast} />;
@@ -395,18 +416,16 @@ export function ParagraphPanel({ selected, mode, relocating = false, pending, en
   }
 
   return (
-    <div id="body-actions" className="paragraph-tools" ref={placeParagraphTools} role="toolbar" aria-label="段落" lang="zh" data-mode={marking ? "mark" : "body"}>
+    <div id="body-actions" className="paragraph-tools" ref={toolsRef} role="toolbar" aria-label="段落" lang="zh" data-mode={marking ? "mark" : "body"}>
       {split}
       <button id="body-explain" type="button" disabled={pending} onClick={() => act("explain")}>
         {explainIcon}
         解释
       </button>
-      <span aria-hidden="true" />
       <button id={marking ? "body-unhighlight" : "body-highlight"} type="button" aria-pressed={marking} disabled={pending} onClick={() => act(marking ? "delete" : "highlight")}>
         {highlightIcon(marking)}
         {marking ? "取消划线" : "划线"}
       </button>
-      <span aria-hidden="true" />
       <button id="body-copy" type="button" disabled={pending} onClick={() => act("copy")}>
         {copyIcon}
         复制

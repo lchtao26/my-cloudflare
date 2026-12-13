@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ParagraphSelection } from "../src/reader/body.tsx";
-import { canSelectParagraphText, clickParagraphChrome, clickSurfaceChrome, dismissParagraph, closeChrome, savedHighlightChrome, deletedHighlightChrome, enterSplitChrome, type ReadingChrome } from "../src/reader/chrome.ts";
+import { canSelectParagraphText, clearParagraph, clickParagraphChrome, clickSurfaceChrome, dismissParagraph, closeChrome, savedHighlightChrome, deletedHighlightChrome, enterSplitChrome, paragraphToolsTop, type ReadingChrome } from "../src/reader/chrome.ts";
 import { chooserLeftAction, chooserReturnFocusIndex, createChooserState, refineLineChoice, refineSentenceChoice, resolveParagraphLines, returnToParentChoice, toggleLineChoice, toggleSentenceChoice } from "../src/reader/paragraph-lines.ts";
 
 const initial: ReadingChrome = { dockVisible: true, selection: null, depth: "paragraph" };
@@ -40,15 +40,21 @@ test("clicking the same paragraph with a different highlight state switches sele
   assert.deepEqual(clickParagraphChrome({ dockVisible: true, selection: marked, depth: "paragraph" }, marked), initial);
 });
 
-test("a tap on text or a mark first reveals the dock, then selects the paragraph", () => {
+test("a single tap on text or a mark shows the dock and selects the paragraph", () => {
   for (const target of [selection, { ...selection, highlightId: "mark" }]) {
     const revealed = clickParagraphChrome(closeChrome(), target);
-    assert.deepEqual(revealed, initial);
-    const focused = clickParagraphChrome(revealed, target);
-    assert.equal(focused.selection, target);
-    assert.deepEqual(clickSurfaceChrome(focused), initial);
+    assert.deepEqual(revealed, { dockVisible: true, selection: target, depth: "paragraph" });
+    assert.deepEqual(clickSurfaceChrome(revealed), initial);
   }
   assert.deepEqual(clickSurfaceChrome(initial), closeChrome());
+});
+
+test("clearing paragraph actions keeps the dock and a completed write cannot reopen them", () => {
+  const focused = clickParagraphChrome(closeChrome(), selection);
+  const cleared = clearParagraph(focused);
+  assert.deepEqual(cleared, initial);
+  assert.equal(savedHighlightChrome(cleared, { id: "first", field: selection.field, start: 0, end: 6 }), cleared);
+  assert.equal(deletedHighlightChrome(cleared, "first"), cleared);
 });
 
 test("saving and removing a highlight updates only the still selected paragraph", () => {
@@ -75,7 +81,34 @@ test("closing chrome drops paragraph selection before opening again", () => {
   const closed: ReadingChrome = closeChrome();
   assert.deepEqual(closed, { dockVisible: false, selection: null, depth: "paragraph" });
   assert.deepEqual(clickSurfaceChrome(closed), { dockVisible: true, selection: null, depth: "paragraph" });
-  assert.deepEqual(clickParagraphChrome(closed, selection), initial);
+  assert.deepEqual(clickParagraphChrome(closed, selection), { dockVisible: true, selection, depth: "paragraph" });
+});
+
+const reading = { top: 40, bottom: 400 };
+const toolbarHeight = 52;
+
+test("paragraph tools float below a visible paragraph with a gap", () => {
+  assert.equal(paragraphToolsTop({ top: 154, bottom: 270 }, reading, toolbarHeight), 278);
+});
+
+test("paragraph tools flip above a paragraph near the bottom of the reading area", () => {
+  assert.equal(paragraphToolsTop({ top: 290, bottom: 370 }, reading, toolbarHeight), 230);
+});
+
+test("paragraph tools stay in bounds without covering a tap in a long paragraph", () => {
+  const paragraph = { top: -100, bottom: 600 };
+  assert.equal(paragraphToolsTop(paragraph, reading, toolbarHeight, { offsetY: 280, lineHeight: 30 }), 218);
+  assert.equal(paragraphToolsTop(paragraph, reading, toolbarHeight, { offsetY: 158, lineHeight: 30 }), 96);
+  assert.equal(paragraphToolsTop(paragraph, reading, toolbarHeight), 340);
+});
+
+test("a newly revealed dock cannot hide the controls for a tap at the bottom edge", () => {
+  assert.equal(paragraphToolsTop({ top: 401, bottom: 435 }, reading, toolbarHeight, { offsetY: 12, lineHeight: 30 }), 340);
+});
+
+test("paragraph tools hide when the selected paragraph has left the reading area", () => {
+  assert.equal(paragraphToolsTop({ top: -30, bottom: 40 }, reading, toolbarHeight), null);
+  assert.equal(paragraphToolsTop({ top: 400, bottom: 490 }, reading, toolbarHeight), null);
 });
 
 test("holding text opens the chooser directly and closing restores the previous tools", () => {

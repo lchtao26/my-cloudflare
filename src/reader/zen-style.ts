@@ -1,4 +1,5 @@
 export const ZEN_STYLE = `
+#explanation-dialog,
 #zen-dialog {
   --zen-ink: #111;
   --zen-paper: #fff;
@@ -21,7 +22,115 @@ export const ZEN_STYLE = `
   color: var(--zen-ink);
   -webkit-font-smoothing: antialiased;
 }
+#explanation-dialog:not([open]),
 #zen-dialog:not([open]) { display: none; }
+#explanation-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.explanation-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.explanation-scroll::-webkit-scrollbar { display: none; }
+.explanation-page {
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 56px 28px 24px;
+  padding-top: calc(56px + env(safe-area-inset-top,0px));
+  overflow-wrap: break-word;
+}
+.explanation-quote {
+  margin: 0 0 36px;
+  padding: 0;
+  border: 0;
+}
+.explanation-quote::before {
+  content: "";
+  display: block;
+  width: 28px;
+  height: 3px;
+  margin-bottom: 18px;
+  background: currentColor;
+}
+.explanation-quote p {
+  margin: 0;
+  font-size: 21px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+.explanation-quote .collapsed {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#explanation-dialog button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 14px/1.4 sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.explanation-quote button {
+  min-height: 44px;
+  padding: 0;
+  margin: 2px 0 -12px;
+  background: none;
+  border: 0;
+  color: inherit;
+}
+.explanation-quote button svg { margin-left: 4px; }
+.explanation-quote button[aria-expanded=true] svg { transform: rotate(180deg); }
+.explanation-heading {
+  display: flex;
+  align-items: center;
+  font: 600 15px/1.5 sans-serif;
+  border-top: 1px solid var(--zen-underline);
+  padding-top: 22px;
+  margin-bottom: 14px;
+}
+.explanation-heading svg { margin-right: 6px; }
+.explanation-heading span {
+  margin-left: auto;
+  font: 14px/1.5 sans-serif;
+}
+#explanation-text, .explanation-page [role=alert] {
+  font-size: 18px;
+  line-height: 1.9;
+  overflow-wrap: break-word;
+}
+#explanation-text > :first-child { margin-top: 0; }
+#explanation-text table { display: block; overflow-x: auto; }
+.explanation-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 0 20px;
+  padding-bottom: calc(20px + env(safe-area-inset-bottom,0px));
+}
+.explanation-controls button:not(.zen-exit) {
+  border: 0;
+  border-radius: 26px;
+  padding: 0 28px;
+  height: 52px;
+  background: var(--zen-ink);
+  color: var(--zen-paper);
+  margin-right: 12px;
+}
+@media (max-height: 680px), (max-width: 340px) {
+  .explanation-page { padding: 28px 22px 12px; }
+  .explanation-quote { margin-bottom: 24px; }
+  .explanation-quote p { font-size: 19px; }
+  .explanation-quote .collapsed { -webkit-line-clamp: 3; }
+  .explanation-heading { padding-top: 16px; }
+  #explanation-text { font-size: 17px; }
+}
 #zen-dialog #body-actions {
   position: relative;
   display: flex;
@@ -199,6 +308,7 @@ export const ZEN_STYLE = `
   background: var(--zen-paper);
   color: var(--zen-ink);
 }
+#explanation-dialog .zen-exit,
 #zen-dialog .zen-exit {
   flex: none;
   width: 52px;
@@ -210,6 +320,7 @@ export const ZEN_STYLE = `
   color: var(--zen-ink);
   pointer-events: auto;
 }
+#explanation-dialog .zen-exit:active,
 #zen-dialog .zen-exit:active {
   background: var(--zen-ink);
   color: var(--zen-paper);
@@ -241,6 +352,7 @@ export const ZEN_STYLE = `
   bottom: calc(82px + env(safe-area-inset-bottom, 0px));
 }
 @media (prefers-color-scheme: dark) {
+  html:not(.kindle-scribe) #explanation-dialog,
   html:not(.kindle-scribe) #zen-dialog {
     --zen-ink: #eee;
     --zen-paper: #111;

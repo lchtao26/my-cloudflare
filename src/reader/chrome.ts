@@ -2,6 +2,9 @@ import type { ParagraphSelection } from "./body.tsx";
 import type { ResolvedHighlight } from "./data.ts";
 
 export type ParagraphDepth = "paragraph" | "split";
+export type ParagraphAnchor = { offsetY: number; lineHeight: number };
+
+type VerticalBounds = { top: number; bottom: number };
 
 export type ReadingChrome = { dockVisible: boolean } & ({ selection: ParagraphSelection | null; depth: "paragraph" } | { selection: ParagraphSelection; depth: "split"; previous: ParagraphSelection | null });
 
@@ -14,10 +17,31 @@ export function clearParagraph(current: ReadingChrome): ReadingChrome {
 }
 
 export function clickParagraphChrome(current: ReadingChrome, selection: ParagraphSelection): ReadingChrome {
-  if (!current.dockVisible) return { dockVisible: true, selection: null, depth: "paragraph" };
   const active = current.selection;
-  if (active && active.field === selection.field && active.paragraph.start === selection.paragraph.start && active.highlightId === selection.highlightId) return clearParagraph(current);
-  return { dockVisible: current.dockVisible, selection, depth: "paragraph" };
+  if (current.dockVisible && active && active.field === selection.field && active.paragraph.start === selection.paragraph.start && active.highlightId === selection.highlightId) return clearParagraph(current);
+  return { dockVisible: true, selection, depth: "paragraph" };
+}
+
+export function paragraphToolsTop(paragraph: VerticalBounds, reading: VerticalBounds, height: number, anchor?: ParagraphAnchor): number | null {
+  const gap = 8;
+  const min = reading.top + gap;
+  const max = reading.bottom - height - gap;
+  if (min > max) return null;
+  if (paragraph.bottom <= reading.top) return anchor ? min : null;
+  if (paragraph.top >= reading.bottom) return anchor ? max : null;
+
+  const below = paragraph.bottom + gap;
+  if (below <= max) return below;
+  const above = paragraph.top - height - gap;
+  if (above >= min) return above;
+  if (!anchor) return max;
+
+  const tap = paragraph.top + anchor.offsetY;
+  const belowTap = tap + anchor.lineHeight + gap;
+  if (belowTap <= max) return Math.max(belowTap, min);
+  const aboveTap = tap - anchor.lineHeight - height - gap;
+  if (aboveTap >= min) return Math.min(aboveTap, max);
+  return tap - reading.top > reading.bottom - tap ? min : max;
 }
 
 export function clickSurfaceChrome(current: ReadingChrome): ReadingChrome {
