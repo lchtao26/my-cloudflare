@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { createRootRoute, HeadContent, Outlet, Scripts, useLocation } from "@tanstack/react-router";
+import { ClientOnly, createRootRoute, HeadContent, Outlet, Scripts, useLocation } from "@tanstack/react-router";
 import { createIsomorphicFn } from "@tanstack/react-start";
 import { getRequestHeader } from "@tanstack/react-start/server";
 import { useState, type ReactNode } from "react";
@@ -63,7 +63,9 @@ function ReaderApp() {
   return (
     <QueryClientProvider client={client}>
       <Outlet />
-      <ReadBar />
+      <ClientOnly>
+        <ReadBar />
+      </ClientOnly>
     </QueryClientProvider>
   );
 }
