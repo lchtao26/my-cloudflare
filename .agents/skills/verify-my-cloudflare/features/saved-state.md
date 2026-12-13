@@ -27,6 +27,7 @@ Preconditions:
 - **Favorites.** Open permitted article chrome → 文章操作 → 收藏, then enter 收藏 and reopen the saved item. Inspect Notion 已收藏 independently. Restore the exact original value and prove restoration with a fresh read; do not assume every seed began unstarred. Without that prerequisite, record the menu/route and leave success unproved.
 - **Later.** Current article menu does not offer 加入待读. The API requires Instapaper credentials and adds a bookmark; any subsequent Notion ingestion is external to this app. Capture missing configuration as unreachable, without claiming the bookmark appears in the reader list or changing a Notion property. Successful bookmark creation needs a separately authorized restorable sandbox.
 - **Progress.** In session A scroll farther and wait for the save; inspect local D1 `reading_progress`. In session B stay behind and open the same article. Require an offer without an automatic jump. Test 忽略, then a new farther position and 同步. Confirm rereading backward never reduces stored remote progress.
+- **Progress header.** With session B partway through the article, tap plain text to hide and show the dock. Check that the track aligns with both text edges, the prompt sits above the scrollport and only the track remains when the dock hides. Compare the first visible paragraph relative to the scrollport, the scroll range and the filled fraction before and after toggling and choosing 忽略. Check a narrow phone, a Kindle viewport and dark mode.
 
 ## Gotchas
 
