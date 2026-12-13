@@ -78,15 +78,7 @@ test("article scroll lock is a class rule Chrome 73 can parse", () => {
   assert.match(EINK_STYLE, /html\.reader-article,body\.reader-article\{height:100%;overflow:hidden;\}/);
   assert.match(EINK_STYLE, /body\.reader-article\{padding:0;\}/);
   assert.match(EINK_STYLE, /\.reader-surface\.reader-article\{display:flex;flex-direction:column;height:100vh;height:100dvh;min-height:0;padding:0;overflow:hidden;\}/);
-  assert.match(EINK_STYLE, /@media \(min-width:440px\)\{\.reader-surface\.reader-article\{padding-right:0;padding-left:0;\}\}/);
   const classRule = EINK_STYLE.split("}").find(rule => rule.includes("html.reader-article,body.reader-article{"));
   assert.ok(classRule);
   assert.equal(classRule.includes(":has("), false);
-});
-
-test("the progress header takes space above the article and uses the same responsive column", () => {
-  assert.match(EINK_STYLE, /\.reading-progress\{[^}]*flex:none;/);
-  assert.doesNotMatch(EINK_STYLE, /\.progress-sync\{[^}]*position:(fixed|absolute)/);
-  const columnRules = [...EINK_STYLE.matchAll(/\.reader-scroll,\.reading-progress,[^{]+\{[^}]*max-width:[^}]+\}/g)];
-  assert.equal(columnRules.length, 3);
 });

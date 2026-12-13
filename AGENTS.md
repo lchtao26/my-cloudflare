@@ -1,1 +1,4 @@
-不要使用 modern-web-guidance 的 CSS 和 JavaScript 语法。阅读器要在 Chrome 73 和 Silk 80 上运行。
+| 规则                                                                                                                                               | 验证方式                                                                                                         |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 不要使用 modern-web-guidance 的 CSS 和 JavaScript 语法。阅读器要在 Chrome 73 和 Silk 80 上运行。                                                   | `npm test` 检查客户端 API，`npm run check:client` 检查 CSS 和构建产物中的语法。                                  |
+| 正文、进度、划线重新定位、Zen 选区和解释页共用 `src/reader/style.ts` 的 `.reader-column`。列表和固定栏复用 `--reader-width` 与 `--reader-gutter`。 | `npm run build` 后运行 `npm run check:client`。`test/reader-column.test.ts` 用本机 Chrome 对比各区域的左右边界。 |
