@@ -9,10 +9,11 @@ export async function protectRead(request: Request, env: FavoriteBindings): Prom
   return Response.json({ error: "请先授权。" }, { status: 401, headers: { "Cache-Control": "no-store" } });
 }
 
-export async function readSession(request: Request, env: FavoriteBindings): Promise<Response> {
+export async function readSession(request: Request, env: FavoriteBindings & { OPENAI_API_KEY?: string }): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD", "Cache-Control": "no-store" } });
   const authenticated = await isReadAuthorized(request, env);
-  return new Response(request.method === "HEAD" ? null : JSON.stringify({ authenticated }), {
+  const openaiAvailable = authenticated && Boolean(env.OPENAI_API_KEY?.trim());
+  return new Response(request.method === "HEAD" ? null : JSON.stringify({ authenticated, ...(openaiAvailable && { openaiAvailable }) }), {
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
   });
 }

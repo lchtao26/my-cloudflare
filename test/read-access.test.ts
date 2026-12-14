@@ -27,6 +27,8 @@ test("reading access requires the existing session and login rejects forged requ
   assert.equal(progress.headers.get("Cache-Control"), "no-store");
   assert.equal((await readSession(new Request(`${origin}/api/session`), env)).headers.get("Cache-Control"), "no-store");
   assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`), env)).json(), { authenticated: false });
+  const openaiEnv = { ...env, OPENAI_API_KEY: "test-official-key" };
+  assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`), openaiEnv)).json(), { authenticated: false });
   const loginUrl = `${origin}/auth?next=${encodeURIComponent(`/r/${code}?tab=weekly`)}`;
   const login = await readLogin(new Request(loginUrl), env);
   const csrfCookie = login.headers.get("set-cookie")!.split(";")[0]!;
@@ -46,6 +48,11 @@ test("reading access requires the existing session and login rejects forged requ
   assert.match(session, /^__Host-read-session=/);
   assert.equal(await protectRead(new Request(`${origin}/api/progress/${code}`, { headers: { Cookie: session } }), env), null);
   assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`, { headers: { Cookie: session } }), env)).json(), { authenticated: true });
+  const sessionRequest = new Request(`${origin}/api/session`, { headers: { Cookie: session } });
+  const configuredSession = await readSession(sessionRequest, openaiEnv);
+  assert.equal(configuredSession.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await configuredSession.json(), { authenticated: true, openaiAvailable: true });
+  assert.deepEqual(await (await readSession(sessionRequest, { ...openaiEnv, OPENAI_API_KEY: "  " })).json(), { authenticated: true });
   assert.ok(await protectRead(new Request(`${origin}/api/progress/${code}`, { headers: { Cookie: session } }), { ...env, FAVORITE_PIN: "654321" }));
   assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`, { headers: { Cookie: session } }), { ...env, FAVORITE_PIN: "654321" })).json(), { authenticated: false });
   assert.equal((await readSession(new Request(`${origin}/api/session`, { method: "POST", headers: { Origin: origin, Cookie: session } }), env)).status, 405);
