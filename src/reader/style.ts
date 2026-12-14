@@ -116,7 +116,7 @@ export const EINK_STYLE = [
   ".read-bar-title{margin:0;font-weight:700;text-align:center;}",
   ".read-bar-side{display:flex;justify-content:flex-end;min-width:0;}",
   ".read-bar-side:first-child{justify-content:flex-start;}",
-  "#account-dialog{width:calc(100% - 3.25rem);max-width:20rem;padding:1rem;border:1px solid currentColor;background:inherit;color:inherit}#account-dialog .dialog-actions button{min-height:2.75rem;cursor:pointer}",
+  "#account-dialog{width:calc(100% - 3.25rem);max-width:20rem;padding:1rem;border:1px solid currentColor;background:inherit;color:inherit}.account-heading,.account-session{display:flex;justify-content:space-between;align-items:center}.account-heading h2{margin:0;font-size:1.125em}.account-session{border-top:1px solid;padding-top:0.75rem}.account-heading button,.account-session button{min-height:2.75rem;padding:0.2rem 0.5rem;border:1px solid currentColor;background:transparent;color:inherit;font:inherit;cursor:pointer}.account-ai{min-width:0;margin:1rem 0;padding:0;border:0}.account-ai legend{padding:0;font-weight:700}.account-ai label{display:flex;align-items:center;min-height:2.75rem}.account-ai input{width:1rem;height:1rem;margin:0 0.6rem 0 0;filter:grayscale(1)}.account-ai-status{margin:0;font-size:0.875em}",
   ".read-bar a,.read-bar button{flex:none;display:inline-flex;align-items:center;justify-content:center;min-height:2.25rem;min-width:3.25rem;margin:0.15rem 0;padding:0.2rem 0.5rem;border:1px solid #000;background:#fff;color:#000;font:inherit;font-weight:700;text-decoration:none;cursor:pointer;}",
   ".read-bar button.read-bar-icon{min-width:2.25rem;padding:0;border:0;background:transparent;}",
   ".read-bar button.read-bar-icon svg{pointer-events:none;flex:none;}",

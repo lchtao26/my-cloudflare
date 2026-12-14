@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefCallback } from "react";
+import { readAiProvider } from "./ai-provider.ts";
 import { createExcerptSession, ExplanationDialog, type ExcerptAiAction } from "./explanation-dialog.tsx";
 import { StudyDialog } from "./study-dialog.tsx";
 import { readerByline, type ReadCategory, type ReaderArticle } from "./data.ts";
@@ -59,7 +60,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const login = useQuery({ ...readSessionQuery(), enabled: Boolean(actions) });
-  const signedIn = login.data === true;
+  const signedIn = login.data?.authenticated === true;
   const pathname = useLocation({ select: location => location.pathname });
   const searchStr = useLocation({ select: location => location.searchStr });
   const hash = useLocation({ select: location => location.hash });
@@ -255,7 +256,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     const { id, field, range } = highlight;
     if (type === "copy") void copySelection(range.quote);
     else if (type === "delete") deleteHighlight(id);
-    else run({ type, quote: range.quote, data: { action: type, field, ranges: JSON.stringify([range]), context: "paragraph" } });
+    else run({ type, quote: range.quote, data: { action: type, provider: readAiProvider(), field, ranges: JSON.stringify([range]), context: "paragraph" } });
   }
 
   function paragraphAction(action: ParagraphAction) {
@@ -284,7 +285,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       run({
         type,
         quote: text,
-        data: { action: type, field, ranges: JSON.stringify(ranges), context: submit.kind === "paragraph" ? "around" : "paragraph", ...(type === "explain" && submit.kind === "ranges" && { save: "1" }) },
+        data: { action: type, provider: readAiProvider(), field, ranges: JSON.stringify(ranges), context: submit.kind === "paragraph" ? "around" : "paragraph", ...(type === "explain" && submit.kind === "ranges" && { save: "1" }) },
       });
       return;
     }

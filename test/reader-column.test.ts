@@ -97,6 +97,68 @@ test("article, progress, Zen and explanation keep the same reading column", { sk
   }
 });
 
+test("the account sets one device provider for explanation and study", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const quote = "雨だった。";
+  const lesson = '["ja","だった 表示过去。",["当时在下雨。"]]\n[1,"雨","あめ","名词","雨","雨が降る。","下雨。","怎么读？","读あめ。","",1,1]';
+  const page = await openReader(t, { ...article, lang: "ja", body: [{ quote, parts: [{ text: quote }], start: 0, end: quote.length }] });
+  await page.setViewportSize({ width: 320, height: 568 });
+  let openaiAvailable = true;
+  const submissions: Array<Array<string | null>> = [];
+  await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: true, openaiAvailable } }));
+  await page.route("https://reader.test/read/highlight/abc123", route => {
+    const request = route.request();
+    if (request.method() === "GET") return route.fulfill({ json: { authenticated: true, csrf: "test" } });
+    const body = new URLSearchParams(request.postData() || "");
+    const action = body.get("action");
+    submissions.push([action, body.get("provider"), body.get("direct")]);
+    if (!openaiAvailable) return route.fulfill({ status: 503, json: { error: "解释暂不可用。" } });
+    return route.fulfill({ json: { explanation: action === "study" ? lesson : "当时在下雨。" } });
+  });
+  const dialog = page.getByRole("dialog", { name: "账户" });
+  const account = page.getByRole("button", { name: "账户", exact: true });
+  const domestic = dialog.getByRole("radio", { name: "302.AI（国内）" });
+  const official = dialog.getByRole("radio", { name: "OpenAI 官方" });
+  await page.goto("https://reader.test/reader");
+  await account.click();
+  await dialog.getByRole("heading", { name: "账户设置" }).waitFor();
+  await dialog.getByRole("group", { name: "AI 服务（解释与学习）" }).waitFor();
+  assert.ok(await domestic.isChecked());
+  assert.ok(await dialog.getByRole("button", { name: "退出登录" }).isVisible());
+  await domestic.press("ArrowDown");
+  assert.ok(await official.isChecked());
+  await dialog.getByRole("button", { name: "完成" }).click();
+  await page.reload();
+  await account.click();
+  assert.ok(await official.isChecked());
+  await dialog.getByRole("button", { name: "完成" }).click();
+
+  await page.getByRole("link", { name: "归途", exact: true }).click();
+  const paragraph = page.locator("#body-body[data-hold] [data-paragraph]");
+  await paragraph.press("Enter");
+  await page.getByRole("button", { name: "解释", exact: true }).click();
+  await page.locator("#explanation-text").getByText("当时在下雨。").waitFor();
+  await page.getByRole("button", { name: "关闭解释" }).click();
+  await page.getByRole("button", { name: "学习", exact: true }).click();
+  await page.getByRole("button", { name: "隐藏假名" }).waitFor();
+  assert.deepEqual(submissions, [
+    ["explain", "openai", null],
+    ["study", "openai", null],
+  ]);
+
+  openaiAvailable = false;
+  await page.goto("https://reader.test/reader");
+  await account.click();
+  assert.ok(await official.isDisabled());
+  assert.ok(await official.isChecked());
+  await dialog.getByText("OpenAI 官方暂不可用。", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "完成" }).click();
+  await page.getByRole("link", { name: "归途", exact: true }).click();
+  await paragraph.press("Enter");
+  await page.getByRole("button", { name: "解释", exact: true }).click();
+  await page.getByRole("button", { name: "复制摘录" }).waitFor();
+  assert.deepEqual(submissions.slice(2), [["explain", "openai", null]]);
+});
+
 test("study keeps the Zen selection, shows readings inline, and restores the dictionary after checking the source", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const quote = "雨だった。傘を忘れた。";
   const lesson = [

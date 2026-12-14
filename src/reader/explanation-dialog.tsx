@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ReaderAiProvider } from "./ai-provider.ts";
 import { copyText } from "./clipboard.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import type { explanationMarkdown, MarkdownNode } from "./explanation-markdown.ts";
@@ -6,7 +7,7 @@ import type { ReaderAiAction } from "./explanation-stream.ts";
 import { renderMarkdown } from "./markdown-elements.ts";
 import type { ReaderAction } from "./queries.ts";
 
-export type ExcerptAiAction = ReaderAction & { type: ReaderAiAction; quote: string };
+export type ExcerptAiAction = ReaderAction & { type: ReaderAiAction; quote: string; data: { provider: ReaderAiProvider } };
 
 export function createExcerptSession(action: ExcerptAiAction) {
   let text = "";
