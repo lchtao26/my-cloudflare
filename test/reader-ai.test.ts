@@ -154,6 +154,70 @@ test("direct explanation accepts a selection in the original field", async t => 
   assert.equal(result.explanation, "解释");
 });
 
+test("study streams the selected original text past the explanation deadline and returns a lesson without Markdown", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const original = { ...article, original: [paragraph("Rain")] };
+  const header = '["en","这里说的是天气。",["雨。"]]\n';
+  const entry = '[1,"Rain","/reɪn/","名词","雨。","Rain fell.","下雨了。","能数吗？","这里不可数。","rain",0,null]';
+  const encoder = new TextEncoder();
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  let signal: AbortSignal | null | undefined;
+  const fetch = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (input === "/read/highlight/abcdef") {
+      if (!init?.method) return Response.json({ csrf: "csrf", authenticated: true });
+      assert.equal((init.body as URLSearchParams).get("action"), "study");
+      assert.equal((init.body as URLSearchParams).get("direct"), "1");
+      assert.equal((init.body as URLSearchParams).get("stream"), "1");
+      return Response.json({ direct: config });
+    }
+    assert.equal(input, "https://api.302ai.cn/v1/responses");
+    const body = JSON.parse(String(init?.body));
+    assert.match(body.input, /"选文":\["Rain"\]/);
+    assert.equal(body.stream, true);
+    signal = init?.signal;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          upstream = controller;
+          controller.enqueue(encoder.encode(event("response.output_text.delta", { delta: header })));
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  });
+  let received!: (text: string) => void;
+  const first = new Promise<string>(resolve => {
+    received = resolve;
+  });
+  const request = { type: "study", data: { field: "original", start: "0", end: "4", quote: "Rain" } } as const;
+  const pending = performAction("abcdef", request, undefined, undefined, original, received);
+  assert.equal(await first, header);
+  t.mock.timers.tick(60_001);
+  assert.equal(signal?.aborted, false);
+  upstream.enqueue(encoder.encode(event("response.output_text.delta", { delta: entry })));
+  upstream.enqueue(encoder.encode(event("response.completed", { response: { output: [{ type: "message", content: [{ type: "output_text", text: header + entry }] }] } })));
+  assert.deepEqual(await pending, { explanation: header + entry });
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
+test("study times out after 150 seconds and rejects a malformed completed lesson", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signal: AbortSignal | null | undefined;
+  const fetch = t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    signal = init?.signal;
+    return new Promise<Response>((_resolve, reject) => signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+  });
+  const request = { ...data, action: "study" };
+  const pending = runDirectAi(config, article, request);
+  t.mock.timers.tick(149_999);
+  assert.equal(signal?.aborted, false);
+  t.mock.timers.tick(1);
+  await assert.rejects(pending, error => error instanceof DirectError && error.status === 504);
+  fetch.mock.mockImplementation(async () => output("仅一段普通解释"));
+  await assert.rejects(runDirectAi(config, article, request), error => error instanceof DirectError && error.status === 502);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
 test("a blocked response offers an explicit proxy retry without automatic replay", async t => {
   let direct = 0,
     proxy = 0;
@@ -210,7 +274,7 @@ test("direct explanation reports cumulative text before completion with split UT
   const result = await pending;
   assert.deepEqual(chunks, ["解释😀", "解释😀结束"]);
   assert.equal(result.explanation, "解释😀结束");
-  assert.ok(result.markdown.length);
+  assert.ok(result.markdown?.length);
 });
 
 test("direct streamed explanations cancel pending body reads on dismissal or timeout", { timeout: 3000 }, async t => {

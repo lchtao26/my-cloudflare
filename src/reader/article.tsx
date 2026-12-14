@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefCallback } from "react";
-import { createExplanation, ExplanationDialog, type ExplanationAction } from "./explanation-dialog.tsx";
+import { createExcerptSession, ExplanationDialog, type ExcerptAiAction } from "./explanation-dialog.tsx";
+import { StudyDialog } from "./study-dialog.tsx";
 import { readerByline, type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
 import { HighlightTools, ParagraphChooser, type ParagraphAction } from "./body-actions.tsx";
@@ -47,7 +48,7 @@ export function ArticleRoute({ code, category, page, shared, relocateId }: { cod
   return <Article data={query.data} category={category} page={page} listPage={listPage} relocateId={relocateId} />;
 }
 
-type ArticleAction = ExplanationAction | (ReaderAction & { type: Exclude<ReaderAction["type"], "explain"> });
+type ArticleAction = ExcerptAiAction | (ReaderAction & { type: Exclude<ReaderAction["type"], ExcerptAiAction["type"]> });
 
 function isAbortError(error: unknown) {
   return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
@@ -85,7 +86,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const scroller = useRef<HTMLElement | null>(null);
   const pendingPosition = useRef<{ index: number; top: number } | null>(null);
   const [pinPrompt, setPinPrompt] = useState<ArticleAction | null>(null);
-  const [explanation, setExplanation] = useState<ReturnType<typeof createExplanation> | null>(null);
+  const [excerptSession, setExcerptSession] = useState<ReturnType<typeof createExcerptSession> | null>(null);
   const [failure, setFailure] = useState<{ message: string; retry?: ArticleAction } | null>(null);
   const scrollIntent = useRef(false);
   const [toast, setToast] = useState<{ message: string } | null>(null);
@@ -142,11 +143,11 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     [anchoredMark, hash, mainRef],
   );
 
-  useEffect(() => () => explanation?.controller.abort(), [item.code, explanation]);
+  useEffect(() => () => excerptSession?.controller.abort(), [item.code, excerptSession]);
 
   const mutation = useMutation({
     retry: false,
-    mutationFn: ({ action, pin, session }: { action: ArticleAction; pin?: string; session: ReturnType<typeof createExplanation> | null }) => performAction(item.code, action, pin, session?.controller.signal, data, session?.onText),
+    mutationFn: ({ action, pin, session }: { action: ArticleAction; pin?: string; session: ReturnType<typeof createExcerptSession> | null }) => performAction(item.code, action, pin, session?.controller.signal, data, session?.onText),
     onSuccess: async (result, { action }) => {
       if (action.type === "favorite") {
         await updateArticleCache(queryClient, item.code, "favorites", current => (current.actions ? { ...current, actions: { ...current.actions, favorite: Boolean(result.favorite) } } : current));
@@ -198,16 +199,16 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   function run(action: ArticleAction, pin?: string) {
     if (mutation.isPending) return;
     setFailure(null);
-    const session = action.type === "explain" ? createExplanation(action) : null;
+    const session = action.type === "explain" || action.type === "study" ? createExcerptSession(action) : null;
     if (session && pin) setPinPrompt(null);
-    setExplanation(session);
+    setExcerptSession(session);
     mutation.mutate(
       { action, pin, session },
       {
         onError(error) {
           if (isAbortError(error)) return;
           if (error instanceof ReaderError && error.requiresPin) {
-            setExplanation(null);
+            setExcerptSession(null);
             setPinPrompt(action);
           } else {
             setPinPrompt(null);
@@ -248,7 +249,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     run({ type: "delete", data: { action: "delete", id } });
   }
 
-  function highlightAction(type: "copy" | "explain" | "delete") {
+  function highlightAction(type: "copy" | "explain" | "study" | "delete") {
     if (!highlight || mutation.isPending) return;
     dismissSelection();
     const { id, field, range } = highlight;
@@ -279,11 +280,11 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       setFailure({ message: submit.kind === "paragraph" ? "段落最多 1500 字。" : "最多选择 1500 字。" });
       return;
     }
-    if (type === "explain") {
+    if (type === "explain" || type === "study") {
       run({
         type,
         quote: text,
-        data: { action: type, field, ranges: JSON.stringify(ranges), context: submit.kind === "paragraph" ? "around" : "paragraph", ...(submit.kind === "ranges" && { save: "1" }) },
+        data: { action: type, field, ranges: JSON.stringify(ranges), context: submit.kind === "paragraph" ? "around" : "paragraph", ...(type === "explain" && submit.kind === "ranges" && { save: "1" }) },
       });
       return;
     }
@@ -371,6 +372,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const bodyProps = { highlights, arrival, holdParagraph: canHold ? holdParagraph : undefined };
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const retryByProxy = mutation.error instanceof DirectConnectionError;
+  const ModelDialog = excerptSession?.action.type === "study" ? StudyDialog : ExplanationDialog;
   const byline = readerByline(item);
   const originalTitle = data.originalTitle || item.title;
   const origTitleLang = data.originalTitle ? data.originalLang : item.titleLang;
@@ -584,20 +586,21 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           </div>
         </ReaderDialog>
       )}
-      {explanation && (
-        <ExplanationDialog
-          session={explanation}
-          lang={explanation.action.data.field === "original" ? data.originalLang : data.lang}
+      {excerptSession && (
+        <ModelDialog
+          session={excerptSession}
+          lang={excerptSession.action.data.field === "original" ? data.originalLang : data.lang}
           pending={mutation.isPending}
           result={mutation.data}
           error={modelError}
           retryByProxy={retryByProxy}
           unavailable={mutation.error instanceof ReaderError && mutation.error.status === 503}
           retry={() => {
-            const { action } = explanation;
-            run(retryByProxy ? { ...action, viaProxy: true, data: { ...action.data, save: "0" } } : action);
+            const { action } = excerptSession;
+            const data = action.type === "explain" ? { ...action.data, save: "0" } : action.data;
+            run(retryByProxy ? { ...action, viaProxy: true, data } : action);
           }}
-          dismiss={() => setExplanation(null)}
+          dismiss={() => setExcerptSession(null)}
         />
       )}
     </div>

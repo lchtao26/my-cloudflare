@@ -2,7 +2,7 @@ import type { ReaderDirectConfig } from "./ai.ts";
 import { queryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { categoryTab, readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderSearchResult, type ResolvedHighlight } from "./data.ts";
 import type { MarkdownNode } from "./explanation-markdown.ts";
-import { checkAbort, EXPLANATION_STREAM_TYPE, InvalidExplanationStream, readStreamLines, type ExplanationFrame } from "./explanation-stream.ts";
+import { checkAbort, EXPLANATION_STREAM_TYPE, InvalidExplanationStream, isReaderAiAction, readStreamLines, type ExplanationFrame, type ReaderAiAction } from "./explanation-stream.ts";
 
 const HIGHLIGHT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -140,7 +140,7 @@ export async function removeHighlightFromListCaches(queryClient: QueryClient, id
 
 export function reconcileArticleOnError(queryClient: QueryClient, code: string, action: ReaderAction, error: unknown) {
   const clientRejected = error instanceof ReaderError && (error.requiresPin || (error.status >= 400 && error.status < 500));
-  if (clientRejected || !(action.data.save === "1" || action.type === "highlight" || action.type === "relocate" || action.type === "delete")) return;
+  if (clientRejected || !((action.type === "explain" && action.data.save === "1") || action.type === "highlight" || action.type === "relocate" || action.type === "delete")) return;
   revalidateReader(code);
   revalidateReader("highlights");
   void queryClient
@@ -254,7 +254,7 @@ type ReaderActionResult = {
 
 type ReaderActionResponse = ReaderActionResult & { direct?: ReaderDirectConfig };
 
-async function readExplanationAction(response: Response, signal: AbortSignal | undefined, onText: (text: string) => void): Promise<ReaderActionResponse> {
+async function readExplanationAction(response: Response, signal: AbortSignal | undefined, onText: (text: string) => void, action: ReaderAiAction): Promise<ReaderActionResponse> {
   let text = "";
   const result = response.headers.get("content-type")?.toLowerCase().startsWith(EXPLANATION_STREAM_TYPE)
     ? await readStreamLines(response, signal, line => {
@@ -272,7 +272,7 @@ async function readExplanationAction(response: Response, signal: AbortSignal | u
         throw new InvalidExplanationStream();
       }).catch(error => {
         if (error instanceof ReaderError || isAbort(error)) throw error;
-        throw new ReaderError("解释连接已中断，请重试。", 502);
+        throw new ReaderError(action === "study" ? "学习连接已中断，请重试。" : "解释连接已中断，请重试。", 502);
       })
     : await response.json<ReaderActionResponse>();
   checkAbort(signal);
@@ -284,7 +284,7 @@ async function readExplanationAction(response: Response, signal: AbortSignal | u
 export class DirectConnectionError extends Error {}
 
 export type ReaderAction = {
-  type: "favorite" | "add-later" | "highlight" | "relocate" | "delete" | "explain";
+  type: "favorite" | "add-later" | "highlight" | "relocate" | "delete" | ReaderAiAction;
   data: Record<string, string>;
   viaProxy?: true;
 };
@@ -300,22 +300,23 @@ export async function performAction(code: string, action: ReaderAction, pin?: st
     // leave the user authenticated for the next attempt.
     await requestJson(path, { ...options, method: "POST", body: new URLSearchParams({ csrf, action: "verify", pin: pin! }) }, "验证失败，请重试。");
   }
-  const requestDirect = article && !action.viaProxy && action.type === "explain";
-  const onExplanation = action.type === "explain" ? onText : undefined;
+  const aiAction = isReaderAiAction(action.type) ? action.type : undefined;
+  const requestDirect = aiAction && article && !action.viaProxy;
+  const data = aiAction ? { ...action.data, action: aiAction } : action.data;
   const { direct, ...result } = await requestJson<ReaderActionResponse>(
     path,
     {
       ...options,
       method: "POST",
-      body: new URLSearchParams({ ...action.data, ...(requestDirect ? { direct: "1" } : {}), ...(onExplanation ? { stream: "1" } : {}), csrf, ...(pin && endpoint !== "highlight" ? { pin } : {}) }),
+      body: new URLSearchParams({ ...data, ...(requestDirect ? { direct: "1" } : {}), ...(aiAction && onText ? { stream: "1" } : {}), csrf, ...(pin && endpoint !== "highlight" ? { pin } : {}) }),
     },
     "操作失败，请稍后重试。",
-    onExplanation && (response => readExplanationAction(response, signal, onExplanation)),
+    aiAction && onText ? response => readExplanationAction(response, signal, onText, aiAction) : undefined,
   );
-  if (!direct || !article) return result;
+  if (!direct || !article || !aiAction) return result;
   const { runDirectAi, DirectError } = await import("./ai.ts");
   try {
-    return { ...result, ...(await runDirectAi(direct, article, action.data, signal, onExplanation)) };
+    return { ...result, ...(await runDirectAi(direct, article, data, signal, onText)) };
   } catch (error) {
     if (error instanceof DirectError && error.status === 0 && direct.proxyAvailable) throw new DirectConnectionError("无法读取直连结果，可能受网络或跨域限制。重试可能重复计费。");
     if (isAbort(error) || error instanceof DirectError) throw error;

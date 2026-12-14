@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { chromium, type Locator } from "playwright-core";
 import type { ReaderArticle } from "../src/reader/data.ts";
 
@@ -30,7 +30,7 @@ async function edges(element: Locator) {
   });
 }
 
-test("article, progress, Zen and explanation keep the same reading column", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+async function openReader(t: TestContext, article: ReaderArticle, study?: string) {
   const browser = await chromium.launch({ channel: "chrome" });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -46,11 +46,18 @@ test("article, progress, Zen and explanation keep the same reading column", { sk
     if (pathname === "/api/session") return route.fulfill({ json: { authenticated: true } });
     if (pathname === "/api/progress/abc123") return route.fulfill({ json: { progress: 0.6 } });
     if (pathname === "/read/highlight/abc123") {
-      return route.fulfill({ json: request.method() === "GET" ? { authenticated: true, csrf: "test" } : { explanation: "它先听见了船的声音。" } });
+      if (request.method() === "GET") return route.fulfill({ json: { authenticated: true, csrf: "test" } });
+      const action = new URLSearchParams(request.postData() || "").get("action");
+      return route.fulfill({ json: { explanation: action === "study" ? study : "它先听见了船的声音。" } });
     }
     return route.abort();
   });
 
+  return page;
+}
+
+test("article, progress, Zen and explanation keep the same reading column", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
   for (const [width, height, column] of [
     [540, 664, 365],
     [393, 844, 341],
@@ -88,4 +95,58 @@ test("article, progress, Zen and explanation keep the same reading column", { sk
     assert.deepEqual(await edges(page.locator("#explanation-quote")), body);
     assert.ok(await page.locator("#explanation-quote").evaluate(node => node.scrollHeight <= node.clientHeight + 1));
   }
+});
+
+test("study keeps the Zen selection, shows readings inline, and restores the dictionary after checking the source", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const quote = "雨だった。傘を忘れた。";
+  const lesson = [
+    '["ja","だった 表示过去。",["当时在下雨。","忘了带伞。"]]',
+    '[1,"雨","あめ","名词","雨","雨が降る。","下雨。","怎么读？","这里读あめ。","",1,1]',
+    '[1,"だった","だった","助动词","当时是。","昨日は雨だった。","昨天下雨。","原形呢？","原形是だ。","だ",0,null,"だ"]',
+    '[2,"傘","かさ","名词","伞","傘を買う。","买伞。","怎么读？","读かさ。","",0,1]',
+  ].join("\n");
+  const page = await openReader(t, { ...article, lang: "ja", body: [{ quote, parts: [{ text: quote }], start: 0, end: quote.length }] }, lesson);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("https://reader.test/r/abc123");
+  const paragraph = page.locator("#body-body[data-hold] [data-paragraph]");
+  const body = await edges(paragraph);
+  await paragraph.press("Enter");
+  await page.getByRole("button", { name: "学习", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "学习" });
+  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+  await button("隐藏假名").waitFor();
+  assert.deepEqual(await edges(dialog.locator("blockquote")), body);
+  assert.deepEqual(await dialog.locator("blockquote rt").allTextContents(), ["あめ", "かさ"]);
+  await button("隐藏假名").click();
+  assert.equal(await dialog.locator("rt").count(), 0);
+  await button("显示假名").click();
+  await dialog.locator("blockquote").getByRole("button", { name: "查看 雨 的词条" }).click();
+  const word = dialog
+    .locator("section")
+    .filter({ has: page.getByText("下雨。", { exact: true }) })
+    .last();
+  await word.getByText("深入了解").click();
+  await button("怎么读？").first().click();
+  await word.getByText("这里读あめ。").waitFor();
+  const top = () => word.evaluate(node => node.getBoundingClientRect().top);
+  const position = await top();
+  await word.getByText("看原文").click();
+  assert.equal(await dialog.locator("blockquote [data-selected] rt").textContent(), "あめ");
+  await button("词典").click();
+  assert.ok(Math.abs((await top()) - position) < 2);
+  await button("下一句").click();
+  assert.equal(await button("下一句").isDisabled(), true);
+  assert.ok(await dialog.getByRole("heading", { name: "第 2 句" }).evaluate(node => node.getBoundingClientRect().top < 55));
+  await dialog
+    .locator("section")
+    .filter({ has: page.getByText("买伞。", { exact: true }) })
+    .last()
+    .getByText("看原文")
+    .click();
+  assert.equal(await dialog.locator("blockquote [data-selected] rt").textContent(), "かさ");
+  assert.equal(await button("下一句").isDisabled(), true);
+  await button("上一句").click();
+  assert.equal(await button("上一句").isDisabled(), true);
+  await button("关闭学习").click();
+  await page.getByRole("dialog", { name: "专注摘录" }).waitFor();
 });
