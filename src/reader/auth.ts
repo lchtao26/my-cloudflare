@@ -49,7 +49,7 @@ function destination(url: URL): string {
   const value = url.searchParams.get("next") || "/reader";
   try {
     const target = new URL(value, url.origin);
-    if (target.origin === url.origin && (/^\/reader\/?$/.test(target.pathname) || /^\/r\/[A-Za-z0-9]{6}\/?$/.test(target.pathname))) {
+    if (target.origin === url.origin && /^\/(?:reader|settings|r\/[A-Za-z0-9]{6})\/?$/.test(target.pathname)) {
       return target.pathname + target.search + target.hash;
     }
   } catch {

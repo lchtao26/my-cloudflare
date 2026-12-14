@@ -10,12 +10,18 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as ReaderRouteImport } from './routes/reader'
+import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as RCodeRouteImport } from './routes/r.$code'
 import { Route as SCodeRouteImport } from './routes/s.$code'
 
 const ReaderRoute = ReaderRouteImport.update({
   id: '/reader',
   path: '/reader',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RCodeRoute = RCodeRouteImport.update({
@@ -31,30 +37,34 @@ const SCodeRoute = SCodeRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/reader': typeof ReaderRoute
+  '/settings': typeof SettingsRoute
   '/r/$code': typeof RCodeRoute
   '/s/$code': typeof SCodeRoute
 }
 export interface FileRoutesByTo {
   '/reader': typeof ReaderRoute
+  '/settings': typeof SettingsRoute
   '/r/$code': typeof RCodeRoute
   '/s/$code': typeof SCodeRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/reader': typeof ReaderRoute
+  '/settings': typeof SettingsRoute
   '/r/$code': typeof RCodeRoute
   '/s/$code': typeof SCodeRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/reader' | '/r/$code' | '/s/$code'
+  fullPaths: '/reader' | '/settings' | '/r/$code' | '/s/$code'
   fileRoutesByTo: FileRoutesByTo
-  to: '/reader' | '/r/$code' | '/s/$code'
-  id: '__root__' | '/reader' | '/r/$code' | '/s/$code'
+  to: '/reader' | '/settings' | '/r/$code' | '/s/$code'
+  id: '__root__' | '/reader' | '/settings' | '/r/$code' | '/s/$code'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   ReaderRoute: typeof ReaderRoute
+  SettingsRoute: typeof SettingsRoute
   RCodeRoute: typeof RCodeRoute
   SCodeRoute: typeof SCodeRoute
 }
@@ -66,6 +76,13 @@ declare module '@tanstack/react-router' {
       path: '/reader'
       fullPath: '/reader'
       preLoaderRoute: typeof ReaderRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/r/$code': {
@@ -87,6 +104,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   ReaderRoute: ReaderRoute,
+  SettingsRoute: SettingsRoute,
   RCodeRoute: RCodeRoute,
   SCodeRoute: SCodeRoute,
 }

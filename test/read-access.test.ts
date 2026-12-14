@@ -18,7 +18,7 @@ function environment() {
 
 test("reading access requires the existing session and login rejects forged requests", async () => {
   const env = environment();
-  for (const path of ["/reader?tab=weekly", `/r/${code}`, "/api/read", "/api/read/search?q=test", `/api/r/${code}`, `/s/${code}`, `/api/s/${code}`]) {
+  for (const path of ["/reader?tab=weekly", "/settings", `/r/${code}`, "/api/read", "/api/read/search?q=test", `/api/r/${code}`, `/s/${code}`, `/api/s/${code}`]) {
     assert.equal(await protectRead(new Request(origin + path), env), null);
   }
   const progress = await protectRead(new Request(`${origin}/api/progress/${code}`), env);
@@ -89,7 +89,7 @@ test("reading access requires the existing session and login rejects forged requ
 
 test("refreshes, other tabs and reading actions do not expire an open login form", async () => {
   const env = environment();
-  const loginUrl = `${origin}/auth?next=%2Freader`;
+  const loginUrl = `${origin}/auth?next=%2Fsettings`;
   const first = await readLogin(new Request(loginUrl), env);
   const firstHtml = await first.text();
   const token = firstHtml.match(/name="csrf" value="([a-f0-9]+)"/)![1]!;
@@ -131,7 +131,7 @@ test("refreshes, other tabs and reading actions do not expire an open login form
   assert.equal((await wrong.text()).match(/name="csrf" value="([a-f0-9]+)"/)?.[1], token);
   const success = await submit("012345");
   assert.equal(success.status, 303);
-  assert.equal(success.headers.get("Location"), "/reader");
+  assert.equal(success.headers.get("Location"), "/settings");
 });
 
 test("login page reuses the PIN input and submits once when six digits are entered", async () => {

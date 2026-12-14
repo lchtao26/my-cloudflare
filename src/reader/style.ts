@@ -1,4 +1,5 @@
 import { PIN_DARK_STYLE, PIN_STYLE } from "./favorite.ts";
+import { SETTINGS_STYLE } from "./settings-style.ts";
 import { studyStyle } from "./study-style.ts";
 import { ZEN_STYLE } from "./zen-style.ts";
 
@@ -116,7 +117,6 @@ export const EINK_STYLE = [
   ".read-bar-title{margin:0;font-weight:700;text-align:center;}",
   ".read-bar-side{display:flex;justify-content:flex-end;min-width:0;}",
   ".read-bar-side:first-child{justify-content:flex-start;}",
-  "#account-dialog{width:calc(100% - 3.25rem);max-width:20rem;padding:1rem;border:1px solid currentColor;background:inherit;color:inherit}.account-heading,.account-session{display:flex;justify-content:space-between;align-items:center}.account-heading h2{margin:0;font-size:1.125em}.account-session{border-top:1px solid;padding-top:0.75rem}.account-heading button,.account-session button{min-height:2.75rem;padding:0.2rem 0.5rem;border:1px solid currentColor;background:transparent;color:inherit;font:inherit;cursor:pointer}.account-ai{min-width:0;margin:1rem 0;padding:0;border:0}.account-ai legend{padding:0;font-weight:700}.account-ai label{display:flex;align-items:center;min-height:2.75rem}.account-ai input{width:1rem;height:1rem;margin:0 0.6rem 0 0;filter:grayscale(1)}.account-ai-status{margin:0;font-size:0.875em}",
   ".read-bar a,.read-bar button{flex:none;display:inline-flex;align-items:center;justify-content:center;min-height:2.25rem;min-width:3.25rem;margin:0.15rem 0;padding:0.2rem 0.5rem;border:1px solid #000;background:#fff;color:#000;font:inherit;font-weight:700;text-decoration:none;cursor:pointer;}",
   ".read-bar button.read-bar-icon{min-width:2.25rem;padding:0;border:0;background:transparent;}",
   ".read-bar button.read-bar-icon svg{pointer-events:none;flex:none;}",
@@ -217,6 +217,7 @@ export const EINK_STYLE = [
 
   ZEN_STYLE,
   studyStyle,
+  SETTINGS_STYLE,
 
   ".dialog-actions{flex:none;display:flex;justify-content:flex-end;margin:0.75rem -1rem 0;padding:0.75rem 1rem 0;border-top:1px solid #000}.dialog-actions button{flex:none;min-height:2.25rem;min-width:3.25rem;margin:0 0 0 0.35rem;padding:0.2rem 0.5rem;border:1px solid #000;background:#fff;color:#000;font:inherit}.dialog-actions button:focus-visible{outline:3px solid #000;outline-offset:3px}#explanation-text ul{list-style:disc}#explanation-text ol{list-style:decimal}#explanation-text ul,#explanation-text ol{padding-left:1.5em}#explanation-text li,#explanation-text li:last-child{border:0;padding:0;margin:0}#explanation-text h1,#explanation-text h2,#explanation-text h3,#explanation-text h4,#explanation-text h5,#explanation-text h6{font-size:1em;line-height:1.6;margin:0.85em 0;font-weight:700}#explanation-text blockquote{border-left:2px solid #000;margin:0.85em 0;padding-left:0.75em}#explanation-text pre{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}#explanation-text pre,#explanation-text code{font-family:monospace;font-size:0.95em}",
   "#favorite-dialog .favorite-close{min-height:2.75rem;min-width:3.25rem;margin:1rem 0 0 auto;padding:0.2rem 0.5rem;border:1px solid currentColor;background:transparent;text-decoration:none}",

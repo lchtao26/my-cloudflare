@@ -226,7 +226,8 @@ export function readSessionQuery() {
       const response = await fetch("/api/session", { credentials: "same-origin", cache: "no-store", signal });
       if (!response.ok) throw new Error("无法确认登录状态");
       const data = (await response.json()) as { authenticated?: boolean; openaiAvailable?: boolean };
-      const authenticated = data.authenticated === true;
+      if (!data || typeof data.authenticated !== "boolean") throw new Error("无法确认登录状态");
+      const { authenticated } = data;
       return { authenticated, openaiAvailable: authenticated && data.openaiAvailable === true };
     },
     staleTime: Number.POSITIVE_INFINITY,

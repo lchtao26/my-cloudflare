@@ -3,6 +3,7 @@ import type { ParagraphSelection } from "./body.tsx";
 import { matchingHighlight, type HighlightToolsAnchor } from "./chrome.ts";
 import type { ResolvedHighlight } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
+import { SparkIcon } from "./icons.tsx";
 import { chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoice, resolveLineSentences, resolveParagraphLines, returnToParentChoice, selectCharRange, toggleCharChoice, toggleLineChoice, toggleSentenceChoice, type ChooserState, type ChooserSubmit } from "./paragraph-lines.ts";
 import { beginPress, installReleaseGuard, MOVE_SLOP_PX, type PressHandle } from "./press-hold.ts";
 import { tokenizeGraphemes, type TokenRange } from "./tokenize.ts";
@@ -21,12 +22,6 @@ type CharDrag = {
 };
 
 const closingPunctuation = new Set("，。！？、：；…％）】》〉」』〕”’.,!?:;%)]}");
-
-const explainIcon = (
-  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M12 3.5l1.6 4.9L18.5 10l-4.9 1.6L12 16.5l-1.6-4.9L5.5 10l4.9-1.6L12 3.5zM18.5 16.5l.7 2.1 2.1.7-2.1.7-.7 2.1-.7-2.1-2.1-.7 2.1-.7.7-2.1z" />
-  </svg>
-);
 
 export const studyIcon = (
   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -54,7 +49,7 @@ function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled
   return (
     <>
       <button id="body-explain" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("explain")}>
-        {explainIcon}
+        <SparkIcon size={19} />
         解释
       </button>
       <button id="body-study" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("study")}>

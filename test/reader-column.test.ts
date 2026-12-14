@@ -39,7 +39,7 @@ async function openReader(t: TestContext, article: ReaderArticle, study?: string
     const request = route.request();
     const { origin, pathname } = new URL(request.url());
     if (origin !== "https://reader.test") return route.abort();
-    if (pathname === "/r/abc123" || pathname === "/reader") return route.fulfill({ path: "dist/client/_shell.html" });
+    if (pathname === "/r/abc123" || pathname === "/reader" || pathname === "/settings") return route.fulfill({ path: "dist/client/_shell.html" });
     if (pathname.startsWith("/assets/")) return route.fulfill({ path: join("dist/client", pathname) });
     if (pathname === "/api/r/abc123") return route.fulfill({ json: article });
     if (pathname === "/api/read") return route.fulfill({ json: { kind: "articles", items: [article.item], hasMore: false } });
@@ -72,6 +72,9 @@ test("article, progress, Zen and explanation keep the same reading column", { sk
     const list = await edges(page.locator(".read-list"));
     const header = await edges(page.locator(".read-bar"));
     const categories = await edges(page.locator(".categories"));
+    await page.goto("https://reader.test/settings");
+    await page.getByRole("heading", { name: "账户设置" }).waitFor();
+    const settings = await edges(page.getByRole("main"));
     await page.goto(`https://reader.test/r/abc123?relocate=${mark.id}`);
     const relocation = await edges(page.locator(".relocate-bar-row"));
     await page.goto("https://reader.test/r/abc123");
@@ -88,7 +91,7 @@ test("article, progress, Zen and explanation keep the same reading column", { sk
     const excerpt = await edges(page.locator("#explanation-quote"));
     const answer = await edges(page.locator("#explanation-text p"));
     const expected = [(width - column) / 2, (width + column) / 2];
-    const mismatches = Object.entries({ list, header, categories, relocation, body, progress, sync: syncEdges, zen, excerpt, answer }).filter(([, [left, right]]) => left !== expected[0] || right !== expected[1]);
+    const mismatches = Object.entries({ list, header, categories, settings, relocation, body, progress, sync: syncEdges, zen, excerpt, answer }).filter(([, [left, right]]) => left !== expected[0] || right !== expected[1]);
     assert.deepEqual(mismatches, [], `Expected edges ${expected} at ${width}px. Use .reader-column or its shared width and gutter in src/reader/style.ts.`);
     assert.ok(syncBottom <= contentTop, "Keep the progress prompt above the scrolling article");
     await page.getByRole("button", { name: "展开摘录" }).click();
@@ -114,23 +117,28 @@ test("the account sets one device provider for explanation and study", { skip: !
     if (!openaiAvailable) return route.fulfill({ status: 503, json: { error: "解释暂不可用。" } });
     return route.fulfill({ json: { explanation: action === "study" ? lesson : "当时在下雨。" } });
   });
-  const dialog = page.getByRole("dialog", { name: "账户" });
-  const account = page.getByRole("button", { name: "账户", exact: true });
-  const domestic = dialog.getByRole("radio", { name: "302.AI（国内）" });
-  const official = dialog.getByRole("radio", { name: "OpenAI 官方" });
+  const account = page.getByRole("link", { name: "账户", exact: true });
+  const home = page.getByRole("link", { name: "首页", exact: true });
+  const domestic = page.getByRole("radio", { name: "302.AI", exact: true });
+  const official = page.getByRole("radio", { name: "OpenAI", exact: true });
   await page.goto("https://reader.test/reader");
   await account.click();
-  await dialog.getByRole("heading", { name: "账户设置" }).waitFor();
-  await dialog.getByRole("group", { name: "AI 服务（解释与学习）" }).waitFor();
+  await page.waitForURL("https://reader.test/settings");
+  await page.getByRole("heading", { name: "账户设置" }).waitFor();
+  await page.getByRole("radiogroup", { name: "AI 服务" }).waitFor();
   assert.ok(await domestic.isChecked());
-  assert.ok(await dialog.getByRole("button", { name: "退出登录" }).isVisible());
+  assert.ok(await page.getByRole("button", { name: "退出登录" }).isVisible());
+  assert.equal(await page.getByRole("dialog").count(), 0);
   await domestic.press("ArrowDown");
   assert.ok(await official.isChecked());
-  await dialog.getByRole("button", { name: "完成" }).click();
-  await page.reload();
-  await account.click();
+  await page.getByText("302.AI", { exact: true }).click();
+  assert.ok(await domestic.isChecked());
+  await page.getByText("OpenAI", { exact: true }).click();
   assert.ok(await official.isChecked());
-  await dialog.getByRole("button", { name: "完成" }).click();
+  await page.reload();
+  await official.waitFor();
+  assert.ok(await official.isChecked());
+  await home.click();
 
   await page.getByRole("link", { name: "归途", exact: true }).click();
   const paragraph = page.locator("#body-body[data-hold] [data-paragraph]");
@@ -150,13 +158,98 @@ test("the account sets one device provider for explanation and study", { skip: !
   await account.click();
   assert.ok(await official.isDisabled());
   assert.ok(await official.isChecked());
-  await dialog.getByText("OpenAI 官方暂不可用。", { exact: true }).waitFor();
-  await dialog.getByRole("button", { name: "完成" }).click();
+  await page.getByText(/OpenAI 暂不可用。/).waitFor();
+  await home.click();
   await page.getByRole("link", { name: "归途", exact: true }).click();
   await paragraph.press("Enter");
   await page.getByRole("button", { name: "解释", exact: true }).click();
   await page.getByRole("button", { name: "复制摘录" }).waitFor();
   assert.deepEqual(submissions.slice(2), [["explain", "openai", null]]);
+});
+
+test("returning from account settings restores the reader tab, page and scroll position", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const readerUrl = "https://reader.test/reader?tab=likes&page=3";
+  const items = Array.from({ length: 24 }, (_, index) => ({ ...article.item, code: `note${String(index).padStart(2, "0")}`, title: `收藏文章 ${index + 1}` }));
+  await page.route("https://reader.test/api/read?tab=likes&page=3", route => route.fulfill({ json: { kind: "articles", items, hasMore: false } }));
+  const account = page.getByRole("link", { name: "账户", exact: true });
+  const title = page.getByRole("heading", { name: "账户设置" });
+  await page.goto(readerUrl);
+  await page.getByRole("link", { name: "收藏文章 24", exact: true }).waitFor();
+  const position = await page.evaluate(async () => {
+    window.scrollTo(0, 625);
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    return window.scrollY;
+  });
+  assert.equal(position, 625);
+
+  await account.click();
+  await title.waitFor();
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+  await page.getByRole("link", { name: "首页", exact: true }).click();
+  await page.waitForURL(readerUrl);
+  await page.waitForFunction(y => Math.abs(window.scrollY - y) < 1, position);
+  assert.equal(await page.getByRole("link", { name: "收藏", exact: true }).getAttribute("aria-current"), "page");
+
+  await account.click();
+  await title.waitFor();
+  await page.goBack();
+  await page.waitForURL(readerUrl);
+  await page.waitForFunction(y => Math.abs(window.scrollY - y) < 1, position);
+});
+
+test("direct settings distinguish session failure from a guest and offer a safe route home", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  let session: { authenticated?: boolean } = {};
+  await page.route("https://reader.test/api/session", route => route.fulfill({ json: session }));
+  await page.goto("https://reader.test/settings");
+  assert.match((await page.getByRole("alert").textContent()) ?? "", /无法确认登录状态。/);
+  assert.equal(await page.getByRole("link", { name: "登录", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("radio").count(), 0);
+
+  session = { authenticated: false };
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  const login = page.getByRole("link", { name: "登录", exact: true });
+  assert.equal(await login.getAttribute("href"), "/auth?next=%2Fsettings");
+  assert.equal(await page.getByRole("button", { name: "退出登录", exact: true }).count(), 0);
+  await page.getByRole("link", { name: "首页", exact: true }).click();
+  await page.waitForURL("https://reader.test/reader");
+  await page.getByRole("banner").waitFor();
+  assert.equal(await login.getAttribute("href"), "/auth?next=%2Freader");
+});
+
+test("logout requires confirmation and returns to the reader as a guest", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  let authenticated = true;
+  const logoutMethods: string[] = [];
+  await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated } }));
+  await page.route("https://reader.test/logout", route => {
+    logoutMethods.push(route.request().method());
+    authenticated = false;
+    return route.fulfill({ status: 303, headers: { Location: "/reader" } });
+  });
+  await page.goto("https://reader.test/settings");
+  const logout = page.getByRole("button", { name: "退出登录", exact: true });
+  const cancel = page.getByRole("button", { name: "取消", exact: true });
+  const confirm = page.getByRole("button", { name: "确认退出", exact: true });
+  await logout.press("Enter");
+  await cancel.waitFor();
+  assert.ok(await cancel.evaluate(node => node === document.activeElement));
+  await page.keyboard.press("Enter");
+  await logout.waitFor();
+  assert.equal(await confirm.count(), 0);
+
+  await logout.press("Enter");
+  await confirm.press("Escape");
+  assert.ok(await logout.evaluate(node => node === document.activeElement));
+  assert.deepEqual(logoutMethods, []);
+
+  await logout.click();
+  await confirm.click();
+  await page.waitForURL("https://reader.test/reader");
+  await page.getByRole("link", { name: "登录", exact: true }).waitFor();
+  assert.deepEqual(logoutMethods, ["POST"]);
 });
 
 test("study keeps the Zen selection, shows readings inline, and restores the dictionary after checking the source", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
