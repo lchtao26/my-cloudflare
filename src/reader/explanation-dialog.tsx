@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ReaderAiProvider } from "./ai-provider.ts";
 import { copyText } from "./clipboard.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import type { explanationMarkdown, MarkdownNode } from "./explanation-markdown.ts";
 import type { ReaderAiAction } from "./explanation-stream.ts";
+import { SparkIcon } from "./icons.tsx";
 import { renderMarkdown } from "./markdown-elements.ts";
 import type { ReaderAction } from "./queries.ts";
 
-export type ExcerptAiAction = ReaderAction & { type: ReaderAiAction; quote: string };
+export type ExcerptAiAction = ReaderAction & { type: ReaderAiAction; quote: string; data: { provider: ReaderAiProvider } };
 
 export function createExcerptSession(action: ExcerptAiAction) {
   let text = "";
@@ -94,9 +96,7 @@ export function ExplanationDialog({ session, lang, result, pending, error, unava
         <div className="explanation-page reader-column">
           <Excerpt quote={session.action.quote} lang={lang} />
           <div className="explanation-heading">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 3.5l1.6 4.9L18.5 10l-4.9 1.6L12 16.5l-1.6-4.9L5.5 10l4.9-1.6L12 3.5zM18.5 16.5l.7 2.1 2.1.7-2.1.7-.7 2.1-.7-2.1-2.1-.7 2.1-.7.7-2.1z" />
-            </svg>
+            <SparkIcon />
             解释
             <span role="status">{pending ? (partial ? "生成中…" : "正在生成…") : ""}</span>
           </div>

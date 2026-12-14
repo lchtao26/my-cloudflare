@@ -1276,26 +1276,92 @@ test("reader direct credentials require explicit authenticated JSON POST and pre
   assert.equal(paidCalls, 3, "missing dedicated key, reused key and legacy callers retain the proxy");
 });
 
+test("AI presets fix the Responses endpoint and keep official credentials inside the Worker", async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "proxy-key", AI302_READER_API_KEY: "reader-key", AI302_READER_REGION: "global", OPENAI_API_KEY: "official-key" };
+  const { csrf, cookie } = await highlightSession(env);
+  const upstream: Array<{ url: string; auth: string | null; body: { model: string; input: string; store: boolean } }> = [];
+  let redirect = false;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
+    assert.equal(init?.redirect, "manual");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("User-Agent"), "Reader/1.0");
+    assert.equal(headers.get("Accept"), "application/json");
+    upstream.push({ url: String(input), auth: headers.get("Authorization"), body: JSON.parse(String(init?.body)) });
+    if (redirect) return new Response(null, { status: 307, headers: { Location: "https://outside.example/" } });
+    return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "解释" }] }] });
+  });
+  t.mock.method(console, "error", () => {});
+  const post = (values: Record<string, string>, bindings = env, auth = cookie) => {
+    const body = new URLSearchParams({ csrf, action: "explain", field: "translation", start: "5", end: "7", quote: "重复", ...values });
+    return worker.fetch(new Request(url, { method: "POST", headers: { Origin: origin, Cookie: auth, Accept: "application/json" }, body }), bindings);
+  };
+
+  const direct = await post({ provider: "ai302", direct: "1", origin: "https://outside.example" });
+  assert.deepEqual(((await direct.json()) as { direct: unknown }).direct, { kind: "ai302", apiKey: "reader-key", proxyAvailable: true, origin: "https://api.302ai.cn" });
+  assert.equal(upstream.length, 0);
+
+  assert.equal((await post({ provider: "ai302", direct: "1" }, { ...env, AI302_READER_API_KEY: "" })).status, 200);
+  const reused = await post({ provider: "ai302", direct: "1" }, { ...env, AI302_READER_API_KEY: " official-key " });
+  assert.equal(reused.status, 200);
+  assert.ok(!(await reused.text()).includes("official-key"));
+  const official = await post({ provider: "openai", direct: "1", origin: "https://outside.example" });
+  assert.equal(official.status, 200);
+  const officialResult = (await official.json()) as { explanation?: string; direct?: unknown };
+  assert.equal(officialResult.explanation, "解释");
+  assert.equal(officialResult.direct, undefined);
+  assert.ok(!JSON.stringify(officialResult).includes("official-key"));
+  assert.deepEqual(
+    upstream.map(({ url, auth }) => [url, auth]),
+    [
+      ["https://api.302ai.cn/v1/responses", "Bearer proxy-key"],
+      ["https://api.302ai.cn/v1/responses", "Bearer proxy-key"],
+      ["https://api.openai.com/v1/responses", "Bearer official-key"],
+    ],
+  );
+  assert.deepEqual(upstream[0]?.body, upstream[2]?.body);
+  assert.equal(upstream[2]?.body.model, "gpt-6-luna");
+  assert.equal(upstream[2]?.body.store, false);
+  assert.match(upstream[2]?.body.input ?? "", /解释一下：重复$/);
+
+  assert.equal((await post({ provider: "openai", direct: "1" }, { ...env, OPENAI_API_KEY: " " })).status, 503);
+  assert.equal((await post({ provider: "ai302" }, { ...env, AI302_API_KEY: " official-key " })).status, 503);
+  for (const provider of ["", "other", "https://outside.example"]) assert.equal((await post({ provider, direct: "1" })).status, 400);
+  assert.equal((await post({ provider: "openai" }, env, cookie.split("; ")[0])).status, 401);
+  assert.equal((await post({ provider: "openai", quote: "不符", direct: "1" })).status, 409);
+  assert.equal(upstream.length, 3);
+
+  redirect = true;
+  assert.equal((await post({ provider: "openai", direct: "1" })).status, 502);
+  assert.equal(upstream.length, 4);
+  assert.equal(upstream[3]?.url, "https://api.openai.com/v1/responses");
+});
+
 test("study reuses authenticated selection and streaming without saving a highlight even when save=1", async t => {
   const { db, sql } = database();
   t.after(() => sql.close());
-  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "private-key", AI302_READER_API_KEY: "reader-key" };
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "private-key", AI302_READER_API_KEY: "reader-key", OPENAI_API_KEY: "official-key" };
   const { csrf, cookie } = await highlightSession(env);
   const header = '["en","这是正文选区。",["原始的。"]]\n';
   const entry = '[1,"Original","/əˈrɪdʒənəl/","形容词","最初的。","The original text.","原文。","该词修饰什么？","它修饰 text。","original",0,null]';
   const frame = (type: string, fields: object) => `data: ${JSON.stringify({ type, ...fields })}\n\n`;
-  let upstreamCalls = 0;
+  const upstream: Array<{ url: string; auth: string | null }> = [];
   t.mock.method(AbortSignal, "timeout", (milliseconds: number) => {
     assert.equal(milliseconds, 150_000);
     return new AbortController().signal;
   });
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
-    assert.equal(input, "https://api.302.ai/v1/responses");
     const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, "gpt-5.4");
     assert.equal(body.stream, true);
     assert.match(body.input, /"选文":\["Original"\]/);
-    upstreamCalls++;
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("User-Agent"), "Reader/1.0");
+    assert.equal(headers.get("Accept"), "text/event-stream");
+    upstream.push({ url: String(input), auth: headers.get("Authorization") });
     return new Response(frame("response.output_text.delta", { delta: header }) + frame("response.output_text.delta", { delta: entry }) + frame("response.completed", { response: { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: header + entry }] }] } }), {
       headers: { "content-type": "text/event-stream" },
     });
@@ -1318,22 +1384,27 @@ test("study reuses authenticated selection and streaming without saving a highli
   const direct = await post({ direct: "1" });
   assert.equal(direct.status, 200);
   assert.deepEqual(await direct.json(), { ok: true, favorite: true, direct: { kind: "ai302", apiKey: "reader-key", proxyAvailable: true, origin: "https://api.302ai.cn" } });
-  assert.equal(upstreamCalls, 0);
-  const response = await post();
-  assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type") ?? "", /^application\/x-ndjson/);
-  assert.deepEqual(
-    (await response.text())
-      .trim()
-      .split("\n")
-      .map(line => JSON.parse(line)),
-    [
-      { type: "delta", delta: header },
-      { type: "delta", delta: entry },
-      { type: "result", result: { ok: true, favorite: true, explanation: header + entry } },
-    ],
-  );
-  assert.equal(upstreamCalls, 1);
+  assert.equal(upstream.length, 0);
+  for (const provider of ["ai302", "openai"]) {
+    const response = await post({ provider });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /^application\/x-ndjson/);
+    assert.deepEqual(
+      (await response.text())
+        .trim()
+        .split("\n")
+        .map(line => JSON.parse(line)),
+      [
+        { type: "delta", delta: header },
+        { type: "delta", delta: entry },
+        { type: "result", result: { ok: true, favorite: true, explanation: header + entry } },
+      ],
+    );
+  }
+  assert.deepEqual(upstream, [
+    { url: "https://api.302ai.cn/v1/responses", auth: "Bearer private-key" },
+    { url: "https://api.openai.com/v1/responses", auth: "Bearer official-key" },
+  ]);
   assert.equal((sql.prepare("SELECT count(*) AS n FROM highlights").get() as { n: number }).n, 0);
 });
 

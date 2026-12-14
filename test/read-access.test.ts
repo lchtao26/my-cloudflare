@@ -18,7 +18,7 @@ function environment() {
 
 test("reading access requires the existing session and login rejects forged requests", async () => {
   const env = environment();
-  for (const path of ["/reader?tab=weekly", `/r/${code}`, "/api/read", "/api/read/search?q=test", `/api/r/${code}`, `/s/${code}`, `/api/s/${code}`]) {
+  for (const path of ["/reader?tab=weekly", "/settings", `/r/${code}`, "/api/read", "/api/read/search?q=test", `/api/r/${code}`, `/s/${code}`, `/api/s/${code}`]) {
     assert.equal(await protectRead(new Request(origin + path), env), null);
   }
   const progress = await protectRead(new Request(`${origin}/api/progress/${code}`), env);
@@ -27,6 +27,8 @@ test("reading access requires the existing session and login rejects forged requ
   assert.equal(progress.headers.get("Cache-Control"), "no-store");
   assert.equal((await readSession(new Request(`${origin}/api/session`), env)).headers.get("Cache-Control"), "no-store");
   assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`), env)).json(), { authenticated: false });
+  const openaiEnv = { ...env, OPENAI_API_KEY: "test-official-key" };
+  assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`), openaiEnv)).json(), { authenticated: false });
   const loginUrl = `${origin}/auth?next=${encodeURIComponent(`/r/${code}?tab=weekly`)}`;
   const login = await readLogin(new Request(loginUrl), env);
   const csrfCookie = login.headers.get("set-cookie")!.split(";")[0]!;
@@ -46,6 +48,11 @@ test("reading access requires the existing session and login rejects forged requ
   assert.match(session, /^__Host-read-session=/);
   assert.equal(await protectRead(new Request(`${origin}/api/progress/${code}`, { headers: { Cookie: session } }), env), null);
   assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`, { headers: { Cookie: session } }), env)).json(), { authenticated: true });
+  const sessionRequest = new Request(`${origin}/api/session`, { headers: { Cookie: session } });
+  const configuredSession = await readSession(sessionRequest, openaiEnv);
+  assert.equal(configuredSession.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await configuredSession.json(), { authenticated: true, openaiAvailable: true });
+  assert.deepEqual(await (await readSession(sessionRequest, { ...openaiEnv, OPENAI_API_KEY: "  " })).json(), { authenticated: true });
   assert.ok(await protectRead(new Request(`${origin}/api/progress/${code}`, { headers: { Cookie: session } }), { ...env, FAVORITE_PIN: "654321" }));
   assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`, { headers: { Cookie: session } }), { ...env, FAVORITE_PIN: "654321" })).json(), { authenticated: false });
   assert.equal((await readSession(new Request(`${origin}/api/session`, { method: "POST", headers: { Origin: origin, Cookie: session } }), env)).status, 405);
@@ -82,7 +89,7 @@ test("reading access requires the existing session and login rejects forged requ
 
 test("refreshes, other tabs and reading actions do not expire an open login form", async () => {
   const env = environment();
-  const loginUrl = `${origin}/auth?next=%2Freader`;
+  const loginUrl = `${origin}/auth?next=%2Fsettings`;
   const first = await readLogin(new Request(loginUrl), env);
   const firstHtml = await first.text();
   const token = firstHtml.match(/name="csrf" value="([a-f0-9]+)"/)![1]!;
@@ -124,7 +131,7 @@ test("refreshes, other tabs and reading actions do not expire an open login form
   assert.equal((await wrong.text()).match(/name="csrf" value="([a-f0-9]+)"/)?.[1], token);
   const success = await submit("012345");
   assert.equal(success.status, 303);
-  assert.equal(success.headers.get("Location"), "/reader");
+  assert.equal(success.headers.get("Location"), "/settings");
 });
 
 test("login page reuses the PIN input and submits once when six digits are entered", async () => {

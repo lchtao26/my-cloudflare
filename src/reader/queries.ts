@@ -1,4 +1,5 @@
 import type { ReaderDirectConfig } from "./ai.ts";
+import type { ReaderAiProvider } from "./ai-provider.ts";
 import { queryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { categoryTab, readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderSearchResult, type ResolvedHighlight } from "./data.ts";
 import type { MarkdownNode } from "./explanation-markdown.ts";
@@ -224,8 +225,10 @@ export function readSessionQuery() {
     queryFn: async ({ signal }) => {
       const response = await fetch("/api/session", { credentials: "same-origin", cache: "no-store", signal });
       if (!response.ok) throw new Error("无法确认登录状态");
-      const data = (await response.json()) as { authenticated?: boolean };
-      return data.authenticated === true;
+      const data = (await response.json()) as { authenticated?: boolean; openaiAvailable?: boolean };
+      if (!data || typeof data.authenticated !== "boolean") throw new Error("无法确认登录状态");
+      const { authenticated } = data;
+      return { authenticated, openaiAvailable: authenticated && data.openaiAvailable === true };
     },
     staleTime: Number.POSITIVE_INFINITY,
   });
@@ -285,7 +288,7 @@ export class DirectConnectionError extends Error {}
 
 export type ReaderAction = {
   type: "favorite" | "add-later" | "highlight" | "relocate" | "delete" | ReaderAiAction;
-  data: Record<string, string>;
+  data: Record<string, string> & { provider?: ReaderAiProvider };
   viaProxy?: true;
 };
 
@@ -301,19 +304,22 @@ export async function performAction(code: string, action: ReaderAction, pin?: st
     await requestJson(path, { ...options, method: "POST", body: new URLSearchParams({ csrf, action: "verify", pin: pin! }) }, "验证失败，请重试。");
   }
   const aiAction = isReaderAiAction(action.type) ? action.type : undefined;
-  const requestDirect = aiAction && article && !action.viaProxy;
+  const requestDirect = aiAction && action.data.provider !== "openai" && article && !action.viaProxy;
   const data = aiAction ? { ...action.data, action: aiAction } : action.data;
+  const body = new URLSearchParams({ ...data, ...(aiAction && onText ? { stream: "1" } : {}), csrf, ...(pin && endpoint !== "highlight" ? { pin } : {}) });
+  if (requestDirect) body.set("direct", "1");
+  else if (aiAction) body.delete("direct");
   const { direct, ...result } = await requestJson<ReaderActionResponse>(
     path,
     {
       ...options,
       method: "POST",
-      body: new URLSearchParams({ ...data, ...(requestDirect ? { direct: "1" } : {}), ...(aiAction && onText ? { stream: "1" } : {}), csrf, ...(pin && endpoint !== "highlight" ? { pin } : {}) }),
+      body,
     },
     "操作失败，请稍后重试。",
     aiAction && onText ? response => readExplanationAction(response, signal, onText, aiAction) : undefined,
   );
-  if (!direct || !article || !aiAction) return result;
+  if (!requestDirect || !direct) return result;
   const { runDirectAi, DirectError } = await import("./ai.ts");
   try {
     return { ...result, ...(await runDirectAi(direct, article, data, signal, onText)) };

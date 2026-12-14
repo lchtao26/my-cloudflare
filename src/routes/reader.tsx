@@ -1,14 +1,14 @@
-import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { READ_CATEGORIES, readCategory, type ReaderHighlight, type ReaderList } from "../reader/data.ts";
+import { READ_CATEGORIES, readCategory, type ReadCategory, type ReaderHighlight, type ReaderList } from "../reader/data.ts";
 import { ReaderDialog } from "../reader/dialog.tsx";
 import { PinForm } from "../reader/pin-dialog.tsx";
-import { articleQuery, listKey, listQuery, performAction, ReaderError, readerSearch, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader, validateReaderSearch } from "../reader/queries.ts";
+import { articleQuery, listKey, listQuery, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader, validateReaderSearch } from "../reader/queries.ts";
 import { LoadingStatus } from "../reader/loading.tsx";
 import { usePullToRefresh } from "../reader/pull-to-refresh.ts";
 import { useReaderScroll } from "../reader/reading.ts";
-import { ArticleByline } from "../reader/search-dialog.tsx";
+import { ArticleByline, ReaderSearchDialog, SearchIcon } from "../reader/search-dialog.tsx";
 
 export const Route = createFileRoute("/reader")({
   ssr: false,
@@ -19,10 +19,44 @@ export const Route = createFileRoute("/reader")({
 function ReadingList() {
   const { tab, page = 1 } = Route.useSearch();
   const category = readCategory(tab);
-  return <CategoryList key={category} category={category} page={page} />;
+  return (
+    <>
+      <ReadBar category={category} page={page} />
+      <CategoryList key={category} category={category} page={page} />
+    </>
+  );
 }
 
-function CategoryList({ category, page }: { category: ReturnType<typeof readCategory>; page: number }) {
+function ReadBar({ category, page }: { category: ReadCategory; page: number }) {
+  const [searchOpen, setSearchOpen] = useState(false);
+  const next = useLocation({ select: location => location.pathname + location.searchStr });
+  const { data: session } = useQuery(readSessionQuery());
+  const authenticated = session?.authenticated;
+
+  return (
+    <>
+      <header className="read-bar">
+        <div className="read-bar-side">
+          <button type="button" className="read-bar-icon" aria-label="搜索" onClick={() => setSearchOpen(true)}>
+            <SearchIcon />
+          </button>
+        </div>
+        <p className="read-bar-title">Reader</p>
+        <div className="read-bar-side">
+          {authenticated === false && <a href={`/auth?next=${encodeURIComponent(next)}`}>登录</a>}
+          {authenticated && (
+            <Link to="/settings" state={{ readerListPage: page, readerListCategory: category }}>
+              账户
+            </Link>
+          )}
+        </div>
+      </header>
+      {searchOpen && <ReaderSearchDialog category={category} listPage={page} dismiss={() => setSearchOpen(false)} />}
+    </>
+  );
+}
+
+function CategoryList({ category, page }: { category: ReadCategory; page: number }) {
   const queryClient = useQueryClient();
   const query = useInfiniteQuery<ReaderList, Error, InfiniteData<ReaderList, number>, readonly unknown[], number>({
     queryKey: ["reader", "infinite", category, page],
