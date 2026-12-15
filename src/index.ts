@@ -1,4 +1,4 @@
-import { explainParagraphContext, readAiResult, readerAiRequest, selectionRanges, type ReaderAiRequest, type ReaderDirectConfig } from "./reader/ai.ts";
+import { DirectError, explainParagraphContext, readAiResult, readProviderError, readerAiRequest, selectionRanges, type ReaderAiRequest, type ReaderDirectConfig } from "./reader/ai.ts";
 import { isReaderAiProvider, type ReaderAiProvider } from "./reader/ai-provider.ts";
 import { captureException, logger } from "@sentry/core";
 import { generateRssFeed, type RssFeed } from "feedsmith";
@@ -174,8 +174,6 @@ type NotionProperty = {
 type WorkerBindings = FavoriteBindings & {
   HIGHLIGHTS_DB?: D1Database;
   AI302_API_KEY?: string;
-  AI302_READER_API_KEY?: string;
-  AI302_READER_REGION?: string;
   OPENAI_API_KEY?: string;
   INSTAPAPER_CONSUMER_ID?: string;
   INSTAPAPER_CONSUMER_SECRET?: string;
@@ -575,23 +573,19 @@ function highlightError(message: string, status: number): Response {
 
 const AI302_DOMESTIC = "https://api.302ai.cn";
 const AI302_GLOBAL = "https://api.302.ai";
-const OPENAI_ORIGIN = "https://api.openai.com";
 
-type ReaderProxy = { origin: typeof AI302_DOMESTIC | typeof AI302_GLOBAL | typeof OPENAI_ORIGIN; apiKey: string };
+type ReaderProxy = { origin: typeof AI302_DOMESTIC | typeof AI302_GLOBAL; apiKey: string };
 type ReaderAiRoute = { kind: "proxy"; config: ReaderProxy } | { kind: "direct"; config: ReaderDirectConfig };
 
 function readerAiRoute(env: WorkerBindings, provider: ReaderAiProvider | null, wantsDirect: boolean): ReaderAiRoute | undefined {
   const openaiKey = env.OPENAI_API_KEY?.trim();
-  if (provider === "openai") return openaiKey ? { kind: "proxy", config: { origin: OPENAI_ORIGIN, apiKey: openaiKey } } : undefined;
-
   const ai302Key = env.AI302_API_KEY?.trim();
-  const proxyKey = ai302Key === openaiKey ? undefined : ai302Key;
-  const readerKey = env.AI302_READER_API_KEY?.trim();
-  if (wantsDirect && readerKey && readerKey !== openaiKey && readerKey !== proxyKey) {
-    const origin = provider === null && env.AI302_READER_REGION === "global" ? AI302_GLOBAL : AI302_DOMESTIC;
-    return { kind: "direct", config: { kind: "ai302", apiKey: readerKey, proxyAvailable: Boolean(proxyKey), origin } };
+  if (ai302Key === openaiKey) return;
+  if (provider === "openai") {
+    if (wantsDirect && openaiKey) return { kind: "direct", config: { kind: "openai", apiKey: openaiKey } };
+  } else if (ai302Key) {
+    return { kind: "proxy", config: { origin: provider === "ai302" ? AI302_DOMESTIC : AI302_GLOBAL, apiKey: ai302Key } };
   }
-  if (proxyKey) return { kind: "proxy", config: { origin: provider === "ai302" ? AI302_DOMESTIC : AI302_GLOBAL, apiKey: proxyKey } };
 }
 
 async function proxyAi(proxy: ReaderProxy, request: ReaderAiRequest, signal: AbortSignal, onDelta?: (delta: string) => void) {
@@ -607,27 +601,19 @@ async function proxyAi(proxy: ReaderProxy, request: ReaderAiRequest, signal: Abo
       redirect: "manual",
     });
     if (!response.ok) {
-      const failure = (await response.json().catch(error => {
-        if (error instanceof Error && error.name === "TimeoutError") throw error;
-        return null;
-      })) as { error?: { type?: unknown; code?: unknown; err_code?: unknown } } | null;
-      checkAbort(upstreamSignal);
-      const metadata: Record<string, string | number | boolean> = { status: response.status };
-      for (const field of ["type", "code", "err_code"] as const) {
-        const value = failure?.error?.[field];
-        if ((typeof value === "string" && !value.includes(proxy.apiKey)) || typeof value === "number" || typeof value === "boolean") metadata[field] = value;
-      }
-      const requestId = response.headers.get("request-id");
-      if (requestId && !requestId.includes(proxy.apiKey)) metadata.request_id = requestId;
+      const failure = await readProviderError(response, upstreamSignal, `${request.label}服务暂不可用，请稍后再试。`);
+      const metadata = { status: failure.status, reason: failure.message };
       logger.error("Explanation API request failed", metadata);
       console.error("Explanation API request failed", metadata);
-      throw highlightError(`${request.label}服务暂不可用，请稍后再试。`, 502);
+      throw failure;
     }
     return await readAiResult(response, request, upstreamSignal, onDelta);
   } catch (error) {
-    if (!signal.aborted && (timeout.aborted || (error instanceof Error && error.name === "TimeoutError"))) throw highlightError(`${request.label}超时，请重试。`, 504);
+    checkAbort(signal);
+    if (timeout.aborted || (error instanceof Error && error.name === "TimeoutError")) throw highlightError(`${request.label}超时，请重试。`, 504);
+    if (error instanceof DirectError) throw highlightError(error.message, error.status === 408 || error.status === 504 ? 504 : 502);
     if (error instanceof InvalidExplanationStream || error instanceof SyntaxError) throw highlightError(`未能生成完整${request.resultLabel}，请稍后再试。`, 502);
-    throw error;
+    throw highlightError("无法连接 302.AI，请稍后重试。", 502);
   }
 }
 
@@ -1341,11 +1327,17 @@ const worker = {
           if (relocating && ranges.length !== 1) throw highlightError("重新定位仅支持单个连续选区。", 400);
           const provider = usesAi ? data.get("provider") : null;
           if ((provider !== null && !isReaderAiProvider(provider)) || (usesAi && data.getAll("provider").length > 1)) throw highlightError("AI 服务无效。", 400);
-          const aiRoute = usesAi ? readerAiRoute(env, provider, data.get("direct") === "1") : undefined;
-          if (aiRoute?.kind === "direct") {
+          const wantsDirect = data.get("direct") === "1" && data.getAll("direct").length === 1;
+          if (provider === "openai") {
+            if (!wantsDirect) throw highlightError("OpenAI 需要直连，请刷新页面后重试。", 409);
             if (!request.headers.get("Accept")?.includes("application/json") || !(await isReadAuthorized(request, env))) throw highlightError("请先登录。", 401);
+          }
+          const aiRoute = usesAi ? readerAiRoute(env, provider, wantsDirect) : undefined;
+          if (aiRoute?.kind === "direct") {
+            checkAbort(request.signal);
             if (!save) return { direct: aiRoute.config };
           }
+          if (provider === "openai" && !aiRoute) throw highlightError("OpenAI 直连配置不可用，请联系管理员。", 503);
           if (!env.NOTION_TOKEN || !env.NOTION_EXCERPTS_DATA_SOURCE_ID) throw highlightError("文章服务未配置。", 503);
           const excerpt = await fetchExcerptByShortId({ NOTION_TOKEN: env.NOTION_TOKEN, NOTION_DATA_SOURCE_ID: env.NOTION_EXCERPTS_DATA_SOURCE_ID }, id);
           if (!excerpt) throw highlightError("未找到文章。", 404);
@@ -1379,7 +1371,10 @@ const worker = {
             checkAbort(request.signal);
             const highlights = save ? await saveHighlights(db, id, excerpt.id, field, text, ranges, () => purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG])) : undefined;
             const saved = highlights ? { highlights } : {};
-            if (aiRoute.kind === "direct") return { direct: aiRoute.config, ...saved };
+            if (aiRoute.kind === "direct") {
+              checkAbort(request.signal);
+              return { direct: aiRoute.config, ...saved };
+            }
             const contextMode = data.get("context") === "paragraph" ? "paragraph" : data.get("context") === "around" ? "around" : "";
             const context = contextMode ? explainContext(excerpt, field, ranges, contextMode) : "";
             const aiRequest = readerAiRequest(action, excerpt.title, context, ranges.map(range => range.quote).join("\n"));

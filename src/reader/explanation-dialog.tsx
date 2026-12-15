@@ -71,12 +71,26 @@ export type ExcerptDialogProps = {
   pending: boolean;
   error?: string;
   unavailable: boolean;
-  retryByProxy: boolean;
-  retry: () => void;
+  alternative?: ReaderAiProvider;
+  retry: (provider?: ReaderAiProvider) => void;
   dismiss: () => void;
 };
 
-export function ExplanationDialog({ session, lang, result, pending, error, unavailable, retryByProxy, retry, dismiss }: ExcerptDialogProps) {
+export function AiFailure({ error, alternative, retry }: Pick<ExcerptDialogProps, "error" | "alternative" | "retry">) {
+  if (!error) return null;
+  return (
+    <div className="ai-failure">
+      <p role="alert">{error}</p>
+      {alternative && (
+        <button type="button" onClick={() => retry(alternative)}>
+          本次用 {alternative === "openai" ? "OpenAI" : "302.AI"} 重试
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function ExplanationDialog({ session, lang, result, pending, error, unavailable, alternative, retry, dismiss }: ExcerptDialogProps) {
   const [partial, setPartial] = useState("");
   const [parse, setParse] = useState<typeof explanationMarkdown>();
   const page = useRef<HTMLDivElement>(null);
@@ -103,7 +117,7 @@ export function ExplanationDialog({ session, lang, result, pending, error, unava
           <div id="explanation-text" aria-busy={pending}>
             {nodes ? renderMarkdown(nodes) : text}
           </div>
-          {error && <p role="alert">{unavailable ? "解释暂不可用。" : error}</p>}
+          <AiFailure error={error} alternative={alternative} retry={retry} />
         </div>
       </div>
       <div className="explanation-controls">
@@ -111,8 +125,8 @@ export function ExplanationDialog({ session, lang, result, pending, error, unava
           <CopyExcerpt quote={session.action.quote} />
         ) : (
           error && (
-            <button type="button" onClick={retry}>
-              {retryByProxy ? "用代理重试" : "重试"}
+            <button type="button" onClick={() => retry()}>
+              重试
             </button>
           )
         )}

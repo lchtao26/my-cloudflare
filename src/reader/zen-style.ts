@@ -109,6 +109,17 @@ export const ZEN_STYLE = `
 }
 #explanation-text > :first-child { margin-top: 0; }
 #explanation-text table { display: block; overflow-x: auto; }
+.ai-failure p { margin: 12px 0 0; line-height: 1.65; }
+#study-dialog .ai-failure button, #explanation-dialog .ai-failure button {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 .explanation-controls {
   flex: none;
   display: flex;

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { studyIcon } from "./body-actions.tsx";
 import { copyText } from "./clipboard.ts";
-import type { ExcerptDialogProps } from "./explanation-dialog.tsx";
+import { AiFailure, type ExcerptDialogProps } from "./explanation-dialog.tsx";
 import { ReaderDialog } from "./dialog.tsx";
 import { findStudyWord, japaneseMora, parseStudy, type StudyEntry, type StudyLesson, type StudySentence } from "./study.ts";
 
@@ -326,7 +326,7 @@ function Entry({ id, entry, lang, show, open, selected, speech, locate, toggle, 
 type ScrollAnchor = { id: string; offset: number };
 type ScrollRequest = ScrollAnchor & { focus?: boolean; source?: boolean };
 
-function StudyContent({ quote, lang, lesson, pending, error, unavailable, retryByProxy, retry }: Omit<ExcerptDialogProps, "session" | "result" | "dismiss"> & { quote: string; lesson?: StudyLesson }) {
+function StudyContent({ quote, lang, lesson, pending, error, unavailable, alternative, retry }: Omit<ExcerptDialogProps, "session" | "result" | "dismiss"> & { quote: string; lesson?: StudyLesson }) {
   const pane = useRef<HTMLDivElement>(null);
   const dictionary = useRef<HTMLDivElement>(null);
   const dictionaryAnchor = useRef<ScrollAnchor>({ id: "study-dictionary", offset: 0 });
@@ -415,8 +415,8 @@ function StudyContent({ quote, lang, lesson, pending, error, unavailable, retryB
   const link = { selected, show, lang: language, source: true, jump };
   const currentSentence = !navigation.inDictionary && selected ? Number(selected.split("-")[0]) : navigation.sentence;
   const recovery = error && (
-    <button className="study-retry" type="button" aria-live={unavailable ? "polite" : undefined} onClick={unavailable ? async () => setCopy((await copyText(quote)) ? "已复制" : "复制失败，请重试") : retry}>
-      {unavailable ? copy : retryByProxy ? "用代理重试" : "重试"}
+    <button className="study-retry" type="button" aria-live={unavailable ? "polite" : undefined} onClick={unavailable ? async () => setCopy((await copyText(quote)) ? "已复制" : "复制失败，请重试") : () => retry()}>
+      {unavailable ? copy : "重试"}
     </button>
   );
   return (
@@ -456,11 +456,7 @@ function StudyContent({ quote, lang, lesson, pending, error, unavailable, retryB
             {lesson?.meaning && <p>{lesson.meaning}</p>}
             {lesson?.note && <p>{lesson.note}</p>}
           </div>
-          {error && (
-            <p className="study-error" role="alert">
-              {unavailable ? "学习暂不可用。" : error}
-            </p>
-          )}
+          <AiFailure error={error} alternative={alternative} retry={retry} />
           {count > 0 && lesson && (
             <div className="study-dictionary" id="study-dictionary" ref={dictionary}>
               {lesson.sentences.map((sentence, index) => (

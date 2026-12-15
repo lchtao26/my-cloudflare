@@ -167,7 +167,7 @@ def launch(evidence, port, vars_path, with_auth):
     env = dict(os.environ)
     # Do not inherit mutation, deployment, telemetry or AI credentials.
     for name in list(env):
-        if name.startswith(("NOTION_", "FAVORITE_", "INSTAPAPER_", "AI302_", "SENTRY_", "VITE_SENTRY_", "CLOUDFLARE_", "WRANGLER_")):
+        if name.startswith(("NOTION_", "FAVORITE_", "INSTAPAPER_", "AI302_", "OPENAI_", "SENTRY_", "VITE_SENTRY_", "CLOUDFLARE_", "WRANGLER_")):
             env.pop(name)
     try:
         with (evidence / "migrations.log").open("w") as output:

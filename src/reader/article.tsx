@@ -14,7 +14,7 @@ import { RelatedDialog } from "./related-dialog.tsx";
 import { ArticleDock } from "./article-menu.tsx";
 import { copyText } from "./clipboard.ts";
 import { LoadingStatus } from "./loading.tsx";
-import { articleQuery, DirectConnectionError, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
+import { articleQuery, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
 import { modeForHighlight, readMode, rememberMode, type ReadingMode, type ParagraphSource } from "./reading-mode.ts";
 import { useReaderScroll } from "./reading.ts";
 
@@ -372,7 +372,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const chooserOpen = Boolean(selected && signedIn);
   const bodyProps = { highlights, arrival, holdParagraph: canHold ? holdParagraph : undefined };
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
-  const retryByProxy = mutation.error instanceof DirectConnectionError;
+  const unavailable = mutation.error instanceof ReaderError && mutation.error.status === 503;
+  const alternative = excerptSession?.action.data.provider === "openai" ? "ai302" : login.data?.openaiAvailable ? "openai" : undefined;
   const ModelDialog = excerptSession?.action.type === "study" ? StudyDialog : ExplanationDialog;
   const byline = readerByline(item);
   const originalTitle = data.originalTitle || item.title;
@@ -594,12 +595,13 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           pending={mutation.isPending}
           result={mutation.data}
           error={modelError}
-          retryByProxy={retryByProxy}
-          unavailable={mutation.error instanceof ReaderError && mutation.error.status === 503}
-          retry={() => {
+          alternative={alternative}
+          unavailable={unavailable}
+          retry={provider => {
             const { action } = excerptSession;
-            const data = action.type === "explain" ? { ...action.data, save: "0" } : action.data;
-            run(retryByProxy ? { ...action, viaProxy: true, data } : action);
+            const data: ExcerptAiAction["data"] = { ...action.data, provider: provider ?? action.data.provider };
+            if (action.type === "explain" && !unavailable) data.save = "0";
+            run({ ...action, data });
           }}
           dismiss={() => setExcerptSession(null)}
         />
