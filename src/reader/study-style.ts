@@ -91,9 +91,8 @@ export const studyStyle = `
   color: var(--zen-paper);
   background: var(--zen-ink);
 }
-.study-summary p, .study-error { margin: 0 0 8px; white-space: pre-wrap; }
+.study-summary p { margin: 0 0 8px; white-space: pre-wrap; }
 .study-summary p:last-child { margin-bottom: 0; }
-.study-error { margin-top: 12px; }
 .study-dictionary { margin-top: 28px; }
 .study-sentence + .study-sentence { margin-top: 28px; }
 .study-sentence:last-child {

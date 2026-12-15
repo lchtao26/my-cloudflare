@@ -1,4 +1,3 @@
-import type { ReaderDirectConfig } from "./ai.ts";
 import type { ReaderAiProvider } from "./ai-provider.ts";
 import { queryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { categoryTab, readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderSearchResult, type ResolvedHighlight } from "./data.ts";
@@ -255,7 +254,7 @@ type ReaderActionResult = {
   id?: string;
 };
 
-type ReaderActionResponse = ReaderActionResult & { direct?: ReaderDirectConfig };
+type ReaderActionResponse = ReaderActionResult & { direct?: unknown };
 
 async function readExplanationAction(response: Response, signal: AbortSignal | undefined, onText: (text: string) => void, action: ReaderAiAction): Promise<ReaderActionResponse> {
   let text = "";
@@ -284,27 +283,29 @@ async function readExplanationAction(response: Response, signal: AbortSignal | u
   return result;
 }
 
-export class DirectConnectionError extends Error {}
-
 export type ReaderAction = {
   type: "favorite" | "add-later" | "highlight" | "relocate" | "delete" | ReaderAiAction;
   data: Record<string, string> & { provider?: ReaderAiProvider };
-  viaProxy?: true;
 };
 
 export async function performAction(code: string, action: ReaderAction, pin?: string, signal?: AbortSignal, article?: ReaderArticle, onText?: (text: string) => void): Promise<ReaderActionResult> {
+  checkAbort(signal);
   const endpoint = action.type === "favorite" || action.type === "add-later" ? action.type : "highlight";
   const path = `/read/${endpoint}/${encodeURIComponent(code)}`;
   const options = { cache: "no-store" as const, signal };
+  const aiAction = isReaderAiAction(action.type) ? action.type : undefined;
+  const requestDirect = aiAction !== undefined && action.data.provider === "openai";
+  const directArticle = requestDirect ? article : undefined;
+  if (requestDirect && !directArticle) throw new ReaderError("正文尚未加载，请稍后重试。", 503);
   const { csrf, authenticated } = await requestJson<{ csrf: string; authenticated: boolean }>(path, options, "无法验证身份。");
+  checkAbort(signal);
   if (!authenticated && !pin) throw new ReaderError("请输入 6 位密码。", 401, true);
   if (!authenticated && endpoint === "highlight") {
     // Establish the session before an AI or D1 action so service errors
     // leave the user authenticated for the next attempt.
     await requestJson(path, { ...options, method: "POST", body: new URLSearchParams({ csrf, action: "verify", pin: pin! }) }, "验证失败，请重试。");
   }
-  const aiAction = isReaderAiAction(action.type) ? action.type : undefined;
-  const requestDirect = aiAction && action.data.provider !== "openai" && article && !action.viaProxy;
+  checkAbort(signal);
   const data = aiAction ? { ...action.data, action: aiAction } : action.data;
   const body = new URLSearchParams({ ...data, ...(aiAction && onText ? { stream: "1" } : {}), csrf, ...(pin && endpoint !== "highlight" ? { pin } : {}) });
   if (requestDirect) body.set("direct", "1");
@@ -315,16 +316,17 @@ export async function performAction(code: string, action: ReaderAction, pin?: st
       ...options,
       method: "POST",
       body,
+      ...(requestDirect ? { redirect: "error" } : {}),
     },
     "操作失败，请稍后重试。",
-    aiAction && onText ? response => readExplanationAction(response, signal, onText, aiAction) : undefined,
+    aiAction && !requestDirect && onText ? response => readExplanationAction(response, signal, onText, aiAction) : undefined,
   );
-  if (!requestDirect || !direct) return result;
+  checkAbort(signal);
+  if (!directArticle) return result;
   const { runDirectAi, DirectError } = await import("./ai.ts");
   try {
-    return { ...result, ...(await runDirectAi(direct, article, data, signal, onText)) };
+    return { ...result, ...(await runDirectAi(direct, directArticle, data, signal, onText)) };
   } catch (error) {
-    if (error instanceof DirectError && error.status === 0 && direct.proxyAvailable) throw new DirectConnectionError("无法读取直连结果，可能受网络或跨域限制。重试可能重复计费。");
     if (isAbort(error) || error instanceof DirectError) throw error;
     throw new ReaderError("AI 请求失败，请重试。", 502);
   }

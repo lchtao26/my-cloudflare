@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DirectError, runDirectAi, type ReaderDirectConfig } from "../src/reader/ai.ts";
 import { readAiProvider, rememberAiProvider } from "../src/reader/ai-provider.ts";
-import { DirectConnectionError, performAction, reconcileArticleOnError, articleQuery, ReaderError } from "../src/reader/queries.ts";
+import { performAction, reconcileArticleOnError, articleQuery, ReaderError } from "../src/reader/queries.ts";
 import type { ReaderArticle, ReaderParagraph } from "../src/reader/data.ts";
 import { canonicalText } from "../src/reader/highlight-anchor.ts";
 
@@ -25,7 +25,7 @@ const article: ReaderArticle = {
   terms: [],
   actions: { favorite: false, notionUrl: "", highlightsEnabled: true, highlights: [], unlocatedHighlights: [] },
 };
-const config: ReaderDirectConfig = { kind: "ai302", proxyAvailable: true, origin: "https://api.302ai.cn", apiKey: "dedicated-key" };
+const config: ReaderDirectConfig = { kind: "openai", apiKey: "official-key" };
 const data = { action: "explain", field: "translation", start: "0", end: "4", quote: "选中文本" };
 const output = (text: string) => Response.json({ output: [{ type: "message", content: [{ type: "output_text", text }] }] });
 const event = (type: string, fields: object = {}) => `data: ${JSON.stringify({ type, ...fields })}\r\n\r\n`;
@@ -64,16 +64,16 @@ test("the device preference defaults to 302 and survives blocked storage in the 
   assert.equal(readAiProvider(), "ai302");
 });
 
-test("direct explanation uses an allowlisted origin, safe Markdown, and privacy request options", async t => {
+test("direct explanation uses the fixed OpenAI endpoint, safe Markdown, and privacy request options", async t => {
   let count = 0;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     count++;
-    assert.equal(input, "https://api.302ai.cn/v1/responses");
+    assert.equal(input, "https://api.openai.com/v1/responses");
     assert.equal(init?.credentials, "omit");
     assert.equal(init?.redirect, "error");
     assert.equal(init?.cache, "no-store");
     assert.equal(init?.referrerPolicy, "no-referrer");
-    assert.equal((init?.headers as Record<string, string>).Authorization, "Bearer dedicated-key");
+    assert.equal((init?.headers as Record<string, string>).Authorization, "Bearer official-key");
     const body = JSON.parse(init?.body as string);
     assert.equal(body.store, false);
     assert.equal(body.stream, undefined);
@@ -84,8 +84,8 @@ test("direct explanation uses an allowlisted origin, safe Markdown, and privacy 
   assert.ok("markdown" in result && result.markdown);
   assert.ok(!JSON.stringify(result.markdown).includes('"tag":"script"'));
   assert.equal(count, 1);
-  await assert.rejects(runDirectAi({ ...config, origin: "https://evil.example" } as unknown as unknown as ReaderDirectConfig, article, data), /配置无效/);
-  assert.equal(count, 1, "invalid origins never receive the key");
+  await runDirectAi({ ...config, origin: "https://evil.example" }, article, data);
+  assert.equal(count, 2);
 });
 
 test("direct AI rejects retired original matching before contacting the provider", async t => {
@@ -94,25 +94,56 @@ test("direct AI rejects retired original matching before contacting the provider
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test("direct failures distinguish provider authentication, network and timeout and never retry", async t => {
-  let calls = 0;
-  const fetch = t.mock.method(globalThis, "fetch", async () => {
-    calls++;
-    return new Response(null, { status: 401 });
+test("OpenAI redirects never forward the prompt or credential", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    assert.equal(input, "https://api.openai.com/v1/responses");
+    assert.equal(init?.redirect, "error");
+    return new Response(null, { status: 307, headers: { Location: "https://outside.example/" } });
   });
-  await assert.rejects(runDirectAi(config, article, data), /直连凭证无效/);
-  assert.equal(calls, 1);
+  await assert.rejects(runDirectAi(config, article, data), error => error instanceof DirectError && !String(error).includes("outside.example"));
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("direct failures expose safe reasons for authentication, region, quota, rate, network and timeout", async t => {
+  const secret = "official-key private selection";
+  let status = 401;
+  let code = secret;
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ error: { code, message: secret } }, { status }));
+  for (const [failureStatus, failureCode, reason] of [
+    [401, "invalid_api_key", /凭证无效/],
+    [403, "unsupported_country_region_territory", /不支持当前地区/],
+    [429, "insufficient_quota", /额度不足/],
+    [429, "rate_limit_exceeded", /请求过于频繁/],
+    [500, secret, /暂不可用/],
+  ] as const) {
+    status = failureStatus;
+    code = failureCode;
+    await assert.rejects(runDirectAi(config, article, data), error => error instanceof DirectError && error.status === status && reason.test(error.message) && !String(error).includes(secret));
+  }
+  assert.equal(fetch.mock.callCount(), 5);
   fetch.mock.mockImplementation(async () => {
-    calls++;
-    throw new TypeError("CORS blocked");
+    throw new TypeError(secret);
   });
-  await assert.rejects(runDirectAi(config, article, data), /跨域访问限制/);
-  assert.equal(calls, 2);
+  await assert.rejects(runDirectAi(config, article, data), error => error instanceof DirectError && /跨域访问限制/.test(error.message) && !String(error).includes(secret));
+  assert.equal(fetch.mock.callCount(), 6);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   fetch.mock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")))));
   const pending = runDirectAi(config, article, data);
   t.mock.timers.tick(60000);
   await assert.rejects(pending, /请求超时/);
+  assert.equal(fetch.mock.callCount(), 7);
+});
+
+test("provider stream errors translate known codes without returning upstream text", async t => {
+  const secret = "official-key private selection";
+  const types = [event("response.failed", { response: { error: { code: "insufficient_quota", message: secret } } }), event("error", { code: "insufficient_quota", message: secret })];
+  t.mock.method(globalThis, "fetch", async () => new Response(types.shift(), { headers: { "content-type": "text/event-stream" } }));
+  for (const action of ["explain", "study"]) {
+    await assert.rejects(
+      runDirectAi(config, article, { ...data, action }, undefined, () => assert.fail("unexpected text")),
+      error => error instanceof DirectError && /额度不足/.test(error.message) && !String(error).includes(secret),
+    );
+  }
 });
 
 test("dismiss aborts a direct explanation", async t => {
@@ -149,21 +180,26 @@ test("performAction opts in per operation and returns no direct credential", asy
   const paths: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     paths.push(String(input));
-    if (String(input).includes("api.302ai.cn")) return output("解释");
+    if (input === "https://api.openai.com/v1/responses") return output("解释");
     if (!init?.method) return Response.json({ csrf: "csrf", authenticated: true });
     assert.equal((init.body as URLSearchParams).get("direct"), "1");
     return Response.json({ direct: config });
   });
-  const result = await performAction("abcdef", { type: "explain", data }, undefined, undefined, article);
+  const result = await performAction("abcdef", { type: "explain", data: { ...data, provider: "openai" } }, undefined, undefined, article);
   assert.equal(result.explanation, "解释");
-  assert.ok(!JSON.stringify(result).includes("dedicated-key"));
+  assert.ok(!JSON.stringify(result).includes("official-key"));
   assert.equal(paths.length, 3);
 });
 
-test("OpenAI actions use the Worker through PIN verification and never process a direct response", async t => {
+test("OpenAI verifies the PIN and then contacts the selected endpoint once", async t => {
   let signedIn = false;
-  let sent = 0;
+  let paid = 0;
   const fetch = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (input === "https://api.openai.com/v1/responses") {
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer official-key");
+      paid++;
+      return output("解释");
+    }
     assert.equal(input, "/read/highlight/abcdef");
     if (!init?.method) return Response.json({ csrf: "csrf", authenticated: signedIn });
     const body = init.body as URLSearchParams;
@@ -173,36 +209,65 @@ test("OpenAI actions use the Worker through PIN verification and never process a
       return Response.json({ verified: true });
     }
     assert.equal(body.get("provider"), "openai");
-    assert.equal(body.get("direct"), null);
+    assert.equal(body.get("direct"), "1");
     assert.equal(body.get("pin"), null);
     assert.equal(body.get("stream"), "1");
-    sent++;
-    if (body.get("action") === "study") return Response.json({ error: "学习暂不可用。" }, { status: 503 });
-    return Response.json({ explanation: "解释", direct: config });
+    assert.equal(init.redirect, "error");
+    return Response.json({ direct: config });
   });
-  const explain = { type: "explain", data: { ...data, provider: "openai", direct: "1" } } as const;
+  const explain = { type: "explain", data: { ...data, provider: "openai" } } as const;
   await assert.rejects(performAction("abcdef", explain, undefined, undefined, article), (error: unknown) => error instanceof ReaderError && error.requiresPin);
-  assert.equal(sent, 0);
-  const result = await performAction("abcdef", explain, "012345", undefined, article, () => {});
-  assert.deepEqual(result, { explanation: "解释" });
-  const study = { type: "study", data: { ...data, provider: "openai" } } as const;
-  await assert.rejects(
-    performAction("abcdef", study, undefined, undefined, article, () => {}),
-    (error: unknown) => error instanceof ReaderError && error.status === 503,
-  );
-  assert.equal(sent, 2);
-  assert.equal(fetch.mock.callCount(), 6);
+  assert.equal(paid, 0);
+  const texts: string[] = [];
+  const result = await performAction("abcdef", explain, "012345", undefined, article, text => texts.push(text));
+  assert.equal(result.explanation, "解释");
+  assert.deepEqual(texts, ["解释"]);
+  assert.equal(paid, 1);
+  assert.equal(fetch.mock.callCount(), 5);
+});
+
+test("missing or invalid OpenAI credentials end the action before any provider call", async t => {
+  let direct: unknown;
+  const fetch = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    assert.equal(input, "/read/highlight/abcdef");
+    if (!init?.method) return Response.json({ csrf: "csrf", authenticated: true });
+    assert.equal((init.body as URLSearchParams).get("direct"), "1");
+    return Response.json({ direct, explanation: "unexpected worker explanation" });
+  });
+  for (const type of ["explain", "study"] as const) {
+    for (const invalid of [undefined, { kind: "ai302", apiKey: "other-private-key" }, { kind: "openai", apiKey: " " }, { kind: "openai", apiKey: 42 }]) {
+      direct = invalid;
+      await assert.rejects(
+        performAction("abcdef", { type, data: { ...data, provider: "openai" } }, undefined, undefined, article, () => assert.fail("unexpected text")),
+        error => error instanceof DirectError && error.status === 503 && !String(error).includes("private-key"),
+      );
+    }
+  }
+  assert.equal(fetch.mock.callCount(), 16);
+});
+
+test("canceling an OpenAI action during the credential request never sends the prompt to a provider", async t => {
+  const controller = new AbortController();
+  const fetch = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    assert.equal(input, "/read/highlight/abcdef");
+    if (!init?.method) return Response.json({ csrf: "csrf", authenticated: true });
+    controller.abort();
+    return Response.json({ direct: config });
+  });
+  const action = { type: "study", data: { ...data, provider: "openai" } } as const;
+  await assert.rejects(performAction("abcdef", action, undefined, controller.signal, article), { name: "AbortError" });
+  assert.equal(fetch.mock.callCount(), 2);
 });
 
 test("provider 401 never opens the PIN flow and saved errors remain reconcilable", async t => {
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input).includes("api.302ai.cn")) return new Response(null, { status: 401 });
+    if (input === "https://api.openai.com/v1/responses") return new Response(null, { status: 401 });
     return Response.json(init?.method ? { direct: config, highlights: [{ id: "saved" }] } : { csrf: "csrf", authenticated: true });
   });
   const client = new QueryClient();
   const key = articleQuery("abcdef", false, "all", 1).queryKey;
   client.setQueryData(key, article);
-  const action = { type: "explain", data: { ...data, save: "1" } } as const;
+  const action = { type: "explain", data: { ...data, save: "1", provider: "openai" } } as const;
   await assert.rejects(performAction("abcdef", action, undefined, undefined, article), error => {
     if (!(error instanceof DirectError) || error.status !== 401) return false;
     reconcileArticleOnError(client, "abcdef", action, error);
@@ -239,7 +304,7 @@ test("study streams the selected original text past the explanation deadline and
       assert.equal((init.body as URLSearchParams).get("stream"), "1");
       return Response.json({ direct: config });
     }
-    assert.equal(input, "https://api.302ai.cn/v1/responses");
+    assert.equal(input, "https://api.openai.com/v1/responses");
     const body = JSON.parse(String(init?.body));
     assert.match(body.input, /"选文":\["Rain"\]/);
     assert.equal(body.stream, true);
@@ -258,7 +323,7 @@ test("study streams the selected original text past the explanation deadline and
   const first = new Promise<string>(resolve => {
     received = resolve;
   });
-  const request = { type: "study", data: { field: "original", start: "0", end: "4", quote: "Rain" } } as const;
+  const request = { type: "study", data: { field: "original", start: "0", end: "4", quote: "Rain", provider: "openai" } } as const;
   const pending = performAction("abcdef", request, undefined, undefined, original, received);
   assert.equal(await first, header);
   t.mock.timers.tick(60_001);
@@ -287,27 +352,32 @@ test("study times out after 150 seconds and rejects a malformed completed lesson
   assert.equal(fetch.mock.callCount(), 2);
 });
 
-test("a blocked response offers an explicit proxy retry without automatic replay", async t => {
-  let direct = 0,
-    proxy = 0;
+test("a blocked OpenAI request makes no 302 call until the reader switches providers", async t => {
+  const providers: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (!init?.method) return Response.json({ csrf: "csrf", authenticated: true });
-    if (String(input).startsWith("https://")) {
-      direct++;
+    if (input === "https://api.openai.com/v1/responses") {
+      providers.push("openai");
       throw new TypeError("CORS");
     }
+    assert.equal(input, "/read/highlight/abcdef");
+    if (!init?.method) return Response.json({ csrf: "csrf", authenticated: true });
     const body = init.body as URLSearchParams;
+    if (body.get("provider") === "openai") {
+      assert.equal(body.get("direct"), "1");
+      return Response.json({ direct: config });
+    }
     assert.equal(body.get("provider"), "ai302");
-    if (body.get("direct") === "1") return Response.json({ direct: config });
-    proxy++;
-    return Response.json({ explanation: "代理解释" });
+    assert.equal(body.get("direct"), null);
+    assert.equal(new Headers(init.headers).get("Authorization"), null);
+    providers.push("ai302");
+    return Response.json({ explanation: "代理解释", direct: config });
   });
-  const action = { type: "explain", data: { ...data, provider: "ai302" } } as const;
-  await assert.rejects(performAction("abcdef", action, undefined, undefined, article), DirectConnectionError);
-  assert.deepEqual([direct, proxy], [1, 0]);
-  const result = await performAction("abcdef", { ...action, viaProxy: true }, undefined, undefined, article);
-  assert.equal(result.explanation, "代理解释");
-  assert.deepEqual([direct, proxy], [1, 1]);
+  const action = { type: "explain", data: { ...data, provider: "openai" } } as const;
+  await assert.rejects(performAction("abcdef", action, undefined, undefined, article), /无法连接 OpenAI/);
+  assert.deepEqual(providers, ["openai"]);
+  const result = await performAction("abcdef", { ...action, data: { ...data, provider: "ai302", direct: "1" } }, undefined, undefined, article);
+  assert.deepEqual(result, { explanation: "代理解释" });
+  assert.deepEqual(providers, ["openai", "ai302"]);
 });
 
 test("direct explanation reports cumulative text before completion with split UTF-8 SSE", { timeout: 3000 }, async t => {

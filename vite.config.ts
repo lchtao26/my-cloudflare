@@ -12,7 +12,7 @@ export default defineConfig(({ mode, command }) => {
       cloudflare({
         viteEnvironment: { name: "ssr" },
         // With secrets.required, Wrangler only loads .dev.vars entries for declared bindings.
-        config: command === "serve" ? config => ({ vars: { ...config.vars, AI302_READER_API_KEY: "", AI302_READER_REGION: "", OPENAI_API_KEY: "" } }) : undefined,
+        config: command === "serve" ? config => ({ vars: { ...config.vars, OPENAI_API_KEY: "" } }) : undefined,
       }),
       tanstackStart({ spa: { enabled: true, maskPath: "/s/000000" } }),
       react(),

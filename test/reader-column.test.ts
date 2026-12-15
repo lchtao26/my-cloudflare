@@ -106,6 +106,17 @@ test("the account sets one device provider for explanation and study", { skip: !
   const page = await openReader(t, { ...article, lang: "ja", body: [{ quote, parts: [{ text: quote }], start: 0, end: quote.length }] });
   await page.setViewportSize({ width: 320, height: 568 });
   let openaiAvailable = true;
+  const models: string[] = [];
+  await page.route("https://api.openai.com/v1/responses", route => {
+    const request = route.request();
+    assert.equal(request.headers().authorization, "Bearer sample-key");
+    const { model, stream } = request.postDataJSON();
+    assert.equal(stream, true);
+    models.push(model);
+    const text = model === "gpt-5.4" ? lesson : "当时在下雨。";
+    const response = { output: [{ type: "message", content: [{ type: "output_text", text }] }] };
+    return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify({ type: "response.completed", response })}\n\n` });
+  });
   const submissions: Array<Array<string | null>> = [];
   await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: true, openaiAvailable } }));
   await page.route("https://reader.test/read/highlight/abc123", route => {
@@ -115,7 +126,7 @@ test("the account sets one device provider for explanation and study", { skip: !
     const action = body.get("action");
     submissions.push([action, body.get("provider"), body.get("direct")]);
     if (!openaiAvailable) return route.fulfill({ status: 503, json: { error: "解释暂不可用。" } });
-    return route.fulfill({ json: { explanation: action === "study" ? lesson : "当时在下雨。" } });
+    return route.fulfill({ json: { direct: { kind: "openai", apiKey: "sample-key" } } });
   });
   const account = page.getByRole("link", { name: "账户", exact: true });
   const home = page.getByRole("link", { name: "首页", exact: true });
@@ -149,9 +160,11 @@ test("the account sets one device provider for explanation and study", { skip: !
   await page.getByRole("button", { name: "学习", exact: true }).click();
   await page.getByRole("button", { name: "隐藏假名" }).waitFor();
   assert.deepEqual(submissions, [
-    ["explain", "openai", null],
-    ["study", "openai", null],
+    ["explain", "openai", "1"],
+    ["study", "openai", "1"],
   ]);
+  assert.deepEqual(models, ["gpt-6-luna", "gpt-5.4"]);
+  assert.ok(!(await page.evaluate(() => JSON.stringify([sessionStorage, localStorage]))).includes("sample-key"));
 
   openaiAvailable = false;
   await page.goto("https://reader.test/reader");
@@ -164,7 +177,66 @@ test("the account sets one device provider for explanation and study", { skip: !
   await paragraph.press("Enter");
   await page.getByRole("button", { name: "解释", exact: true }).click();
   await page.getByRole("button", { name: "复制摘录" }).waitFor();
-  assert.deepEqual(submissions.slice(2), [["explain", "openai", null]]);
+  assert.deepEqual(submissions.slice(2), [["explain", "openai", "1"]]);
+  assert.equal(models.length, 2);
+});
+
+test("switching after an AI failure reuses the excerpt once, only on request, without changing settings", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const quote = "雨だった。";
+  const page = await openReader(t, { ...article, lang: "ja", body: [{ quote, parts: [{ text: quote }], start: 0, end: quote.length }] });
+  await page.setViewportSize({ width: 320, height: 568 });
+  const requests: string[] = [];
+  const ranges: string[] = [];
+  await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: true, openaiAvailable: true } }));
+  await page.route("https://reader.test/read/highlight/abc123", route => {
+    const request = route.request();
+    if (request.method() === "GET") return route.fallback();
+    const body = new URLSearchParams(request.postData() || "");
+    const action = body.get("action");
+    ranges.push(body.get("ranges")!);
+    if (body.get("provider") === "openai") {
+      assert.equal(body.get("direct"), "1");
+      return route.fulfill({ json: { direct: { kind: "openai", apiKey: "sample-key" } } });
+    }
+    assert.equal(body.get("provider"), "ai302");
+    assert.equal(body.has("direct"), false);
+    requests.push("302.AI");
+    if (action === "study") return route.fulfill({ status: 502, json: { error: "AI 服务额度不足，请联系管理员。" } });
+    return route.fulfill({ json: { explanation: "当时在下雨。" } });
+  });
+  await page.route("https://api.openai.com/v1/responses", route => {
+    requests.push("OpenAI");
+    if (route.request().postDataJSON().model === "gpt-6-luna") return route.fulfill({ status: 403, json: { error: { code: "unsupported_country_region_territory", message: "private diagnostic" } } });
+    const text = '["ja","だった 表示过去。",["当时在下雨。"]]\n[1,"雨","あめ","名词","雨","雨が降る。","下雨。","怎么读？","读あめ。","",1,1]';
+    return route.fulfill({ json: { output: [{ type: "message", content: [{ type: "output_text", text }] }] } });
+  });
+  for (const [service, action, other] of [
+    ["OpenAI", "解释", "302.AI"],
+    ["302.AI", "学习", "OpenAI"],
+  ] as const) {
+    requests.length = ranges.length = 0;
+    await page.goto("https://reader.test/settings");
+    const radio = page.getByRole("radio", { name: service, exact: true });
+    await radio.check();
+    await page.goto("https://reader.test/r/abc123");
+    await page.locator("#body-body[data-hold] [data-paragraph]").press("Enter");
+    await page.getByRole("button", { name: action, exact: true }).click();
+    const failure = page.getByRole("alert").filter({ hasText: action === "解释" ? "地区" : "额度" });
+    await failure.waitFor();
+    assert.doesNotMatch(await failure.innerText(), /private diagnostic/);
+    assert.deepEqual(requests, [service]);
+    await page.getByRole("button", { name: `本次用 ${other} 重试` }).click();
+    await page
+      .locator(action === "解释" ? "#explanation-text p" : ".study-entry")
+      .first()
+      .waitFor();
+    assert.deepEqual(requests, [service, other]);
+    assert.equal(ranges.length, 2);
+    assert.ok(ranges[0]?.includes(quote));
+    assert.equal(ranges[0], ranges[1]);
+    await page.goto("https://reader.test/settings");
+    assert.ok(await radio.isChecked());
+  }
 });
 
 test("returning from account settings restores the reader tab, page and scroll position", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {

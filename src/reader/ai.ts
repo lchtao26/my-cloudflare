@@ -4,9 +4,31 @@ import { explanationMarkdown, type MarkdownNode } from "./explanation-markdown.t
 import { checkAbort, InvalidExplanationStream, isReaderAiAction, readStreamLines, type ReaderAiAction } from "./explanation-stream.ts";
 import { completeStudy, studyBody } from "./study.ts";
 
-export type ReaderDirectConfig = { kind: "ai302"; apiKey: string; proxyAvailable: boolean; origin: "https://api.302ai.cn" | "https://api.302.ai" };
+export type ReaderDirectConfig = { kind: "openai"; apiKey: string };
 type Range = { start: number; end: number; quote: string };
-type ResponsesResult = { status?: string; output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> };
+type ProviderFailure = { code?: unknown; type?: unknown; err_code?: unknown };
+type ResponsesResult = { status?: string; error?: ProviderFailure; output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> };
+
+function providerFailureMessage(failure: ProviderFailure | undefined, status?: number): string | undefined {
+  const codes = [failure?.code, failure?.type, failure?.err_code];
+  if (codes.includes("unsupported_country_region_territory")) return "AI 服务不支持当前地区。";
+  if (status === 402 || codes.some(code => typeof code === "string" && /^(insufficient_(quota|balance)|billing_error|credit_balance_exhausted|(organization|project|api_key)_spend_limit_exceeded|organization_usage_limit_exceeded)$/.test(code))) {
+    return "AI 服务额度不足，请联系管理员。";
+  }
+  if (status === 429 || codes.includes("rate_limit_error") || codes.includes("rate_limit_exceeded") || codes.includes("slow_down")) return "AI 请求过于频繁，请稍后重试。";
+  if (status === 401 || codes.includes("invalid_api_key") || codes.includes("authentication_error")) return "AI 服务的凭证无效，请联系管理员。";
+  if (status === 403) return "AI 服务拒绝访问，请联系管理员。";
+  if (status === 408 || status === 504) return "AI 请求超时，请重试。";
+}
+
+export async function readProviderError(response: Response, signal: AbortSignal, fallback: string): Promise<DirectError> {
+  const error = (await response.json().catch(error => {
+    if (error instanceof Error && error.name === "TimeoutError") throw error;
+    return null;
+  })) as { error?: ProviderFailure } | null;
+  checkAbort(signal);
+  return new DirectError(providerFailureMessage(error?.error, response.status) || fallback, response.status);
+}
 
 function explainBody(title: string, context: string, quote: string) {
   return { model: "gpt-6-luna", store: false, reasoning: { effort: "low" }, max_output_tokens: 1500, input: `文章标题：${title}${context ? `\n上下文：\n${context}` : ""}\n\n解释一下：${quote}` };
@@ -32,7 +54,7 @@ async function readAiText(response: Response, signal?: AbortSignal, onDelta?: (d
       const payload = data.join("\n");
       data = [];
       if (payload === "[DONE]") throw new InvalidExplanationStream();
-      const event = JSON.parse(payload) as { type?: string; delta?: string; response?: ResponsesResult } | null;
+      const event = JSON.parse(payload) as (ProviderFailure & { type?: string; delta?: string; response?: ResponsesResult }) | null;
       if (typeof event?.type !== "string") throw new InvalidExplanationStream();
       switch (event.type) {
         case "response.output_text.delta":
@@ -42,8 +64,12 @@ async function readAiText(response: Response, signal?: AbortSignal, onDelta?: (d
         case "response.completed":
           return event.response ?? null;
         case "response.failed":
+        case "error": {
+          const message = providerFailureMessage(event.response?.error || event);
+          if (message) throw new DirectError(message, 502);
+          throw new InvalidExplanationStream();
+        }
         case "response.incomplete":
-        case "error":
           throw new InvalidExplanationStream();
       }
     });
@@ -51,6 +77,8 @@ async function readAiText(response: Response, signal?: AbortSignal, onDelta?: (d
     result = (await response.json()) as ResponsesResult | null;
   }
   checkAbort(signal);
+  const failure = providerFailureMessage(result?.error);
+  if (failure) throw new DirectError(failure, 502);
   const explanation = outputText(result);
   if (!explanation || (result?.status !== undefined && result.status !== "completed")) throw new InvalidExplanationStream();
   return explanation;
@@ -78,7 +106,6 @@ export class DirectError extends Error {
 }
 
 async function directAi(config: ReaderDirectConfig, request: ReaderAiRequest, signal?: AbortSignal, onText?: (text: string) => void) {
-  if (config.kind !== "ai302" || (config.origin !== "https://api.302ai.cn" && config.origin !== "https://api.302.ai") || !config.apiKey) throw new DirectError("AI 直连配置无效。", 503);
   checkAbort(signal);
   const controller = new AbortController();
   let timedOut = false;
@@ -89,7 +116,7 @@ async function directAi(config: ReaderDirectConfig, request: ReaderAiRequest, si
     controller.abort();
   }, request.timeout);
   try {
-    const response = await fetch(config.origin + "/v1/responses", {
+    const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify(onText ? { ...request.body, stream: true } : request.body),
@@ -100,7 +127,8 @@ async function directAi(config: ReaderDirectConfig, request: ReaderAiRequest, si
       referrerPolicy: "no-referrer",
     });
     checkAbort(signal);
-    if (!response.ok) throw new DirectError(response.status === 401 ? "AI 直连凭证无效，请联系管理员。" : "AI 服务暂不可用，请稍后再试。", response.status);
+    if (response.redirected) throw new DirectError("OpenAI 返回了意外的重定向，请稍后重试。", 502);
+    if (!response.ok) throw await readProviderError(response, controller.signal, "OpenAI 服务暂不可用，请稍后再试。");
     let text = "";
     const result = await readAiResult(
       response,
@@ -118,11 +146,11 @@ async function directAi(config: ReaderDirectConfig, request: ReaderAiRequest, si
     return result;
   } catch (error) {
     checkAbort(signal);
-    if (timedOut) throw new DirectError("AI 请求超时，请重试。", 504);
+    if (timedOut || (error instanceof Error && error.name === "TimeoutError")) throw new DirectError("AI 请求超时，请重试。", 504);
     if (error instanceof DirectError) throw error;
     if (error instanceof InvalidExplanationStream) throw new DirectError(`未能生成完整${request.resultLabel}，请稍后再试。`, 502);
     if (error instanceof SyntaxError) throw new DirectError("AI 服务返回的数据无效，请稍后重试。", 502);
-    throw new DirectError("无法直连 AI，请检查网络或浏览器的跨域访问限制后重试。");
+    throw new DirectError("无法连接 OpenAI，请检查网络或浏览器的跨域访问限制后重试。");
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
@@ -169,7 +197,10 @@ export function explainParagraphContext(source: ReaderParagraph[], start: number
     .join("\n\n");
 }
 
-export async function runDirectAi(config: ReaderDirectConfig, article: ReaderArticle, data: Record<string, string>, signal?: AbortSignal, onText?: (text: string) => void) {
+export async function runDirectAi(config: unknown, article: ReaderArticle, data: Record<string, string>, signal?: AbortSignal, onText?: (text: string) => void) {
+  checkAbort(signal);
+  const direct = config as Partial<ReaderDirectConfig> | null | undefined;
+  if (direct?.kind !== "openai" || typeof direct.apiKey !== "string" || !direct.apiKey.trim()) throw new DirectError("OpenAI 直连配置不可用，请联系管理员。", 503);
   if (!isReaderAiAction(data.action)) throw new DirectError("操作无效。", 400);
   const paragraphs = data.field === article.field ? article.body : data.field === "original" ? article.original : data.field === "terms" ? article.terms : [];
   const ranges = selectionRanges(new URLSearchParams(data));
@@ -178,5 +209,5 @@ export async function runDirectAi(config: ReaderDirectConfig, article: ReaderArt
   const start = ranges[0]!.start;
   const selectedQuote = ranges.map(range => range.quote).join("\n");
   const context = explainParagraphContext(paragraphs, start, data.context || "");
-  return directAi(config, readerAiRequest(data.action, article.item.title, context, selectedQuote), signal, onText);
+  return directAi({ kind: direct.kind, apiKey: direct.apiKey.trim() }, readerAiRequest(data.action, article.item.title, context, selectedQuote), signal, onText);
 }

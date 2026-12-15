@@ -6,9 +6,5 @@ INSTAPAPER_OAUTH_TOKEN_SECRET=your_oauth_token_secret
 FAVORITE_PIN=012345
 FAVORITE_SESSION_SECRET=replace_with_a_random_secret_at_least_32_characters
 AI302_API_KEY=your_302_ai_api_key
-# Optional. Signed-in readers can copy this key. Use a separate key with a spending cap.
-AI302_READER_API_KEY=
-# Legacy direct requests use api.302ai.cn unless this is set to global.
-AI302_READER_REGION=
-# Optional. Used by the Worker for the official OpenAI preset.
+# Optional. Signed-in readers can copy the OpenAI key for direct requests. Use a key with a spending cap.
 OPENAI_API_KEY=
