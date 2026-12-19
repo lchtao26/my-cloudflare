@@ -9,7 +9,8 @@ import { requestStudy } from "./study-request.ts";
 import { readerByline, type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
 import { HighlightTools, ParagraphChooser, SelectionTools, type ParagraphAction } from "./body-actions.tsx";
-import { clearSelection, clickHighlightChrome, clickSurfaceChrome, closeChrome, escapeChrome, highlightTarget, holdParagraphChrome, nativeSelection, type ReadingChrome } from "./chrome.ts";
+import { clearSelection, clickHighlightChrome, clickSurfaceChrome, closeChrome, escapeChrome, highlightTarget, holdParagraphChrome, syncNativeSelection, type ReadingChrome } from "./chrome.ts";
+import { watchNativeSelection } from "./native-selection.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { PinForm } from "./pin-dialog.tsx";
 import { RelatedDialog } from "./related-dialog.tsx";
@@ -282,16 +283,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   useEffect(() => {
     const main = scroller.current;
     if (!main || !canSelect || kindle) return;
-    const syncSelection = () => {
-      const selection = nativeSelection(main, data);
-      setChrome(current => {
-        if (selection) return { ...current, selection };
-        return current.selection?.kind === "native" ? clearSelection(current) : current;
-      });
-    };
-    syncSelection();
-    document.addEventListener("selectionchange", syncSelection);
-    return () => document.removeEventListener("selectionchange", syncSelection);
+    return watchNativeSelection(main, data, selection => setChrome(current => syncNativeSelection(current, selection)));
   }, [canSelect, kindle, data, mode]);
 
   useEffect(() => {
@@ -507,7 +499,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       {tapped && highlight && <HighlightTools anchor={tapped.anchor} pending={mutation.isPending} act={highlightAction} dismiss={dismissSelection} />}
       {selected &&
         (selected.kind === "native" ? (
-          <SelectionTools selected={selected} submit={{ kind: "ranges", ranges: [selected.range] }} highlights={highlights} relocating={Boolean(relocating)} pending={mutation.isPending} act={paragraphAction} />
+          <SelectionTools selected={selected} dismiss={dismissSelection} submit={{ kind: "ranges", ranges: [selected.range] }} highlights={highlights} relocating={Boolean(relocating)} pending={mutation.isPending} act={paragraphAction} />
         ) : (
           <ParagraphChooser
             selected={selected}

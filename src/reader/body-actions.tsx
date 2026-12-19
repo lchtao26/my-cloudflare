@@ -6,6 +6,7 @@ import { ReaderDialog } from "./dialog.tsx";
 import { ReaderIcon } from "./icons.tsx";
 import { chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoice, resolveLineSentences, resolveParagraphLines, returnToParentChoice, selectCharRange, toggleCharChoice, toggleLineChoice, toggleSentenceChoice, type ChooserState, type ChooserSubmit } from "./paragraph-lines.ts";
 import { beginPress, installReleaseGuard, MOVE_SLOP_PX, type PressHandle } from "./press-hold.ts";
+import { useTextPopover } from "./text-popover.ts";
 import { tokenizeGraphemes, type TokenRange } from "./tokenize.ts";
 
 type TextAction = "highlight" | "explain" | "study" | "copy";
@@ -96,97 +97,6 @@ function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled
   );
 }
 
-// Place the same menu next to a saved mark or a live browser range. Never
-// scroll the article to make room, as that moves touch selection handles.
-function useTextPopover(anchor: HighlightToolsAnchor | "selection" | null, dismiss?: () => void) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const menu = ref.current;
-    const surface = menu?.closest(".reader-article");
-    const scroll = surface?.querySelector(".reader-scroll");
-    if (!anchor || !menu || !surface || !scroll) return;
-    const viewport = window.visualViewport;
-    const mark = anchor === "selection" ? null : anchor.element;
-    const index = anchor === "selection" ? -1 : Array.from(anchor.element.getClientRects()).findIndex(box => box.top <= anchor.y && anchor.y <= box.bottom);
-
-    // Keep the confirmation within the first three targets, clear of a repeated tap on the eraser.
-    let menuWidth = menu.offsetWidth;
-    let menuHeight = menu.offsetHeight;
-    let eraseStart = menuWidth;
-    function place() {
-      if (!menu || !surface || !scroll) return;
-      const selection = window.getSelection();
-      const target = mark || (selection && selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null);
-      if (!target || (mark && !mark.isConnected)) {
-        menu.style.visibility = "hidden";
-        dismiss?.();
-        return;
-      }
-      const bounds = target.getBoundingClientRect();
-      const rows = target.getClientRects();
-      const viewTop = viewport?.offsetTop ?? 0;
-      const viewLeft = viewport?.offsetLeft ?? 0;
-      const width = viewport?.width ?? window.innerWidth;
-      const bottom = viewTop + (viewport?.height ?? window.innerHeight);
-      const min = Math.max(viewTop, scroll.getBoundingClientRect().top) + 4;
-      const max = Math.min(bottom, surface.querySelector(".article-dock-wrap")?.getBoundingClientRect().top ?? bottom) - 8;
-      if (bounds.bottom < min || bounds.top > max) {
-        menu.style.visibility = "hidden";
-        dismiss?.();
-        return;
-      }
-      menu.style.maxWidth = Math.max(0, width - 16) + "px";
-      const confirming = !!menu.querySelector(".confirm-unhighlight");
-      if (!confirming) {
-        menuWidth = menu.offsetWidth;
-        menuHeight = menu.offsetHeight;
-        const erase = menu.querySelector("#body-unhighlight");
-        if (erase) eraseStart = erase.getBoundingClientRect().left - menu.getBoundingClientRect().left;
-      }
-      const height = menu.offsetHeight;
-      const gap = mark ? 12 : 18;
-      const line = rows[index] ?? bounds;
-      const below = bounds.bottom + gap;
-      const above = bounds.top - gap - height;
-      const y = below + menuHeight <= max ? below : above >= min ? above : line.bottom + gap + menuHeight <= max ? line.bottom + gap : line.top - gap - height;
-      // A wrapped highlight can end at the opposite edge from the line tapped.
-      const edge = (y === below ? rows[rows.length - 1] : y === above ? rows[0] : line) ?? line;
-      const center = edge.left + edge.width / 2;
-      const span = Math.min(menuWidth, width - 16);
-      const start = Math.max(viewLeft + 8, Math.min(center - span / 2, viewLeft + width - span - 8));
-      const left = confirming ? start + Math.max(0, Math.min((span - menu.offsetWidth) / 2, eraseStart - menu.offsetWidth - 8)) : start;
-      if (!confirming) {
-        const tip = center - left;
-        menu.dataset.side = y >= line.bottom ? "below" : "above";
-        menu.style.setProperty("--anchor-x", Math.round(Math.max(20, Math.min(tip, menu.offsetWidth - 20))) + "px");
-      }
-      menu.style.left = Math.round(left) + "px";
-      menu.style.top = Math.round(Math.max(min, Math.min(y, max - height))) + "px";
-      menu.style.visibility = "visible";
-    }
-    place();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
-    observer?.observe(scroll);
-    observer?.observe(menu);
-    scroll.addEventListener("scroll", place, { passive: true });
-    scroll.addEventListener("load", place, true);
-    window.addEventListener("resize", place);
-    viewport?.addEventListener("resize", place);
-    viewport?.addEventListener("scroll", place);
-    if (!mark) document.addEventListener("selectionchange", place);
-    return () => {
-      observer?.disconnect();
-      scroll.removeEventListener("scroll", place);
-      scroll.removeEventListener("load", place, true);
-      window.removeEventListener("resize", place);
-      viewport?.removeEventListener("resize", place);
-      viewport?.removeEventListener("scroll", place);
-      if (!mark) document.removeEventListener("selectionchange", place);
-    };
-  }, [anchor, dismiss]);
-  return ref;
-}
-
 type HighlightToolsProps = {
   anchor: HighlightToolsAnchor;
   pending: boolean;
@@ -234,11 +144,11 @@ type SelectionProps = {
   act: (action: ParagraphAction) => void;
 };
 
-export function SelectionTools({ selected, submit, highlights, relocating, pending, act, label }: SelectionProps & { selected: ParagraphSelection | NativeSelection; submit: ChooserSubmit | null; label?: string }) {
+export function SelectionTools({ selected, submit, highlights, relocating, pending, act, label, dismiss }: SelectionProps & { selected: ParagraphSelection | NativeSelection; submit: ChooserSubmit | null; label?: string; dismiss?: () => void }) {
   const native = "range" in selected;
   const mark = submit && !relocating ? matchingHighlight(selected, submit, highlights) : undefined;
   const disabled = pending || !submit || (relocating && submit.kind === "ranges" && submit.ranges.length > 1);
-  const ref = useTextPopover(native ? "selection" : null);
+  const ref = useTextPopover(native ? selected.anchor : null, dismiss);
 
   function runSubmit(type: SubmitAction) {
     if (disabled) return;
