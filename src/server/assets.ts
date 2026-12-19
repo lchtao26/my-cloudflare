@@ -1,4 +1,4 @@
-import type { NotionSource } from "./bindings.ts";
+import { notionSource, type NotionSource, type WorkerBindings } from "./bindings.ts";
 import { coverFileUrl, externalUrl, IMAGE_TAG, NOTION_PAGE_ID, textProperty, usesOriginalContent, type NotionPage } from "./content.ts";
 import { notionHeaders } from "./notion.ts";
 
@@ -6,7 +6,7 @@ export const BOOK_ASSET_PREFIX = "/book/p";
 
 export const READ_ASSET_PREFIX = "/read/p";
 
-export async function fetchCover(env: NotionSource, pageId: string): Promise<Response | null> {
+async function fetchCover(env: NotionSource, pageId: string): Promise<Response | null> {
   const response = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
     headers: notionHeaders(env),
   });
@@ -36,7 +36,7 @@ async function fetchImage(imageUrl: string): Promise<Response> {
   });
 }
 
-export async function fetchExcerptImage(env: NotionSource, pageId: string, blockId: string): Promise<Response | null> {
+async function fetchExcerptImage(env: NotionSource, pageId: string, blockId: string): Promise<Response | null> {
   const headers = notionHeaders(env);
   const pageResponse = await fetch(`https://api.notion.com/v1/pages/${pageId}`, { headers });
   if (pageResponse.status === 404) return null;
@@ -59,4 +59,14 @@ export async function fetchExcerptImage(env: NotionSource, pageId: string, block
   if (block.type !== "image" || block.parent?.type !== "page_id" || block.parent.page_id !== pageId || block.image?.type !== "file") return null;
   const imageUrl = externalUrl(block.image.file?.url);
   return imageUrl ? fetchImage(imageUrl) : null;
+}
+
+export type AssetRoute = { kind: "cover"; pageId: string } | { kind: "image"; pageId: string; blockId: string };
+
+export async function readAsset(request: Request, env: WorkerBindings, route: AssetRoute) {
+  const configured = notionSource(env, route.kind === "cover" ? "books" : "excerpts");
+  if (!configured) return new Response("Feed is not configured", { status: 503 });
+  const image = route.kind === "cover" ? await fetchCover(configured, route.pageId) : await fetchExcerptImage(configured, route.pageId, route.blockId);
+  if (!image) return new Response("Not found", { status: 404 });
+  return request.method === "HEAD" ? new Response(null, { status: image.status, headers: image.headers }) : image;
 }

@@ -3,7 +3,7 @@ import type { NotionSource } from "./bindings.ts";
 import { excerptFromPage, linkedExcerptFromPage, SHORT_ID_PROPERTY, type Excerpt, type NotionPage } from "./content.ts";
 import { shareCodeId } from "./share-code.ts";
 
-export const NOTION_VERSION = "2026-03-11";
+const NOTION_VERSION = "2026-03-11";
 
 const FEED_ITEM_LIMIT = 30;
 

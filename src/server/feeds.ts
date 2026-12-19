@@ -1,13 +1,15 @@
 import { generateRssFeed, type RssFeed } from "feedsmith";
 import { formatText } from "../format-text.ts";
 import { BOOK_ASSET_PREFIX, READ_ASSET_PREFIX } from "./assets.ts";
-import { externalUrl, HTML_IMG, NOTION_PAGE_ID, type Book, type Excerpt } from "./content.ts";
+import { notionSource, type WorkerBindings } from "./bindings.ts";
+import { bookFromPage, excerptFromPage, externalUrl, HTML_IMG, NOTION_PAGE_ID, type Book, type Excerpt } from "./content.ts";
 import { htmlText } from "./html.ts";
+import { fetchBookPages, fetchExcerptPages } from "./notion.ts";
 
 const FEED_TITLE = "书籍推荐";
 const FEED_DESCRIPTION = "来自 Notion「书籍推荐」的书目 RSS";
 
-export const READ_DETAIL_PREFIX = "/r";
+const READ_DETAIL_PREFIX = "/r";
 
 function itemDescription(book: Book, feedUrl: string): string {
   const author = [book.author, book.authorIntro].filter(Boolean).map(htmlText).join(" | ");
@@ -100,5 +102,34 @@ export function renderExcerptFeed(excerpts: Excerpt[], feedUrl: string): string 
       if (excerpt.pubDate) item.pubDate = excerpt.pubDate;
       return item;
     }),
+  });
+}
+
+export async function readFeed(request: Request, url: URL, env: WorkerBindings, source: "books" | "excerpts") {
+  const configured = notionSource(env, source);
+  if (!configured) return new Response("Feed is not configured", { status: 503 });
+  const feedUrl = `${url.origin}${url.pathname}`;
+  let feed: string;
+  if (source === "excerpts") {
+    if (!env.NOTION_EXCERPTS_VIEW_ID) return new Response("Feed is not configured", { status: 503 });
+    const pages = await fetchExcerptPages(configured, env.NOTION_EXCERPTS_VIEW_ID);
+    feed = renderExcerptFeed(
+      pages.map(excerptFromPage).filter(item => item !== null),
+      feedUrl,
+    );
+  } else {
+    const pages = await fetchBookPages(configured);
+    feed = renderFeed(
+      pages.map(bookFromPage).filter(item => item !== null),
+      feedUrl,
+    );
+  }
+  return new Response(request.method === "HEAD" ? null : feed, {
+    headers: {
+      "Content-Type": "application/rss+xml; charset=utf-8",
+      // Cache for five minutes, but never serve an expired feed if Notion fails.
+      "Cache-Control": "public, max-age=300, must-revalidate",
+      "X-Content-Type-Options": "nosniff",
+    },
   });
 }

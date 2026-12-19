@@ -86,3 +86,10 @@ export async function saveWord(db: D1Database, id: number, field: string, data: 
   if (result.meta.changes) purgeOpenApiCache(ctx, [OPEN_API_WORDBOOK_TAG]);
   return { saved: true };
 }
+
+export async function deleteWord(db: D1Database, id: number, wordId: string, ctx?: OpenApiCacheContext) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(wordId)) throw readerError("词条无效。", 400);
+  const result = await db.prepare("DELETE FROM wordbook WHERE id=? AND excerpt_number=?").bind(wordId, id).run();
+  if (result.meta.changes) purgeOpenApiCache(ctx, [OPEN_API_WORDBOOK_TAG]);
+  return { deleted: !!result.meta.changes };
+}
