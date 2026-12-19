@@ -141,6 +141,48 @@ test("a long excerpt allows keyboard selection and indicates unread text until t
   await more.waitFor();
 });
 
+test("remote progress appears over the article without moving the reading position", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article, true);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.addInitScript(() => localStorage.setItem("eink-progress:abc123", "0.1"));
+  const main = page.getByRole("main");
+  const offer = page.getByRole("region", { name: "阅读进度同步" });
+  const layout = () =>
+    main.evaluate(node => ({
+      paragraphTop: node.querySelector("[data-paragraph]")!.getBoundingClientRect().top,
+      scrollTop: node.scrollTop,
+      height: node.clientHeight,
+      scrollHeight: node.scrollHeight,
+      percent: document.querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow"),
+    }));
+  for (const [prefix, width, height] of [
+    ["", 320, 568],
+    ["/e-reader", 540, 664],
+  ] as const) {
+    const progress = holdResponse();
+    await page.route("https://reader.test/api/progress/abc123", async route => {
+      await progress.pending;
+      await route.fulfill({ json: { progress: 1 } });
+    });
+    await page.setViewportSize({ width, height });
+    await page.goto("https://reader.test" + prefix + "/r/abc123");
+    await page.locator(".progress:not([data-start])").waitFor();
+    const before = await layout();
+    assert.ok(before.scrollTop > 0);
+    progress.release();
+    await offer.waitFor();
+    assert.deepEqual(await layout(), before);
+    for (const state of ["hidden", "visible"] as const) {
+      await page.touchscreen.tap(width / 2, height / 2);
+      await offer.waitFor({ state });
+      assert.deepEqual(await layout(), before);
+    }
+    await offer.getByRole("button", { name: "留在这里" }).tap();
+    await offer.waitFor({ state: "hidden" });
+    assert.deepEqual(await layout(), before);
+  }
+});
+
 test("remote progress choices keep the current position or jump to the displayed percentage", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const page = await openReader(t, article);
   await page.setViewportSize({ width: 320, height: 568 });
@@ -652,7 +694,7 @@ test("article, progress, Zen and explanation keep the same reading column", { sk
     const sync = page.getByRole("region", { name: "阅读进度同步" });
     const syncEdges = await edges(sync);
     const syncBottom = await sync.evaluate(node => node.getBoundingClientRect().bottom);
-    const contentTop = await page.getByRole("main").evaluate(node => node.getBoundingClientRect().top);
+    const dockTop = await page.getByRole("navigation", { name: "文章导航" }).evaluate(node => node.getBoundingClientRect().top);
     await paragraph.press("Enter");
     const zen = await edges(page.locator("#body-preview"));
     await page.getByRole("button", { name: "解释", exact: true }).click();
@@ -661,7 +703,7 @@ test("article, progress, Zen and explanation keep the same reading column", { sk
     const expected = [(width - column) / 2, (width + column) / 2];
     const mismatches = Object.entries({ list, header, categories, settings, relocation, body, progress, sync: syncEdges, zen, excerpt, answer }).filter(([, [left, right]]) => left !== expected[0] || right !== expected[1]);
     assert.deepEqual(mismatches, [], `Expected edges ${expected} at ${width}px. Use .reader-column or its shared width and gutter in src/reader/style.ts.`);
-    assert.ok(syncBottom <= contentTop, "Keep the progress prompt above the scrolling article");
+    assert.ok(syncBottom <= dockTop && dockTop - syncBottom < 12, "Keep the progress prompt directly above the fixed article dock");
     await page.getByRole("button", { name: "展开摘录" }).click();
     assert.deepEqual(await edges(page.locator("#explanation-quote")), body);
     assert.ok(await page.locator("#explanation-quote").evaluate(node => node.scrollHeight <= node.clientHeight + 1));

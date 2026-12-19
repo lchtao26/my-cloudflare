@@ -281,7 +281,7 @@ html:not([data-reader-pointer]) .search-bar button:focus::after {
 .search-trigger svg { width: 23px; height: 23px; stroke-width: 1.8; }
 .article-dock-wrap { position: fixed; z-index: 2; bottom: 0; left: 0; right: 0; background: var(--paper); }
 .kindle-scribe .article-dock-wrap { padding-top: 10px; }
-.article-dock { position: relative; display: flex; width: calc(100% - 2 * var(--reader-gutter)); max-width: var(--reader-width); margin: 0 auto; }
+.article-dock, .progress-sync { position: relative; display: flex; width: calc(100% - 2 * var(--reader-gutter)); max-width: var(--reader-width); margin: 0 auto; }
 .article-dock {
   padding: 5px 5px calc(19px + env(safe-area-inset-bottom,0px));
 }
@@ -544,28 +544,26 @@ html:not([data-reader-pointer]) .highlight-delete-quote:focus { border-color: va
   flex: none;
   padding-top: calc(8px + env(safe-area-inset-top,0px));
   padding-bottom: var(--progress-after);
-  --progress-muted: var(--muted);
 }
 .progress-line { position: relative; }
-.progress-line [role=status] { position: absolute; right: 0; top: 12px; color: var(--progress-muted); font: 12px/14px var(--ui); }
+.progress-line [role=status] { position: absolute; right: 0; top: 12px; color: var(--muted); font: 12px/14px var(--ui); }
 .progress { flex: 1; display: flex; align-items: center; height: 18px; pointer-events: none; }
 .progress[data-start] { opacity: 0; }
 .progress-track { flex: 1; height: 3px; background: var(--progress-track, var(--rule)); overflow: hidden; border-radius: 2px; }
 .progress-bar { display: block; height: 100%; background: var(--accent); transform-origin: left center; }
 .progress-sync {
-  display: flex;
   align-items: center;
   justify-content: space-between;
-  height: var(--progress-sync-height);
-  margin-top: var(--progress-sync-gap);
-  color: var(--progress-muted);
+  min-height: var(--progress-sync-height);
+  margin-bottom: var(--progress-sync-gap);
+  color: var(--muted);
   font: 14px/1.5 var(--ui);
 }
 `,
   ".progress-sync-actions{display:flex;flex:none;margin-left:8px}",
   ".progress-sync button{min-width:48px;height:var(--progress-sync-height);margin:0;padding:0;border:0;background:transparent;color:var(--article-ink);font:inherit;font-size:15px;cursor:pointer;touch-action:manipulation}",
   ".progress-sync button:first-child{margin-right:10px;font-weight:600;color:var(--accent)}",
-  ".progress-sync button+button{position:relative;padding-left:10px;text-align:right;color:var(--progress-muted)}",
+  ".progress-sync button+button{position:relative;padding-left:10px;text-align:right;color:var(--muted)}",
   '.progress-sync button+button::before{content:"";position:absolute;top:50%;left:1px;height:12px;margin-top:-6px;border-left:1px solid var(--rule)}',
   "#search-dialog:not([open]){display:none;}",
   `
@@ -763,7 +761,7 @@ html:not(.kindle-scribe) #share-dialog .article-sheet-scroll {
   // Size from the content first, then allow the result pane to shrink and scroll.
   ".search-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-top:0.5rem;}",
   ".keyboard-only:not(:focus){position:absolute!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;min-inline-size:0!important;min-block-size:0!important;padding:0!important;margin:-1px!important;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0!important;pointer-events:none}@supports selector(:focus-visible){.keyboard-only:not(:focus-visible){position:absolute!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;min-inline-size:0!important;min-block-size:0!important;padding:0!important;margin:-1px!important;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0!important;pointer-events:none}}",
-  ".reader-toast{position:fixed;z-index:4;bottom:24px;bottom:calc(24px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);padding:7px 16px;border:1px solid var(--ink);border-radius:20px;color:var(--paper);background:var(--ink);font:14px/1.5 var(--ui);white-space:nowrap;pointer-events:none}.reader-toast:not([data-visible]){display:none}.article-dock-wrap~.reader-toast{bottom:86px;bottom:calc(86px + env(safe-area-inset-bottom,0px))}",
+  ".reader-toast{position:fixed;z-index:4;bottom:24px;bottom:calc(24px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);padding:7px 16px;border:1px solid var(--ink);border-radius:20px;color:var(--paper);background:var(--ink);font:14px/1.5 var(--ui);white-space:nowrap;pointer-events:none}.reader-toast:not([data-visible]){display:none}.article-dock-wrap~.reader-toast{bottom:calc(86px + var(--toast-offset,0px) + env(safe-area-inset-bottom,0px))}.article-dock-wrap[data-sync]~.reader-toast{--toast-offset:var(--progress-sync-space)}",
 
   ".excerpt-body{position:relative}",
   "mark.hl{background:none;color:inherit;border-bottom:2px solid var(--accent)}",
@@ -777,11 +775,10 @@ html:not(.kindle-scribe) #share-dialog .article-sheet-scroll {
   "#explanation-text ul{list-style:disc}#explanation-text ol{list-style:decimal}#explanation-text ul,#explanation-text ol{padding-left:1.5em}#explanation-text li,#explanation-text li:last-child{border:0;padding:0;margin:0}#explanation-text h1,#explanation-text h2,#explanation-text h3,#explanation-text h4,#explanation-text h5,#explanation-text h6{font:700 1.1em/1.5 var(--ui);margin:1.4em 0 .5em}#explanation-text blockquote{border-left:2px solid var(--rule);margin:0.85em 0;padding-left:0.75em}#explanation-text pre{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}#explanation-text pre,#explanation-text code{font-family:monospace;font-size:0.95em}",
   ".reader-surface{display:flow-root;min-height:100vh;padding:1.25rem var(--reader-gutter) 2.5rem}html.reader-list{scroll-padding-top:var(--list-header-height);scroll-padding-bottom:calc(76px + env(safe-area-inset-bottom,0px));overscroll-behavior-y:contain}body.reader-list{padding:0}.reader-surface.reader-list{padding-top:var(--list-header-height);padding-bottom:calc(8rem + env(safe-area-inset-bottom,0px));}",
   ".reader-scroll{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior-y:contain;padding-bottom:2.5rem;scrollbar-width:none;-ms-overflow-style:none;}.reader-scroll::-webkit-scrollbar{display:none;width:0;height:0;}",
-  ".reader-scroll[data-dock]{--progress-scroll-compensation:calc(var(--progress-sync-height) + var(--progress-sync-gap));padding-bottom:calc(100px + var(--progress-scroll-compensation));padding-bottom:calc(100px + var(--progress-scroll-compensation) + env(safe-area-inset-bottom,0px))}",
-  ".reading-progress[data-sync]~.reader-scroll[data-dock]{--progress-scroll-compensation:0px}",
+  ".reader-scroll[data-dock]{padding-bottom:calc(100px + var(--progress-sync-space));padding-bottom:calc(100px + var(--progress-sync-space) + env(safe-area-inset-bottom,0px))}",
   // Chrome 73-80 drop :has(). The article and list routes set these classes so both engines share one layout.
   "html.reader-article,body.reader-article{height:100%;overflow:hidden;}body.reader-article{padding:0;}.reader-surface.reader-article{display:flex;flex-direction:column;height:100vh;height:100dvh;min-height:0;padding:0;overflow:hidden;}",
-  ".reader-surface.reader-article{--progress-after:8px;--progress-sync-height:44px;--progress-sync-gap:3px}",
+  ".reader-surface.reader-article{--progress-after:8px;--progress-sync-height:44px;--progress-sync-gap:3px;--progress-sync-space:calc(var(--progress-sync-height) + var(--progress-sync-gap))}",
 
   `
 @media (prefers-reduced-motion:no-preference) {

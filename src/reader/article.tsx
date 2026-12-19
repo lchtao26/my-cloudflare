@@ -392,7 +392,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const pendingAction = mutation.isPending ? mutation.variables.action.type : null;
   const busyLabel = pendingAction === "highlight" ? "划线中" : pendingAction === "delete" ? "移除划线中" : pendingAction === "relocate" ? "更新划线中" : undefined;
   const percent = Math.floor(progress * 100);
-  const syncProgress = chrome.dockVisible && !relocating ? remoteProgress : null;
+  const syncProgress = relocating ? null : remoteProgress;
   return (
     <div
       className="reader-surface reader-article"
@@ -402,7 +402,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       }}
     >
       <title>{item.title}</title>
-      <div className="reading-progress reader-column" data-sync={syncProgress !== null ? "" : undefined}>
+      <div className="reading-progress reader-column">
         <div className="progress-line">
           <div className="progress" role="progressbar" aria-label="阅读进度" aria-valuenow={percent} data-start={progress === 0 ? "" : undefined}>
             <span className="progress-track">
@@ -411,19 +411,6 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           </div>
           {syncError && <span role="status">阅读进度暂未同步，重开文章时重试</span>}
         </div>
-        {syncProgress !== null && (
-          <div className="progress-sync" role="region" aria-label="阅读进度同步">
-            <span>其他设备的进度</span>
-            <div className="progress-sync-actions">
-              <button type="button" onClick={syncToRemote}>
-                跳到 {Math.round(syncProgress * 100)}%
-              </button>
-              <button type="button" onClick={dismissRemote}>
-                留在这里
-              </button>
-            </div>
-          </div>
-        )}
       </div>
       {relatedOpen && (
         <RelatedDialog
@@ -550,7 +537,20 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           />
         ))}
       {actions && chrome.dockVisible && !selected && (
-        <div className="article-dock-wrap">
+        <div className="article-dock-wrap" data-sync={syncProgress !== null ? "" : undefined}>
+          {syncProgress !== null && (
+            <div className="progress-sync" role="region" aria-label="阅读进度同步">
+              <span>其他设备的进度</span>
+              <div className="progress-sync-actions">
+                <button type="button" onClick={syncToRemote}>
+                  跳到 {Math.round(syncProgress * 100)}%
+                </button>
+                <button type="button" onClick={dismissRemote}>
+                  留在这里
+                </button>
+              </div>
+            </div>
+          )}
           <ArticleDock
             back={() => {
               if (window.history.state && window.history.state.readerListPage != null) window.history.back();
