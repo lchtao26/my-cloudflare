@@ -1,5 +1,5 @@
 import { captureException, logger } from "@sentry/core";
-type InstapaperBindings = {
+export type InstapaperBindings = {
   INSTAPAPER_CONSUMER_ID?: string;
   INSTAPAPER_CONSUMER_SECRET?: string;
   INSTAPAPER_OAUTH_TOKEN?: string;

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseRssFeed } from "feedsmith";
 import { formatText } from "../src/format-text.ts";
-import worker, { bookFromPage, excerptFromPage, excerptSearchFilter, normalizeSearchQuery, renderExcerptFeed, renderFeed, viewQueryFilter, type NotionPage } from "../src/index.ts";
+import worker from "../src/index.ts";
+import { bookFromPage, excerptFromPage, type NotionPage } from "../src/server/content.ts";
+import { renderExcerptFeed, renderFeed } from "../src/server/feeds.ts";
+import { excerptSearchFilter, normalizeSearchQuery, viewQueryFilter } from "../src/server/notion.ts";
 import { shareCode, shareCodeId } from "../src/server/share-code.ts";
 
 const page: NotionPage = {

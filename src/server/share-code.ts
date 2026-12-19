@@ -39,3 +39,7 @@ export function shareCodeId(code: string): number | null {
   const id = left * 0x10000 + right;
   return id > 0 && id < SHORT_ID_LIMIT ? id : null;
 }
+
+export function shareUrl(origin: string, code: string): string {
+  return new URL(`/s/${code}`, origin).toString();
+}

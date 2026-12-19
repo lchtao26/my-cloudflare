@@ -1,21 +1,22 @@
-import { DirectError, explainParagraphContext, readAiResult, readProviderError, readerAiRequest, selectionRanges, studyDetailTarget, type ReaderAiRequest, type ReaderDirectConfig } from "./reader/ai.ts";
-import { isReaderAiProvider, type ReaderAiProvider } from "./reader/ai-provider.ts";
 import { captureException, logger } from "@sentry/core";
-import { generateRssFeed, type RssFeed } from "feedsmith";
-import { canonicalText, hashText, resolveAnchor } from "./reader/highlight-anchor.ts";
 import { formatText } from "./format-text.ts";
-import { addInstapaper, instapaperFeed } from "./server/instapaper.ts";
-import { favoriteRequest, isReadAuthorized, readForm, type FavoriteBindings } from "./reader/favorite.ts";
-import { explanationMarkdown, type MarkdownNode } from "./reader/explanation-markdown.ts";
+import { isReaderAiProvider, type ReaderAiProvider } from "./reader/ai-provider.ts";
+import { DirectError, readAiResult, readerAiRequest, readProviderError, selectionRanges, studyDetailTarget, type ReaderAiRequest, type ReaderDirectConfig } from "./reader/ai.ts";
+import { readCategory, readPage, type ResolvedHighlight, type UnlocatedHighlight } from "./reader/data.ts";
 import { checkAbort, EXPLANATION_STREAM_TYPE, InvalidExplanationStream, isReaderAiAction, type ExplanationFrame } from "./reader/explanation-stream.ts";
-import { studySentences } from "./reader/study.ts";
-import { publicWordbookPath, wordKey, type SavedWord } from "./reader/wordbook.ts";
-import { EINK_STYLE } from "./reader/style.ts";
-import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderItem, type ReaderList, type ReaderParagraph, type ReaderSearchResult, type ResolvedHighlight, type UnlocatedHighlight } from "./reader/data.ts";
+import { favoriteRequest, isReadAuthorized } from "./reader/favorite.ts";
+import { canonicalText, hashText, resolveAnchor } from "./reader/highlight-anchor.ts";
+import { publicWordbookPath } from "./reader/wordbook.ts";
+import { fetchCover, fetchExcerptImage } from "./server/assets.ts";
+import { notionSource, type NotionSource, type WorkerBindings } from "./server/bindings.ts";
+import { bookFromPage, excerptFromPage, NOTION_PAGE_ID, readerItem, type Book, type Excerpt } from "./server/content.ts";
+import { READ_DETAIL_PREFIX, renderExcerptFeed, renderFeed } from "./server/feeds.ts";
+import { einkDocument } from "./server/html.ts";
+import { addInstapaper, instapaperFeed } from "./server/instapaper.ts";
+import { fetchBookPages, fetchExcerptByShortId, fetchExcerptPages, fetchHighlightExcerpts, fetchNotionJson, normalizeSearchQuery, NOTION_VERSION, searchExcerptPages } from "./server/notion.ts";
 import {
   decodeOpenApiCursor,
   encodeOpenApiCursor,
-  isValidNotionCursor,
   OPEN_API_FAVORITES_PATH,
   OPEN_API_FAVORITES_TAG,
   OPEN_API_HIGHLIGHTS_PATH,
@@ -27,460 +28,28 @@ import {
   parseOpenApiRequest,
   purgeOpenApiCache,
   resolvePublicOrigin,
-  type HighlightsCursorPayload,
   type OpenApiCacheContext,
-  type PublicArticleSummary,
-  type PublicFavoriteItem,
-  type PublicHighlightItem,
 } from "./server/open-api.ts";
+import { articleParagraphs, bodyText, explainContext } from "./server/paragraphs.ts";
+import { fetchPublicFavorites, fetchPublicHighlights } from "./server/public-collections.ts";
+import { readerError, readerResponse } from "./server/responses.ts";
+import { shareCode, shareCodeId } from "./server/share-code.ts";
+import { readWordbook, saveWord, wordbookPage } from "./server/wordbook.ts";
 
-import { shareCode, shareCodeId, SHORT_ID_LIMIT } from "./server/share-code.ts";
-
-const NOTION_VERSION = "2026-03-11";
-const FEED_TITLE = "书籍推荐";
-const FEED_DESCRIPTION = "来自 Notion「书籍推荐」的书目 RSS";
-const NOTION_PAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BOOK_FEED_PATH = "/book.xml";
-const BOOK_ASSET_PREFIX = "/book/p";
+
 const READ_LIST_PATH = "/read";
 const READ_SEARCH_PATH = "/read/search";
-const READ_DETAIL_PREFIX = "/r";
+
 const READ_FEED_PATH = "/read.xml";
-const READ_ASSET_PREFIX = "/read/p";
-const SHORT_SHARE_PREFIX = "/s";
-// Notion ID property whose auto-increment number becomes the detail and share code.
-const SHORT_ID_PROPERTY = "ID";
-const FEED_ITEM_LIMIT = 30;
+
 const READER_PAGE_SIZE = 10;
-const SEARCH_PAGE_SIZE = 20;
-const SEARCH_MAX_LENGTH = 200;
-const SEARCH_MAX_TERMS = 5;
-const SEARCH_MAX_BATCHES = 5;
+
 const SEARCH_CURSOR = /^[\x21-\x7e]{1,1024}$/;
-
-const SEARCH_TEXT_FIELDS = [
-  { property: "标题", kind: "title" },
-  { property: "标题翻译", kind: "rich_text" },
-  { property: "出处", kind: "rich_text" },
-  { property: "作者", kind: "rich_text" },
-  { property: "出版方", kind: "rich_text" },
-  { property: "章节", kind: "rich_text" },
-  { property: "正文翻译", kind: "rich_text" },
-  { property: "正文", kind: "rich_text" },
-  { property: "专有名词与术语", kind: "rich_text" },
-] as const;
-
-export function normalizeSearchQuery(raw: string | null): string {
-  return (raw ?? "").trim().slice(0, SEARCH_MAX_LENGTH);
-}
-
-export function excerptSearchFilter(query: string): object | null {
-  const terms: string[] = [];
-  for (const part of normalizeSearchQuery(query).split(/\s+/)) {
-    if (!part || terms.includes(part)) continue;
-    terms.push(part);
-    if (terms.length >= SEARCH_MAX_TERMS) break;
-  }
-  if (!terms.length) return null;
-  const readable = {
-    or: [
-      { property: "正文翻译", rich_text: { is_not_empty: true } },
-      { property: "原文语言", select: { equals: "中文" } },
-    ],
-  };
-  return {
-    and: [
-      readable,
-      ...terms.map(term => ({
-        or: SEARCH_TEXT_FIELDS.map(field => (field.kind === "title" ? { property: field.property, title: { contains: term } } : { property: field.property, rich_text: { contains: term } })),
-      })),
-    ],
-  };
-}
 
 function pathCodeId(path: string, prefix: string): number | null {
   if (!path.startsWith(`${prefix}/`)) return null;
   return shareCodeId(path.slice(prefix.length + 1));
-}
-
-function categoryFilter(category: ReadCategory): object | undefined {
-  if (category !== "reading") return undefined;
-  return {
-    or: [
-      { property: "原文链接", url: { contains: "bunshun.jp/denshiban/articles/" } },
-      { property: "备注", rich_text: { contains: "bunshun.jp/denshiban/articles/" } },
-      { property: "提取来源", select: { equals: "epub" } },
-    ],
-  };
-}
-
-type RichText = { plain_text?: string; href?: string | null; text?: { content?: string; link?: { url?: string } | null } };
-
-type NotionFile = {
-  name?: string;
-  type?: string;
-  file?: { url?: string };
-  external?: { url?: string };
-};
-
-type NotionProperty = {
-  type?: string;
-  checkbox?: boolean;
-  title?: RichText[];
-  rich_text?: RichText[];
-  url?: string | null;
-  files?: NotionFile[];
-  select?: { name?: string } | null;
-  date?: { start?: string } | null;
-  unique_id?: { number?: number | null } | null;
-};
-
-type WorkerBindings = FavoriteBindings & {
-  HIGHLIGHTS_DB?: D1Database;
-  AI302_API_KEY?: string;
-  OPENAI_API_KEY?: string;
-  INSTAPAPER_CONSUMER_ID?: string;
-  INSTAPAPER_CONSUMER_SECRET?: string;
-  INSTAPAPER_OAUTH_TOKEN?: string;
-  INSTAPAPER_OAUTH_TOKEN_SECRET?: string;
-  NOTION_TOKEN?: string;
-  NOTION_DATA_SOURCE_ID?: string;
-  NOTION_EXCERPTS_DATA_SOURCE_ID?: string;
-  NOTION_EXCERPTS_VIEW_ID?: string;
-  NOTION_EXCERPTS_FAVORITES_VIEW_ID?: string;
-  PUBLIC_ORIGIN?: string;
-};
-
-type ConfiguredBindings = {
-  NOTION_TOKEN: string;
-  NOTION_DATA_SOURCE_ID: string;
-};
-
-type NotionView = {
-  object?: string;
-  id?: string;
-  name?: string;
-  data_source_id?: string;
-  filter?: object | null;
-  sorts?: object[] | null;
-  quick_filters?: Record<string, object> | null;
-};
-
-export type NotionPage = {
-  id?: string;
-  parent?: { type?: string; data_source_id?: string };
-  url?: string | null;
-  last_edited_time?: string;
-  created_time?: string;
-  properties?: Record<string, NotionProperty | undefined>;
-};
-
-type NotionQuery = {
-  results?: NotionPage[];
-  has_more?: boolean;
-  next_cursor?: string | null;
-  request_status?: { type?: string };
-};
-
-type Excerpt = {
-  id: string;
-  title: string;
-  originalTitle: string;
-  body: string;
-  originalBody?: string;
-  readerMarkdown?: { body: string; original: string; terms: string };
-  chinese: boolean;
-  /** BCP 47 tag for the displayed body (translations are Chinese). */
-  lang: string;
-  titleLang: string;
-  originalLang: string;
-  terms: string;
-  sourceTitle: string;
-  author: string;
-  chapter: string;
-  publisher: string;
-  originalUrl: string | null;
-  publishedDate: string;
-  link: string;
-  pubDate: Date | null;
-  updatedAt: string | null;
-  /** Obfuscated Notion ID number used in detail and share URLs. */
-  code: string;
-  favorite?: boolean;
-};
-
-export type Book = {
-  id: string;
-  title: string;
-  author: string;
-  authorIntro: string;
-  summary: string;
-  link: string;
-  hasCover: boolean;
-  publisher: string;
-  sourceName: string;
-  sourceUrl: string | null;
-  pubDate: Date | null;
-};
-
-function htmlText(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-}
-
-function displayText(value: string): string {
-  return htmlText(value);
-}
-
-/** Format visible e-ink text before escaping it for HTML. */
-function einkText(value: string): string {
-  return htmlText(formatText(value));
-}
-
-function textProperty(properties: NotionPage["properties"], name: string, includeLinks = false): string {
-  const property = properties?.[name];
-  if (property?.type !== "title" && property?.type !== "rich_text") return "";
-  const parts = property.type === "title" ? property.title : property.rich_text;
-  return (parts ?? [])
-    .map(part => {
-      const text = part.plain_text ?? part.text?.content ?? "";
-      if (!includeLinks) return text;
-      const href = externalUrl(part.href ?? part.text?.link?.url);
-      const label = text.trim();
-      if (!href || !label || /[\r\n]|<br\s*\/?\s*>/i.test(label)) return text;
-      const escapedLabel = label.replace(/[!-/:-@\[-`{-~]/g, "\\$&");
-      const destination = href.replace(/[&\\<>]/g, "\\$&");
-      return text.replace(label, () => `[${escapedLabel}](<${destination}>)`);
-    })
-    .join("")
-    .trim();
-}
-
-function selectProperty(properties: NotionPage["properties"], name: string): string {
-  const property = properties?.[name];
-  if (property?.type !== "select") return "";
-  return property.select?.name?.trim() ?? "";
-}
-
-/** Chinese posts use the original title/body; other entries use translations. */
-function usesOriginalContent(properties: NotionPage["properties"]): boolean {
-  return selectProperty(properties, "原文语言") === "中文";
-}
-
-/** Source language is also needed for original titles alongside Chinese translations. */
-function excerptOriginalLang(properties: NotionPage["properties"]): string {
-  const language = selectProperty(properties, "原文语言");
-  if (language === "日文") return "ja";
-  if (language === "英文") return "en";
-  return "zh-CN";
-}
-
-function externalUrl(value: string | null | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
-function coverFileUrl(page: NotionPage): string | null {
-  const property = page.properties?.["封面"];
-  if (property?.type !== "files" || !Array.isArray(property.files)) return null;
-  for (const file of property.files) {
-    const url = file.type === "external" ? file.external?.url : file.type === "file" ? file.file?.url : undefined;
-    const href = externalUrl(url);
-    if (href) return href;
-  }
-  return null;
-}
-
-export function bookFromPage(page: NotionPage): Book | null {
-  const properties = page.properties ?? {};
-  const title = textProperty(properties, "书名");
-  const externalLink = properties["详情链接"];
-  const link = externalUrl(externalLink?.type === "url" ? externalLink.url : null) ?? externalUrl(page.url);
-  if (!title || !link || !page.id) return null;
-
-  const recommendation = properties["推荐来源"];
-  const date = new Date(page.created_time ?? page.last_edited_time ?? "");
-  return {
-    id: page.id,
-    title,
-    author: textProperty(properties, "作者"),
-    authorIntro: textProperty(properties, "作者介绍"),
-    summary: textProperty(properties, "简介"),
-    link,
-    hasCover: coverFileUrl(page) !== null,
-    publisher: textProperty(properties, "出版社 / 品牌"),
-    sourceName: selectProperty(properties, "来源"),
-    sourceUrl: externalUrl(recommendation?.type === "url" ? recommendation.url : null),
-    pubDate: Number.isNaN(date.getTime()) ? null : date,
-  };
-}
-
-function itemDescription(book: Book, feedUrl: string): string {
-  const author = [book.author, book.authorIntro]
-    .filter(Boolean)
-    .map(value => displayText(value))
-    .join(" | ");
-  const lines = [`作者：${author}`, `简介：${displayText(book.summary)}`];
-  if (book.publisher) lines.push(`出版社：${displayText(book.publisher)}`);
-  if (book.sourceName) {
-    const name = displayText(book.sourceName);
-    const source = book.sourceUrl ? `<a href="${htmlText(book.sourceUrl)}">${name}</a>` : name;
-    lines.push(`来源：${source}`);
-  }
-  if (book.hasCover) {
-    const src = htmlText(`${new URL(feedUrl).origin}${BOOK_ASSET_PREFIX}/${encodeURIComponent(book.id)}`);
-    lines.push(`<img src="${src}" alt="封面" />`);
-  }
-  return lines.join("<br /><br />\n");
-}
-
-export function renderFeed(books: Book[], feedUrl: string): string {
-  const items: Array<RssFeed.Item<Date>> = books.map(book => {
-    const item: RssFeed.Item<Date> = {
-      title: formatText(book.title),
-      link: book.link,
-      description: itemDescription(book, feedUrl),
-      guid: { value: `notion:${book.id}`, isPermaLink: false },
-    };
-    if (book.pubDate) item.pubDate = book.pubDate;
-    return item;
-  });
-
-  return generateRssFeed({
-    title: FEED_TITLE,
-    link: feedUrl,
-    description: FEED_DESCRIPTION,
-    language: "zh-CN",
-    atom: {
-      links: [{ href: feedUrl, rel: "self", type: "application/rss+xml" }],
-    },
-    items,
-  });
-}
-
-export function excerptFromPage(page: NotionPage): Excerpt | null {
-  const properties = page.properties;
-  const chinese = selectProperty(properties, "原文语言") === "中文";
-  const useOriginal = usesOriginalContent(properties);
-  const body = useOriginal ? textProperty(properties, "正文") : textProperty(properties, "正文翻译");
-  const link = externalUrl(page.url);
-  const uniqueId = properties?.[SHORT_ID_PROPERTY];
-  const shortId = uniqueId?.type === "unique_id" ? uniqueId.unique_id?.number : null;
-  const validShortId = typeof shortId === "number" && Number.isInteger(shortId) && shortId > 0 && shortId < SHORT_ID_LIMIT;
-  if (!link || !page.id || !body || !validShortId) return null;
-  const originalTitle = textProperty(properties, "标题");
-  const translatedTitle = useOriginal ? "" : textProperty(properties, "标题翻译");
-  const originalLang = excerptOriginalLang(properties);
-  const originalLink = properties?.["原文链接"];
-  const published = properties?.["发布日期"];
-  const date = new Date(page.created_time ?? page.last_edited_time ?? "");
-  const edited = page.last_edited_time ? new Date(page.last_edited_time) : null;
-  return {
-    id: page.id,
-    title: translatedTitle || originalTitle || "无标题",
-    originalTitle,
-    body,
-    originalBody: useOriginal ? "" : textProperty(properties, "正文"),
-    chinese,
-    lang: useOriginal ? originalLang : "zh-CN",
-    titleLang: translatedTitle || !originalTitle ? "zh-CN" : originalLang,
-    originalLang,
-    terms: textProperty(properties, "专有名词与术语"),
-    sourceTitle: textProperty(properties, "出处"),
-    author: textProperty(properties, "作者"),
-    chapter: textProperty(properties, "章节"),
-    publisher: textProperty(properties, "出版方"),
-    originalUrl: externalUrl(originalLink?.type === "url" ? originalLink.url : null),
-    publishedDate: published?.type === "date" ? (published.date?.start?.slice(0, 10) ?? "") : "",
-    link,
-    pubDate: Number.isNaN(date.getTime()) ? null : date,
-    updatedAt: edited && !Number.isNaN(edited.getTime()) ? edited.toISOString() : null,
-    code: shareCode(shortId),
-    favorite: properties?.["已收藏"]?.type === "checkbox" && properties["已收藏"]?.checkbox === true,
-  };
-}
-
-function excerptDetailUrl(feedUrl: string, code: string): string {
-  return `${new URL(feedUrl).origin}${READ_DETAIL_PREFIX}/${code}`;
-}
-
-// Stop a caption at the next image so a standalone opening tag cannot consume it.
-const IMAGE_TAG = /<image\s+source="notion-file-block:\/\/([0-9a-f-]{36})\/([0-9a-f-]{36})(?:\?[^"<>]*)?"\s*(?:\/>|>(?:((?:(?!<image\b)[\s\S])*?)<\/image>)?)/gi;
-// RSS only needs the first source ids; skip matching the rest of the tag or caption body.
-const IMAGE_SOURCE = /<image\s+source="notion-file-block:\/\/([0-9a-f-]{36})\/([0-9a-f-]{36})/gi;
-const HTML_IMG = /<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi;
-
-function excerptDescription(excerpt: Excerpt, feedUrl: string): string | undefined {
-  let earliest: { index: number; html: string } | undefined;
-
-  if (NOTION_PAGE_ID.test(excerpt.id)) {
-    for (const match of excerpt.body.matchAll(IMAGE_SOURCE)) {
-      const blockId = match[1]!;
-      const fileId = match[2]!;
-      if (!NOTION_PAGE_ID.test(blockId) || !NOTION_PAGE_ID.test(fileId)) continue;
-      const src = htmlText(`${new URL(feedUrl).origin}${READ_ASSET_PREFIX}/${excerpt.id}/${blockId}`);
-      earliest = { index: match.index ?? 0, html: `<img src="${src}" alt="正文图片" />` };
-      break;
-    }
-  }
-
-  for (const match of excerpt.body.matchAll(HTML_IMG)) {
-    const href = externalUrl(match[1] || match[2]);
-    if (!href) continue;
-    const index = match.index ?? 0;
-    if (earliest && earliest.index <= index) break;
-    earliest = { index, html: `<img src="${htmlText(href)}" alt="正文图片" />` };
-    break;
-  }
-
-  return earliest?.html;
-}
-
-export function renderExcerptFeed(excerpts: Excerpt[], feedUrl: string): string {
-  return generateRssFeed({
-    title: "阅读节选",
-    link: feedUrl,
-    description: "来自 Notion「阅读节选」的书籍、杂志与网页译文及中文原文 RSS",
-    language: "zh-CN",
-    atom: { links: [{ href: feedUrl, rel: "self", type: "application/rss+xml" }] },
-    items: excerpts.map(excerpt => {
-      const item: RssFeed.Item<Date> = {
-        title: formatText(excerpt.title),
-        link: excerptDetailUrl(feedUrl, excerpt.code),
-        guid: { value: `notion:${excerpt.id}`, isPermaLink: false },
-      };
-      const description = excerptDescription(excerpt, feedUrl);
-      if (description) item.description = description;
-      if (excerpt.pubDate) item.pubDate = excerpt.pubDate;
-      return item;
-    }),
-  });
-}
-
-function einkDocument(title: string, body: string, panguedTitle = false, afterMain = "", bodyClass = ""): string {
-  const bodyAttrs = bodyClass ? ` class="${bodyClass}"` : "";
-  return [
-    "<!DOCTYPE html>",
-    '<html lang="zh-CN">',
-    "<head>",
-    '<meta charset="utf-8" />',
-    '<meta name="color-scheme" content="light dark" />',
-    '<meta name="application-name" content="Reader" />',
-    '<meta name="apple-mobile-web-app-title" content="Reader" />',
-    `<meta name="viewport" content="width=device-width, initial-scale=1${bodyClass === "read-list" ? ", viewport-fit=cover" : ""}" />`,
-    '<link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />',
-    '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />',
-    '<link rel="manifest" href="/manifest.webmanifest" />',
-    `<title>${panguedTitle ? einkText(title) : displayText(title)}</title>`,
-    `<style>${EINK_STYLE}</style>`,
-    "</head>",
-    `<body${bodyAttrs}>\n<main>\n${body}\n</main>${afterMain ? `\n${afterMain}` : ""}\n</body>`,
-    "</html>",
-  ].join("\n");
 }
 
 type HighlightRow = {
@@ -497,26 +66,6 @@ type HighlightRow = {
   created_at: string;
 };
 
-function fieldSource(excerpt: Excerpt, field: string) {
-  return field === "translation" ? (!excerpt.chinese ? excerpt.body : "") : field === "original" ? (excerpt.chinese ? excerpt.body : excerpt.originalBody || "") : field === "terms" ? excerpt.terms : "";
-}
-
-function bodyText(excerpt: Excerpt, field: string): string | null {
-  const raw = fieldSource(excerpt, field);
-  if (!raw) return null;
-  return canonicalText(
-    readerParagraphs(raw, excerpt.id, "")
-      .map(({ quote }) => quote)
-      .join(""),
-  );
-}
-
-function explainContext(excerpt: Excerpt, field: string, ranges: Array<{ start: number; end: number }>, mode: "paragraph" | "around") {
-  const raw = fieldSource(excerpt, field);
-  if (!raw) return "";
-  return explainParagraphContext(readerParagraphs(raw, excerpt.id, ""), ranges[0]!.start, mode);
-}
-
 async function resolveHighlights(excerpt: Excerpt, rows: HighlightRow[]): Promise<ResolvedHighlight[]> {
   const fields = new Map<string, { text: string; hash: string }>();
   for (const field of ["original", "translation", "terms"]) {
@@ -529,10 +78,6 @@ async function resolveHighlights(excerpt: Excerpt, rows: HighlightRow[]): Promis
     const range = resolveAnchor(body.text, body.hash, { ...row, bodyHash: row.body_hash });
     return range ? [{ id: row.id, field: row.field, ...range }] : [];
   });
-}
-
-function highlightError(message: string, status: number): Response {
-  return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }
 
 const AI302_DOMESTIC = "https://api.302ai.cn";
@@ -574,10 +119,10 @@ async function proxyAi(proxy: ReaderProxy, request: ReaderAiRequest, signal: Abo
     return await readAiResult(response, request, upstreamSignal, onDelta);
   } catch (error) {
     checkAbort(signal);
-    if (timeout.aborted || (error instanceof Error && error.name === "TimeoutError")) throw highlightError(`${request.label}超时，请重试。`, 504);
-    if (error instanceof DirectError) throw highlightError(error.message, error.status === 408 || error.status === 504 ? 504 : 502);
-    if (error instanceof InvalidExplanationStream || error instanceof SyntaxError) throw highlightError(`未能生成完整${request.resultLabel}，请稍后再试。`, 502);
-    throw highlightError("无法连接 302.AI，请稍后重试。", 502);
+    if (timeout.aborted || (error instanceof Error && error.name === "TimeoutError")) throw readerError(`${request.label}超时，请重试。`, 504);
+    if (error instanceof DirectError) throw readerError(error.message, error.status === 408 || error.status === 504 ? 504 : 502);
+    if (error instanceof InvalidExplanationStream || error instanceof SyntaxError) throw readerError(`未能生成完整${request.resultLabel}，请稍后再试。`, 502);
+    throw readerError("无法连接 302.AI，请稍后重试。", 502);
   }
 }
 
@@ -616,34 +161,7 @@ function streamExplanation<T>(requestSignal: AbortSignal, run: (signal: AbortSig
   return new Response(stream, { headers: { "Content-Type": `${EXPLANATION_STREAM_TYPE}; charset=utf-8`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }
 
-async function fetchHighlightExcerpts(env: ConfiguredBindings, ids: number[]): Promise<Map<number, Excerpt>> {
-  const found = new Map<number, Excerpt>();
-  for (let offset = 0; offset < ids.length; offset += 50) {
-    const batch = ids.slice(offset, offset + 50);
-    let cursor: string | undefined;
-    do {
-      const response = await fetchNotionJson(`https://api.notion.com/v1/data_sources/${encodeURIComponent(env.NOTION_DATA_SOURCE_ID)}/query`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${env.NOTION_TOKEN}`, "Notion-Version": NOTION_VERSION, "Content-Type": "application/json" },
-        body: JSON.stringify({ page_size: 100, filter: { or: batch.map(id => ({ property: SHORT_ID_PROPERTY, unique_id: { equals: id } })) }, ...(cursor ? { start_cursor: cursor } : {}) }),
-      });
-      if (!response.ok) throw new Error(`Notion API returned ${response.status}`);
-      const result = (await response.json()) as NotionQuery;
-      if (result.request_status?.type === "incomplete" || (result.has_more && !result.next_cursor)) throw new Error("Notion query incomplete");
-      for (const page of result.results || []) {
-        const excerpt = excerptFromPage(page);
-        if (excerpt) {
-          const id = shareCodeId(excerpt.code);
-          if (id !== null) found.set(id, excerpt);
-        }
-      }
-      cursor = result.has_more ? result.next_cursor || undefined : undefined;
-    } while (cursor);
-  }
-  return found;
-}
-
-async function loadHighlightList(db: D1Database | undefined, env: ConfiguredBindings, page: number) {
+async function loadHighlightList(db: D1Database | undefined, env: NotionSource, page: number) {
   if (!db) return { rows: [], excerpts: new Map<number, Excerpt>(), resolved: new Set<string>(), hasMore: false };
   const limit = READER_PAGE_SIZE;
   const result = await db
@@ -662,592 +180,16 @@ async function loadHighlightList(db: D1Database | undefined, env: ConfiguredBind
   return { rows, excerpts, resolved, hasMore: result.results.length > limit && page < 999 };
 }
 
-async function fetchExcerptByShortId(env: ConfiguredBindings, shortId: number, includeLinks = false): Promise<Excerpt | null> {
-  const response = await fetchNotionJson(`https://api.notion.com/v1/data_sources/${encodeURIComponent(env.NOTION_DATA_SOURCE_ID)}/query`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.NOTION_TOKEN}`,
-      "Notion-Version": NOTION_VERSION,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ page_size: 1, filter: { property: SHORT_ID_PROPERTY, unique_id: { equals: shortId } } }),
-  });
-  if (!response.ok) throw new Error(`Notion API returned ${response.status}`);
-  const page = ((await response.json()) as NotionQuery).results?.[0];
-  const excerpt = page ? excerptFromPage(page) : null;
-  if (excerpt && includeLinks) {
-    const properties = page?.properties;
-    excerpt.readerMarkdown = {
-      body: textProperty(properties, excerpt.chinese ? "正文" : "正文翻译", true),
-      original: excerpt.chinese ? "" : textProperty(properties, "正文", true),
-      terms: textProperty(properties, "专有名词与术语", true),
-    };
-  }
-  return excerpt;
-}
-
-function einkParagraphTexts(translation: string, pageId: string): string[] {
-  // Existing translations contain literal <br /> separators. Interpret only
-  // attribute-free line breaks, Notion file images, and http(s) <img> tags;
-  // all other markup remains escaped text.
-  // Captions are not displayed, so exclude them before processing quotes and paragraphs.
-  const withoutCaptions = translation.replace(IMAGE_TAG, (match, blockId: string, fileId: string) => {
-    if (!NOTION_PAGE_ID.test(pageId) || !NOTION_PAGE_ID.test(blockId) || !NOTION_PAGE_ID.test(fileId)) return match;
-    return match.replace(/>[\s\S]*<\/image>$/i, "></image>");
-  });
-  const text = withoutCaptions
-    .replace(/\r\n?/g, "\n")
-    .replace(/<br\s*\/?\s*>/gi, "\n")
-    .trim();
-  const paragraphs: string[] = [];
-  let lines: string[] = [];
-  let fence: { character: string; length: number } | null = null;
-  for (const line of text.split("\n")) {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/);
-    if (marker) {
-      const run = marker[1]!;
-      if (!fence) fence = { character: run[0]!, length: run.length };
-      else if (run[0] === fence.character && run.length >= fence.length && /^\s*$/.test(line.slice(marker[0].length))) fence = null;
-    }
-    if (!fence && !marker && !line.trim()) {
-      if (lines.length) paragraphs.push(lines.join("\n"));
-      lines = [];
-    } else lines.push(line);
-  }
-  if (lines.length) paragraphs.push(lines.join("\n"));
-  return paragraphs;
-}
-
-function readerParagraphs(translation: string, pageId: string, imageBaseUrl: string): ReaderParagraph[] {
-  if (!translation) return [];
-  let start = 0;
-  return einkParagraphTexts(translation, pageId).map(paragraph => {
-    const replacements: Array<{ index: number; length: number; image: string }> = [];
-    for (const match of paragraph.matchAll(IMAGE_TAG)) {
-      const blockId = match[1];
-      const fileId = match[2];
-      if (!NOTION_PAGE_ID.test(pageId) || !NOTION_PAGE_ID.test(blockId) || !NOTION_PAGE_ID.test(fileId)) continue;
-      // Caption text inside <image>...</image> is ignored; only the file reference is used.
-      replacements.push({
-        index: match.index ?? 0,
-        length: match[0].length,
-        image: `${imageBaseUrl}/${pageId}/${blockId}`,
-      });
-    }
-    for (const match of paragraph.matchAll(HTML_IMG)) {
-      const href = externalUrl(match[1] || match[2]);
-      if (!href) continue;
-      replacements.push({
-        index: match.index ?? 0,
-        length: match[0].length,
-        image: href,
-      });
-    }
-    replacements.sort((a, b) => a.index - b.index);
-
-    const parts: ReaderParagraph["parts"] = [];
-    let offset = 0;
-    for (const replacement of replacements) {
-      if (replacement.index < offset) continue;
-      parts.push({ text: paragraph.slice(offset, replacement.index) }, { image: replacement.image });
-      offset = replacement.index + replacement.length;
-    }
-    parts.push({ text: paragraph.slice(offset) });
-    function plain(nodes: MarkdownNode[]): string {
-      return nodes.map(node => (node.type === "text" ? node.text : node.tag === "br" ? "\n" : plain(node.children))).join("");
-    }
-    function formatNodes(nodes: MarkdownNode[], code = false): void {
-      for (const node of nodes) {
-        if (node.type === "text") {
-          if (!code) node.text = formatText(node.text);
-        } else formatNodes(node.children, code || node.tag === "code" || node.tag === "pre");
-      }
-    }
-    for (const part of parts)
-      if ("text" in part) {
-        part.markdown = explanationMarkdown(part.text, true);
-        formatNodes(part.markdown);
-        part.text = plain(part.markdown);
-      }
-    const quote = parts.map(part => ("text" in part ? part.text : "")).join("");
-    const end = start + canonicalText(quote).length;
-    const result = { parts, quote, start, end };
-    start = end;
-    return result;
-  });
-}
-
-function preserveReaderText(part: Extract<ReaderParagraph["parts"][number], { text: string }>, original: string): boolean {
-  if (part.text === original) return true;
-  if (canonicalText(part.text) !== canonicalText(original)) return false;
-  const paragraph = part.markdown?.[0];
-  if (part.markdown?.length !== 1 || paragraph?.type !== "element" || paragraph.tag !== "p") return false;
-
-  // Pangu formats text nodes separately. Keep its original spacing around the new anchor.
-  const positions = Array.from(original.matchAll(/\S/g), match => match.index);
-  const children: MarkdownNode[] = [];
-  let offset = 0;
-  let cursor = 0;
-  for (const node of paragraph.children) {
-    const label = node.type === "text" ? node : node.tag === "a" && node.href && node.children.length === 1 ? node.children[0] : undefined;
-    if (label?.type !== "text") return false;
-    const length = canonicalText(label.text).length;
-    if (!length) continue;
-    const start = positions[offset]!;
-    offset += length;
-    const end = positions[offset - 1]! + 1;
-    if (node.type === "text") children.push({ type: "text", text: original.slice(cursor, end) });
-    else {
-      if (cursor < start) children.push({ type: "text", text: original.slice(cursor, start) });
-      children.push({ ...node, children: [{ type: "text", text: original.slice(start, end) }] });
-    }
-    cursor = end;
-  }
-  if (cursor < original.length) children.push({ type: "text", text: original.slice(cursor) });
-  paragraph.children = children;
-  part.text = original;
-  return true;
-}
-
-async function appendNotionPage(response: Response, pages: NotionPage[]): Promise<string | null | undefined> {
-  if (!response.ok) throw new Error(`Notion API returned ${response.status}`);
-  const data = (await response.json()) as NotionQuery;
-  if (data.request_status?.type === "incomplete") throw new Error("Notion query result is incomplete");
-  pages.push(...(data.results ?? []));
-  const cursor = data.has_more ? data.next_cursor : null;
-  if (data.has_more && !cursor) throw new Error("Notion returned an incomplete page without a cursor");
-  return cursor;
-}
-
-async function fetchPages(env: ConfiguredBindings, filter?: object): Promise<NotionPage[]> {
-  const pages: NotionPage[] = [];
-  let cursor: string | null | undefined;
-
-  do {
-    const response = await fetch(`https://api.notion.com/v1/data_sources/${encodeURIComponent(env.NOTION_DATA_SOURCE_ID)}/query`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.NOTION_TOKEN}`,
-        "Notion-Version": NOTION_VERSION,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        page_size: FEED_ITEM_LIMIT - pages.length,
-        sorts: [{ timestamp: "last_edited_time", direction: "descending" }],
-        ...(filter ? { filter } : {}),
-        ...(cursor ? { start_cursor: cursor } : {}),
-      }),
-    });
-
-    cursor = await appendNotionPage(response, pages);
-  } while (cursor && pages.length < FEED_ITEM_LIMIT);
-
-  return pages.slice(0, FEED_ITEM_LIMIT);
-}
-
-async function fetchNotionJson(url: string, init: RequestInit): Promise<Response> {
-  let attempt = 0;
-  while (true) {
-    const response = await fetch(url, init);
-    if (response.status !== 429 || attempt >= 4) return response;
-    const retryAfter = Number(response.headers.get("Retry-After") ?? "");
-    const delayMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 500 * 2 ** attempt;
-    await new Promise(resolve => setTimeout(resolve, delayMs));
-    attempt += 1;
-  }
-}
-
-export function viewQueryFilter(view: NotionView): object | undefined {
-  // Notion ANDs the saved filter with each column quick filter. One clause stays unwrapped.
-  const quick = Object.entries(view.quick_filters ?? {}).flatMap(([property, condition]) => {
-    if (!condition || typeof condition !== "object" || Array.isArray(condition)) return [];
-    if (Object.keys(condition).length === 0) return [];
-    return [{ ...(condition as Record<string, unknown>), property }];
-  });
-  const parts = [...(view.filter ? [view.filter] : []), ...quick];
-  if (parts.length <= 1) return parts[0];
-  return { and: parts };
-}
-
-async function fetchExcerptPages(env: ConfiguredBindings, viewId: string, category: ReadCategory = "all", limit = FEED_ITEM_LIMIT): Promise<NotionPage[]> {
-  // Read the saved view filter, quick filters, and sort, then query the data source for full pages.
-  // This follows the Notion view without N+1 page fetches (which hit rate limits).
-  const headers = {
-    Authorization: `Bearer ${env.NOTION_TOKEN}`,
-    "Notion-Version": NOTION_VERSION,
-  };
-  const viewResponse = await fetchNotionJson(`https://api.notion.com/v1/views/${encodeURIComponent(viewId)}`, { headers });
-  if (!viewResponse.ok) throw new Error(`Notion API returned ${viewResponse.status}`);
-  const view = (await viewResponse.json()) as NotionView;
-  const dataSourceId = view.data_source_id ?? env.NOTION_DATA_SOURCE_ID;
-  if (!dataSourceId) throw new Error("Notion view is missing a data source");
-
-  const pages: NotionPage[] = [];
-  const viewFilter = viewQueryFilter(view);
-  const selectedFilter = categoryFilter(category);
-  const filter = viewFilter && selectedFilter ? { and: [...("and" in viewFilter && Array.isArray(viewFilter.and) ? viewFilter.and : [viewFilter]), selectedFilter] } : (viewFilter ?? selectedFilter);
-  let cursor: string | null | undefined;
-  do {
-    const response = await fetchNotionJson(`https://api.notion.com/v1/data_sources/${encodeURIComponent(dataSourceId)}/query`, {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        page_size: Math.min(100, limit - pages.length),
-        // Favorites are ordered by the most recently edited page, regardless of the view's saved sort.
-        ...(category === "favorites" ? { sorts: [{ timestamp: "last_edited_time", direction: "descending" }] } : view.sorts?.length ? { sorts: view.sorts } : {}),
-        ...(filter ? { filter } : {}),
-        ...(cursor ? { start_cursor: cursor } : {}),
-      }),
-    });
-    cursor = await appendNotionPage(response, pages);
-  } while (cursor && pages.length < limit);
-
-  return pages.slice(0, limit);
-}
-
-async function searchExcerptPages(env: ConfiguredBindings, query: string, startCursor?: string, limit = SEARCH_PAGE_SIZE): Promise<{ items: ReaderItem[]; hasMore: boolean; nextCursor: string | null }> {
-  const filter = excerptSearchFilter(query);
-  if (!filter) return { items: [], hasMore: false, nextCursor: null };
-  const headers = {
-    Authorization: `Bearer ${env.NOTION_TOKEN}`,
-    "Notion-Version": NOTION_VERSION,
-    "Content-Type": "application/json",
-  };
-  const items: ReaderItem[] = [];
-  let cursor: string | null | undefined = startCursor;
-  let batches = 0;
-
-  do {
-    const response = await fetchNotionJson(`https://api.notion.com/v1/data_sources/${encodeURIComponent(env.NOTION_DATA_SOURCE_ID)}/query`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        page_size: Math.min(100, limit - items.length),
-        sorts: [{ timestamp: "created_time", direction: "descending" }],
-        filter,
-        ...(cursor ? { start_cursor: cursor } : {}),
-      }),
-    });
-    const pages: NotionPage[] = [];
-    cursor = await appendNotionPage(response, pages);
-    for (const page of pages) {
-      const excerpt = excerptFromPage(page);
-      if (excerpt) items.push(readerItem(excerpt));
-    }
-    batches += 1;
-  } while (cursor && items.length < limit && batches < SEARCH_MAX_BATCHES);
-
-  return {
-    items,
-    hasMore: Boolean(cursor),
-    nextCursor: cursor ?? null,
-  };
-}
-
 function coverIdFromPath(pathname: string): string | null {
   const match = pathname.match(/^\/book\/p\/([^/]+)$/);
   return match?.[1] && NOTION_PAGE_ID.test(match[1]) ? match[1] : null;
-}
-
-async function fetchCover(env: ConfiguredBindings, pageId: string): Promise<Response | null> {
-  const response = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
-    headers: {
-      Authorization: `Bearer ${env.NOTION_TOKEN}`,
-      "Notion-Version": NOTION_VERSION,
-    },
-  });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`Notion API returned ${response.status}`);
-
-  const imageUrl = coverFileUrl((await response.json()) as NotionPage);
-  if (!imageUrl) return null;
-  return fetchImage(imageUrl);
-}
-
-// Raster formats only: SVG can run scripts on this origin when a proxy URL is opened directly.
-const PROXIED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"]);
-
-async function fetchImage(imageUrl: string): Promise<Response> {
-  const image = await fetch(imageUrl);
-  if (!image.ok) throw new Error(`Cover image returned ${image.status}`);
-  const contentType = image.headers.get("Content-Type") ?? "";
-  const mediaType = contentType.split(";")[0]!.trim().toLowerCase();
-  if (!PROXIED_IMAGE_TYPES.has(mediaType)) throw new Error("Cover image has an unexpected content type");
-  return new Response(image.body, {
-    headers: {
-      "Content-Type": contentType,
-      "Cache-Control": "public, max-age=300",
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
-}
-
-async function fetchExcerptImage(env: ConfiguredBindings, pageId: string, blockId: string): Promise<Response | null> {
-  const headers = { Authorization: `Bearer ${env.NOTION_TOKEN}`, "Notion-Version": NOTION_VERSION };
-  const pageResponse = await fetch(`https://api.notion.com/v1/pages/${pageId}`, { headers });
-  if (pageResponse.status === 404) return null;
-  if (!pageResponse.ok) throw new Error(`Notion API returned ${pageResponse.status}`);
-  const page = (await pageResponse.json()) as NotionPage;
-  if (page.parent?.type !== "data_source_id" || page.parent.data_source_id !== env.NOTION_DATA_SOURCE_ID) return null;
-  const original = textProperty(page.properties, "正文");
-  const translation = textProperty(page.properties, "正文翻译");
-  const bodies = usesOriginalContent(page.properties) ? [original] : translation ? [translation, original] : [];
-  const referenced = bodies.some(body => Array.from(body.matchAll(IMAGE_TAG)).some(match => match[1]?.toLowerCase() === blockId.toLowerCase() && NOTION_PAGE_ID.test(match[2] ?? "")));
-  if (!referenced) return null;
-  const blockResponse = await fetch(`https://api.notion.com/v1/blocks/${blockId}`, { headers });
-  if (blockResponse.status === 404) return null;
-  if (!blockResponse.ok) throw new Error(`Notion API returned ${blockResponse.status}`);
-  const block = (await blockResponse.json()) as {
-    type?: string;
-    parent?: { type?: string; page_id?: string };
-    image?: { type?: string; file?: { url?: string } };
-  };
-  if (block.type !== "image" || block.parent?.type !== "page_id" || block.parent.page_id !== pageId || block.image?.type !== "file") return null;
-  const imageUrl = externalUrl(block.image.file?.url);
-  return imageUrl ? fetchImage(imageUrl) : null;
-}
-
-function readerItem(excerpt: Excerpt): ReaderItem {
-  return {
-    code: excerpt.code,
-    title: formatText(excerpt.title),
-    titleLang: excerpt.titleLang,
-    source: formatText(excerpt.sourceTitle),
-    author: formatText(excerpt.author),
-  };
-}
-
-function publicArticleSummary(excerpt: Excerpt, origin: string): PublicArticleSummary {
-  return {
-    code: excerpt.code,
-    title: formatText(excerpt.title),
-    titleLang: excerpt.titleLang,
-    originalTitle: formatText(excerpt.originalTitle),
-    originalLang: excerpt.originalLang,
-    source: formatText(excerpt.sourceTitle),
-    author: formatText(excerpt.author),
-    publisher: formatText(excerpt.publisher),
-    chapter: formatText(excerpt.chapter),
-    publishedDate: excerpt.publishedDate || null,
-    originalUrl: excerpt.originalUrl,
-    shareUrl: new URL(`${SHORT_SHARE_PREFIX}/${excerpt.code}`, origin).toString(),
-  };
-}
-
-function publicFavoriteItem(excerpt: Excerpt, origin: string): PublicFavoriteItem {
-  return {
-    ...publicArticleSummary(excerpt, origin),
-    updatedAt: excerpt.updatedAt,
-  };
-}
-
-type PublicHighlightRow = {
-  id: string;
-  excerpt_number: number;
-  field: "original" | "translation" | "terms";
-  quote: string;
-  created_at: string;
-};
-
-function isFavoriteCheckboxClause(clause: unknown): boolean {
-  if (!clause || typeof clause !== "object" || Array.isArray(clause)) return false;
-  const record = clause as { property?: unknown; checkbox?: { equals?: unknown } };
-  return record.property === "已收藏" && record.checkbox?.equals === true;
-}
-
-function favoritesPublicFilter(view: NotionView): object {
-  const guard = { property: "已收藏", checkbox: { equals: true } };
-  const viewFilter = viewQueryFilter(view);
-  if (!viewFilter) return guard;
-  if (isFavoriteCheckboxClause(viewFilter)) return viewFilter;
-  if ("and" in viewFilter && Array.isArray(viewFilter.and)) {
-    return viewFilter.and.some(isFavoriteCheckboxClause) ? viewFilter : { and: [...viewFilter.and, guard] };
-  }
-  return { and: [viewFilter, guard] };
-}
-
-async function isNotionCursorValidationError(response: Response): Promise<boolean> {
-  const body = (await response.json().catch(() => null)) as { code?: unknown; message?: unknown } | null;
-  if (!body || (body.code !== "validation_error" && body.code !== "invalid_request")) return false;
-  return typeof body.message === "string" && /start_cursor/i.test(body.message);
-}
-
-async function fetchPublicFavorites(env: ConfiguredBindings, viewId: string, origin: string, limit: number, startCursor?: string): Promise<{ ok: true; items: PublicFavoriteItem[]; nextNotionCursor: string | null } | { ok: false; invalidCursor: true }> {
-  const headers = {
-    Authorization: `Bearer ${env.NOTION_TOKEN}`,
-    "Notion-Version": NOTION_VERSION,
-  };
-  const viewResponse = await fetchNotionJson(`https://api.notion.com/v1/views/${encodeURIComponent(viewId)}`, { headers });
-  if (!viewResponse.ok) throw new Error(`Notion API returned ${viewResponse.status}`);
-  const view = (await viewResponse.json()) as NotionView;
-  const dataSourceId = view.data_source_id ?? env.NOTION_DATA_SOURCE_ID;
-  if (!dataSourceId) throw new Error("Notion view is missing a data source");
-
-  const filter = favoritesPublicFilter(view);
-  const items: PublicFavoriteItem[] = [];
-  let cursor: string | null | undefined = startCursor;
-  let batches = 0;
-
-  do {
-    const response = await fetchNotionJson(`https://api.notion.com/v1/data_sources/${encodeURIComponent(dataSourceId)}/query`, {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        page_size: Math.min(100, limit - items.length),
-        sorts: [{ timestamp: "last_edited_time", direction: "descending" }],
-        filter,
-        ...(cursor ? { start_cursor: cursor } : {}),
-      }),
-    });
-    if (response.status === 400 && startCursor && batches === 0) {
-      if (await isNotionCursorValidationError(response)) return { ok: false, invalidCursor: true };
-      throw new Error("Notion API returned 400");
-    }
-    const pages: NotionPage[] = [];
-    cursor = await appendNotionPage(response, pages);
-    if (cursor && !isValidNotionCursor(cursor)) throw new Error("Notion returned an invalid cursor");
-    for (const page of pages) {
-      const excerpt = excerptFromPage(page);
-      if (excerpt) items.push(publicFavoriteItem(excerpt, origin));
-    }
-    batches += 1;
-  } while (cursor && items.length < limit && batches < SEARCH_MAX_BATCHES);
-
-  return { ok: true, items, nextNotionCursor: cursor ?? null };
-}
-
-async function fetchPublicHighlights(db: D1Database, env: ConfiguredBindings, origin: string, limit: number, cursor: HighlightsCursorPayload | null): Promise<{ items: PublicHighlightItem[]; nextCursorPayload: HighlightsCursorPayload | null }> {
-  const result = cursor
-    ? await db
-        .prepare("SELECT id, excerpt_number, field, quote, created_at FROM highlights WHERE (created_at, id) < (?1, ?2) ORDER BY created_at DESC, id DESC LIMIT ?3")
-        .bind(cursor.t, cursor.i, limit + 1)
-        .all<PublicHighlightRow>()
-    : await db
-        .prepare("SELECT id, excerpt_number, field, quote, created_at FROM highlights ORDER BY created_at DESC, id DESC LIMIT ?1")
-        .bind(limit + 1)
-        .all<PublicHighlightRow>();
-
-  const hasMore = result.results.length > limit;
-  const rows = result.results.slice(0, limit);
-  const excerptIds = [...new Set(rows.map(row => row.excerpt_number))];
-  const excerpts = excerptIds.length ? await fetchHighlightExcerpts(env, excerptIds) : new Map<number, Excerpt>();
-
-  const items: PublicHighlightItem[] = rows.map(row => {
-    const code = shareCode(row.excerpt_number);
-    const excerpt = excerpts.get(row.excerpt_number);
-    return {
-      id: row.id,
-      code,
-      field: row.field,
-      quote: row.quote,
-      createdAt: row.created_at,
-      shareUrl: new URL(`${SHORT_SHARE_PREFIX}/${code}`, origin).toString(),
-      article: excerpt ? publicArticleSummary(excerpt, origin) : null,
-    };
-  });
-
-  const last = hasMore ? rows[rows.length - 1] : undefined;
-  return {
-    items,
-    nextCursorPayload: last ? { t: last.created_at, i: last.id } : null,
-  };
-}
-
-type WordRow = Omit<SavedWord, "code" | "shareUrl"> & { excerpt_number: number };
-
-async function wordbookPage(db: D1Database, origin: string, secret: string, limit: number, cursor: HighlightsCursorPayload | null, search = "") {
-  const filters: string[] = [];
-  const values: string[] = [];
-  if (cursor) {
-    filters.push("(created_at, id) < (?, ?)");
-    values.push(cursor.t, cursor.i);
-  }
-  if (search) {
-    filters.push("instr(lower(head || char(10) || word || char(10) || reading || char(10) || head_reading || char(10) || gloss || char(10) || sentence || char(10) || meaning), lower(?)) > 0");
-    values.push(search);
-  }
-  const where = filters.length ? "WHERE " + filters.join(" AND ") : "";
-  const { results } = await db
-    .prepare(`SELECT id, excerpt_number, field, lang, head, word, reading, head_reading AS headReading, pos, gloss, sentence AS text, meaning, created_at AS createdAt
-    FROM wordbook ${where} ORDER BY created_at DESC, id DESC LIMIT ?`)
-    .bind(...values, limit + 1)
-    .all<WordRow>();
-  const items = results.slice(0, limit).map(({ excerpt_number, ...row }) => {
-    const code = shareCode(excerpt_number);
-    return { ...row, code, shareUrl: new URL(`${SHORT_SHARE_PREFIX}/${code}`, origin).toString() };
-  });
-  const last = results.length > limit ? items[limit - 1] : undefined;
-  const nextCursor = last ? await encodeOpenApiCursor(secret, "wordbook", { t: last.createdAt, i: last.id }) : null;
-  return { items, hasMore: !!nextCursor, nextCursor };
-}
-
-async function readWordbook(request: Request, env: WorkerBindings) {
-  if (request.method !== "POST") return highlightError("请求方式无效。", 405);
-  if (request.headers.get("Origin") !== new URL(request.url).origin) return highlightError("请求无效。", 403);
-  const db = env.HIGHLIGHTS_DB;
-  const secret = env.FAVORITE_SESSION_SECRET;
-  const origin = resolvePublicOrigin(env.PUBLIC_ORIGIN);
-  if (!db || !secret || secret.length < 32 || !origin) return highlightError("单词本暂不可用。", 503);
-  const data = await readForm(request, 32768);
-  if (!data) return highlightError("查询无效。", 400);
-  const keys = data.getAll("key");
-  const headers = { "Cache-Control": "no-store" };
-  try {
-    if (keys.length) {
-      if (keys.length > 50) return highlightError("查询无效。", 400);
-      const { results } = await db.prepare("SELECT word_key FROM wordbook WHERE word_key IN (SELECT value FROM json_each(?))").bind(JSON.stringify(keys)).all<{ word_key: string }>();
-      return Response.json(
-        results.map(row => row.word_key),
-        { headers },
-      );
-    }
-    const search = (data.get("q") || "").trim();
-    const token = data.get("cursor");
-    const cursor = token ? await decodeOpenApiCursor(secret, "wordbook", token) : null;
-    if (search.length > 200 || (token && !cursor)) return highlightError("查询无效。", 400);
-    return Response.json(await wordbookPage(db, origin, secret, 20, cursor, search), { headers });
-  } catch (error) {
-    captureException(error);
-    return highlightError("单词本读取失败，请重试。", 502);
-  }
-}
-
-async function saveWord(db: D1Database, id: number, field: string, data: URLSearchParams, quote: string, ctx?: OpenApiCacheContext) {
-  const value = (name: string, max: number, optional = false) => {
-    const text = (data.get(name) || "").trim();
-    if ((!text && !optional) || text.length > max || data.getAll(name).length > 1 || text.includes("\0")) throw highlightError("词条无效。", 400);
-    return text;
-  };
-  const lang = value("lang", 3);
-  const head = value("head", 512);
-  const word = value("word", 512);
-  const sentence = value("sentence", 4);
-  const text = studySentences(quote)[Number(sentence)];
-  if (!/^[a-z]{2,3}$/.test(lang) || !/^(0|[1-9]\d*)$/.test(sentence) || !text || !text.includes(word)) throw highlightError("词条与原句不匹配。", 400);
-  const result = await db
-    .prepare(`INSERT INTO wordbook (id,word_key,excerpt_number,field,lang,head,word,reading,head_reading,pos,gloss,sentence,meaning,created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(word_key) DO NOTHING`)
-    .bind(crypto.randomUUID(), wordKey(lang, head), id, field, lang, head, word, value("reading", 1024), value("headReading", 1024, true), value("pos", 80), value("gloss", 1000), text, value("meaning", 4000), new Date().toISOString())
-    .run();
-  if (result.meta.changes) purgeOpenApiCache(ctx, [OPEN_API_WORDBOOK_TAG]);
-  return { saved: true };
-}
-
-function readerResponse(data: ReaderList | ReaderArticle | ReaderSearchResult, method: string, cacheable: boolean): Response {
-  return new Response(method === "HEAD" ? null : JSON.stringify(data), {
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": cacheable ? "public, max-age=300, must-revalidate" : "no-store",
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
 }
 
 function highlightRanges(data: URLSearchParams): Array<{ start: number; end: number; quote: string }> {
   try {
     return selectionRanges(data);
   } catch {
-    throw highlightError("选区无效。", 400);
+    throw readerError("选区无效。", 400);
   }
 }
 
@@ -1285,7 +227,7 @@ async function saveHighlights(db: D1Database, excerptNumber: number, pageId: str
     ORDER BY start`)
     .bind(excerptNumber, pageId, field, hash, json)
     .all<ResolvedHighlight>();
-  if (selected.results.length < ranges.length) throw highlightError("每篇文章最多保存 200 条划线。", 429);
+  if (selected.results.length < ranges.length) throw readerError("每篇文章最多保存 200 条划线。", 429);
   return selected.results;
 }
 
@@ -1350,8 +292,8 @@ const worker = {
     if (url.pathname.startsWith("/read/highlight/")) {
       const code = url.pathname.slice("/read/highlight/".length);
       const id = shareCodeId(code);
-      if (id === null) return highlightError("未找到文章。", 404);
-      if (!env.HIGHLIGHTS_DB) return highlightError("划线数据库未配置。", 503);
+      if (id === null) return readerError("未找到文章。", 404);
+      if (!env.HIGHLIGHTS_DB) return readerError("划线数据库未配置。", 503);
       const db = env.HIGHLIGHTS_DB;
       return favoriteRequest(
         request,
@@ -1362,14 +304,14 @@ const worker = {
           if (action === "verify") return { verified: true };
           if (action === "delete-word") {
             const wordId = data.get("id") || "";
-            if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(wordId)) throw highlightError("词条无效。", 400);
+            if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(wordId)) throw readerError("词条无效。", 400);
             const result = await db.prepare("DELETE FROM wordbook WHERE id=? AND excerpt_number=?").bind(wordId, id).run();
             if (result.meta.changes) purgeOpenApiCache(ctx, [OPEN_API_WORDBOOK_TAG]);
             return { deleted: !!result.meta.changes };
           }
           if (action === "delete") {
             const highlightId = data.get("id") || "";
-            if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(highlightId)) throw highlightError("划线无效。", 400);
+            if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(highlightId)) throw readerError("划线无效。", 400);
             try {
               const result = await db.prepare("DELETE FROM highlights WHERE id=? AND excerpt_number=?").bind(highlightId, id).run();
               const deleted = (result.meta?.changes ?? 0) > 0;
@@ -1377,25 +319,25 @@ const worker = {
               return { id: highlightId, deleted };
             } catch (error) {
               if (error instanceof Response) throw error;
-              throw highlightError("取消划线失败，请稍后再试。", 502);
+              throw readerError("取消划线失败，请稍后再试。", 502);
             }
           }
           const usesAi = isReaderAiAction(action);
-          if (action && action !== "highlight" && action !== "relocate" && action !== "save-word" && !usesAi) throw highlightError("操作无效。", 400);
+          if (action && action !== "highlight" && action !== "relocate" && action !== "save-word" && !usesAi) throw readerError("操作无效。", 400);
           const relocating = action === "relocate";
           const save = action === "explain" && data.get("save") === "1";
           const relocateId = relocating ? data.get("id") || "" : "";
-          if (relocating && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(relocateId)) throw highlightError("划线无效。", 400);
+          if (relocating && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(relocateId)) throw readerError("划线无效。", 400);
           const field = data.get("field") || "";
-          if (!/^(original|translation|terms)$/.test(field)) throw highlightError("选区无效。", 400);
+          if (!/^(original|translation|terms)$/.test(field)) throw readerError("选区无效。", 400);
           const ranges = highlightRanges(data);
-          if (relocating && ranges.length !== 1) throw highlightError("重新定位仅支持单个连续选区。", 400);
+          if (relocating && ranges.length !== 1) throw readerError("重新定位仅支持单个连续选区。", 400);
           const provider = usesAi ? data.get("provider") : null;
-          if ((provider !== null && !isReaderAiProvider(provider)) || (usesAi && data.getAll("provider").length > 1)) throw highlightError("AI 服务无效。", 400);
+          if ((provider !== null && !isReaderAiProvider(provider)) || (usesAi && data.getAll("provider").length > 1)) throw readerError("AI 服务无效。", 400);
           const wantsDirect = data.get("direct") === "1" && data.getAll("direct").length === 1;
           if (provider === "openai") {
-            if (!wantsDirect) throw highlightError("OpenAI 需要直连，请刷新页面后重试。", 409);
-            if (!request.headers.get("Accept")?.includes("application/json") || !(await isReadAuthorized(request, env))) throw highlightError("请先登录。", 401);
+            if (!wantsDirect) throw readerError("OpenAI 需要直连，请刷新页面后重试。", 409);
+            if (!request.headers.get("Accept")?.includes("application/json") || !(await isReadAuthorized(request, env))) throw readerError("请先登录。", 401);
           }
           const quote = usesAi || action === "save-word" ? ranges.map(range => range.quote).join("\n") : "";
           let detail: ReturnType<typeof studyDetailTarget>;
@@ -1403,7 +345,7 @@ const worker = {
             try {
               detail = studyDetailTarget(quote, data);
             } catch (error) {
-              if (error instanceof DirectError) throw highlightError(error.message, error.status);
+              if (error instanceof DirectError) throw readerError(error.message, error.status);
               throw error;
             }
           }
@@ -1412,13 +354,13 @@ const worker = {
             checkAbort(request.signal);
             if (!save) return { direct: aiRoute.config };
           }
-          if (provider === "openai" && !aiRoute) throw highlightError("OpenAI 直连配置不可用，请联系管理员。", 503);
-          if (!env.NOTION_TOKEN || !env.NOTION_EXCERPTS_DATA_SOURCE_ID) throw highlightError("文章服务未配置。", 503);
+          if (provider === "openai" && !aiRoute) throw readerError("OpenAI 直连配置不可用，请联系管理员。", 503);
+          if (!env.NOTION_TOKEN || !env.NOTION_EXCERPTS_DATA_SOURCE_ID) throw readerError("文章服务未配置。", 503);
           const excerpt = await fetchExcerptByShortId({ NOTION_TOKEN: env.NOTION_TOKEN, NOTION_DATA_SOURCE_ID: env.NOTION_EXCERPTS_DATA_SOURCE_ID }, id);
-          if (!excerpt) throw highlightError("未找到文章。", 404);
+          if (!excerpt) throw readerError("未找到文章。", 404);
           const text = bodyText(excerpt, field);
-          if (text === null) throw highlightError("划线内容不存在。", 400);
-          if (ranges.some(range => text.slice(range.start, range.end) !== canonicalText(range.quote))) throw highlightError("正文已更新，请刷新后重试。", 409);
+          if (text === null) throw readerError("划线内容不存在。", 400);
+          if (ranges.some(range => text.slice(range.start, range.end) !== canonicalText(range.quote))) throw readerError("正文已更新，请刷新后重试。", 409);
           if (action === "save-word") return saveWord(db, id, field, data, quote, ctx);
           if (relocating) {
             const range = ranges[0]!;
@@ -1428,22 +370,22 @@ const worker = {
             const suffix = text.slice(range.end, range.end + 32);
             try {
               const duplicate = await db.prepare(`SELECT id FROM highlights WHERE excerpt_number=?1 AND excerpt_page_id=?2 AND field=?3 AND start=?4 AND "end"=?5 AND body_hash=?6 AND id!=?7 LIMIT 1`).bind(id, excerpt.id, field, range.start, range.end, hash, relocateId).first<{ id: string }>();
-              if (duplicate) throw highlightError("该位置已有相同划线，请直接删除旧划线。", 409);
+              if (duplicate) throw readerError("该位置已有相同划线，请直接删除旧划线。", 409);
               const result = await db.prepare(`UPDATE highlights SET excerpt_page_id=?1, field=?2, start=?3, "end"=?4, quote=?5, prefix=?6, suffix=?7, body_hash=?8 WHERE id=?9 AND excerpt_number=?10`).bind(excerpt.id, field, range.start, range.end, quote, prefix, suffix, hash, relocateId, id).run();
-              if ((result.meta?.changes ?? 0) === 0) throw highlightError("未找到要更新的划线。", 404);
+              if ((result.meta?.changes ?? 0) === 0) throw readerError("未找到要更新的划线。", 404);
             } catch (error) {
               if (error instanceof Response) throw error;
               if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message)) {
-                throw highlightError("该位置已有相同划线，请直接删除旧划线。", 409);
+                throw readerError("该位置已有相同划线，请直接删除旧划线。", 409);
               }
-              throw highlightError("更新划线失败，请稍后再试。", 502);
+              throw readerError("更新划线失败，请稍后再试。", 502);
             }
             const highlight: ResolvedHighlight = { id: relocateId, field, start: range.start, end: range.end };
             purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG]);
             return { highlight, highlights: [highlight] };
           }
           if (usesAi) {
-            if (!aiRoute) throw highlightError(action === "study" ? "学习暂不可用。" : "解释暂不可用。", 503);
+            if (!aiRoute) throw readerError(action === "study" ? "学习暂不可用。" : "解释暂不可用。", 503);
             checkAbort(request.signal);
             const highlights = save ? await saveHighlights(db, id, excerpt.id, field, text, ranges, () => purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG])) : undefined;
             const saved = highlights ? { highlights } : {};
@@ -1475,8 +417,9 @@ const worker = {
         env,
         code,
         async () => {
-          if (!env.NOTION_TOKEN || !env.NOTION_EXCERPTS_DATA_SOURCE_ID) throw new Error("Notion is not configured");
-          const excerpt = await fetchExcerptByShortId({ NOTION_TOKEN: env.NOTION_TOKEN, NOTION_DATA_SOURCE_ID: env.NOTION_EXCERPTS_DATA_SOURCE_ID }, shortId);
+          const source = notionSource(env, "excerpts");
+          if (!source) throw new Error("Notion is not configured");
+          const excerpt = await fetchExcerptByShortId(source, shortId);
           if (!excerpt) return false;
           await addInstapaper(env, excerpt.originalUrl || new URL(`/s/${code}`, url.origin).toString(), excerpt.originalTitle || excerpt.title);
           return { added: true };
@@ -1494,8 +437,9 @@ const worker = {
         env,
         code,
         async desired => {
-          if (!env.NOTION_TOKEN || !env.NOTION_EXCERPTS_DATA_SOURCE_ID) throw new Error("Notion is not configured");
-          const excerpt = await fetchExcerptByShortId({ NOTION_TOKEN: env.NOTION_TOKEN, NOTION_DATA_SOURCE_ID: env.NOTION_EXCERPTS_DATA_SOURCE_ID }, shortId);
+          const source = notionSource(env, "excerpts");
+          if (!source) throw new Error("Notion is not configured");
+          const excerpt = await fetchExcerptByShortId(source, shortId);
           if (!excerpt || !NOTION_PAGE_ID.test(excerpt.id)) return false;
           const response = await fetchNotionJson(`https://api.notion.com/v1/pages/${encodeURIComponent(excerpt.id)}`, {
             method: "PATCH",
@@ -1523,7 +467,7 @@ const worker = {
     const isEinkList = readerApi && url.pathname === READ_LIST_PATH;
     const isEinkSearch = readerApi && url.pathname === READ_SEARCH_PATH;
     const detailShortId = readerApi ? pathCodeId(url.pathname, READ_DETAIL_PREFIX) : null;
-    const shortId = detailShortId ?? (readerApi ? pathCodeId(url.pathname, SHORT_SHARE_PREFIX) : null);
+    const shortId = detailShortId ?? (readerApi ? pathCodeId(url.pathname, "/s") : null);
     const imageMatch = url.pathname.match(/^\/read\/p\/([^/]+)\/([^/]+)$/);
     const imageIds = imageMatch && NOTION_PAGE_ID.test(imageMatch[1] ?? "") && NOTION_PAGE_ID.test(imageMatch[2] ?? "") ? [imageMatch[1]!, imageMatch[2]!] : null;
     const usesExcerpts = isExcerptFeed || isEinkList || isEinkSearch || shortId !== null || Boolean(imageIds);
@@ -1532,7 +476,7 @@ const worker = {
         const page = einkDocument("未找到文章", '<h1>未找到文章</h1><p>请检查链接是否完整。</p><a class="btn" href="/reader">返回列表</a>');
         return new Response(request.method === "HEAD" ? null : page, { status: 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
       }
-      return readerApi ? highlightError("未找到文章。", 404) : new Response("Not found", { status: 404 });
+      return readerApi ? readerError("未找到文章。", 404) : new Response("Not found", { status: 404 });
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -1543,7 +487,7 @@ const worker = {
     const excerptsViewId = useFavoritesView ? env.NOTION_EXCERPTS_FAVORITES_VIEW_ID : env.NOTION_EXCERPTS_VIEW_ID;
     const needsView = isExcerptFeed || (isEinkList && category !== "highlights");
     if (!notionToken || !dataSourceId || (needsView && !excerptsViewId)) {
-      return readerApi ? highlightError("阅读服务未配置。", 503) : new Response("Feed is not configured", { status: 503 });
+      return readerApi ? readerError("阅读服务未配置。", 503) : new Response("Feed is not configured", { status: 503 });
     }
     const configured = { NOTION_TOKEN: notionToken, NOTION_DATA_SOURCE_ID: dataSourceId };
 
@@ -1576,27 +520,11 @@ const worker = {
             : Promise.resolve([] as HighlightRow[]);
         const [excerpt, highlightRows] = await Promise.all([excerptPromise, highlightPromise]);
         // Cache misses too, so probing unused codes does not reach Notion on every request.
-        if (!excerpt) return readerApi ? highlightError("未找到文章。", 404) : new Response("Not found", { status: 404, headers: { "Cache-Control": "public, max-age=300" } });
+        if (!excerpt) return readerApi ? readerError("未找到文章。", 404) : new Response("Not found", { status: 404, headers: { "Cache-Control": "public, max-age=300" } });
         const highlights = showNavigation ? await resolveHighlights(excerpt, highlightRows) : [];
         const resolvedIds = new Set(highlights.map(mark => mark.id));
         const unlocatedHighlights: UnlocatedHighlight[] = showNavigation ? highlightRows.filter(row => !resolvedIds.has(row.id)).map(row => ({ id: row.id, field: row.field, quote: row.quote })) : [];
-        const paragraphs = (text: string, markdown: string | undefined) => {
-          const plain = readerParagraphs(text, excerpt.id, READ_ASSET_PREFIX);
-          if (!markdown || markdown === text) return plain;
-          const linked = readerParagraphs(markdown, excerpt.id, READ_ASSET_PREFIX);
-          if (linked.length !== plain.length) return plain;
-          // A run inside code or an existing Markdown link may be parsed as literal Markdown.
-          return plain.map((paragraph, index) => {
-            const candidate = linked[index]!;
-            const sameParts =
-              paragraph.parts.length === candidate.parts.length &&
-              paragraph.parts.every((part, partIndex) => {
-                const other = candidate.parts[partIndex]!;
-                return "image" in part ? "image" in other && other.image === part.image : "text" in other && preserveReaderText(other, part.text);
-              });
-            return sameParts ? { ...paragraph, parts: candidate.parts } : paragraph;
-          });
-        };
+        const paragraphs = (text: string, markdown?: string) => articleParagraphs(excerpt.id, text, markdown);
         return readerResponse(
           {
             item: readerItem(excerpt),
@@ -1629,10 +557,10 @@ const worker = {
       if (isEinkSearch) {
         const query = normalizeSearchQuery(url.searchParams.get("q"));
         const rawCursor = url.searchParams.get("cursor")?.trim() ?? "";
-        if (rawCursor && !SEARCH_CURSOR.test(rawCursor)) return highlightError("搜索参数无效。", 400);
+        if (rawCursor && !SEARCH_CURSOR.test(rawCursor)) return readerError("搜索参数无效。", 400);
         if (!query) return readerResponse({ query: "", items: [], hasMore: false, nextCursor: null }, request.method, false);
         const result = await searchExcerptPages(configured, query, rawCursor || undefined);
-        return readerResponse({ query, ...result }, request.method, false);
+        return readerResponse({ query, ...result, items: result.items.map(readerItem) }, request.method, false);
       }
 
       if (isEinkList && category === "highlights") {
@@ -1676,7 +604,7 @@ const worker = {
             feedUrl,
           )
         : renderFeed(
-            (await fetchPages(configured)).map(bookFromPage).filter((item): item is Book => item !== null),
+            (await fetchBookPages(configured)).map(bookFromPage).filter((item): item is Book => item !== null),
             feedUrl,
           );
       return new Response(request.method === "HEAD" ? null : feed, {
@@ -1691,7 +619,7 @@ const worker = {
       logger.error("Failed to build RSS or reader response");
       captureException(error);
       console.error(coverId || imageIds ? "Failed to load image" : isEinkList || isEinkSearch || shortId !== null ? "Failed to build e-ink page" : "Failed to build book RSS", error);
-      if (readerApi) return highlightError(isEinkSearch ? "搜索失败，请稍后重试。" : "暂时无法读取，请稍后重试。", 502);
+      if (readerApi) return readerError(isEinkSearch ? "搜索失败，请稍后重试。" : "暂时无法读取，请稍后重试。", 502);
       return new Response(coverId || imageIds ? "Image temporarily unavailable" : isEinkList || shortId !== null ? "Page temporarily unavailable" : "Feed temporarily unavailable", { status: 502, headers: { "Cache-Control": "no-store" } });
     }
   },
