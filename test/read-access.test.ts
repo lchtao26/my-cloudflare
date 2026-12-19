@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { favoriteRequest } from "../src/reader/favorite.ts";
+import worker from "../src/index.ts";
 import { shareCode } from "../src/server/share-code.ts";
 import { protectRead, readLogin, readLogout, readSession } from "../src/reader/auth.ts";
 import { readProgress } from "../src/server/progress.ts";
@@ -12,8 +12,22 @@ import { shouldOfferRemoteSync } from "../src/reader/reading.ts";
 const origin = "https://example.com";
 const code = shareCode(42);
 function environment() {
-  let count = 0;
-  return { FAVORITE_PIN: "012345", FAVORITE_SESSION_SECRET: "1234567890abcdef1234567890abcdef", FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => ++count <= 5 }) } };
+  const attempts = new Map<string, number>();
+  return {
+    FAVORITE_PIN: "012345",
+    FAVORITE_SESSION_SECRET: "1234567890abcdef1234567890abcdef",
+    FAVORITE_LOGIN_LIMIT: {
+      getByName(name: string) {
+        return {
+          async attempt() {
+            const count = (attempts.get(name) ?? 0) + 1;
+            attempts.set(name, count);
+            return count <= 5;
+          },
+        };
+      },
+    },
+  };
 }
 
 test("reading access requires the existing session and login rejects forged requests", async () => {
@@ -107,13 +121,7 @@ test("refreshes, other tabs and reading actions do not expire an open login form
     assert.notEqual(nonce, firstNonce);
     assert.ok(page.headers.get("Content-Security-Policy")?.includes(`script-src 'nonce-${nonce}'`));
   }
-  const action = await favoriteRequest(
-    new Request(`${origin}/read/favorite/${code}`, { headers: { Cookie: browserCookie, Accept: "application/json" } }),
-    env,
-    code,
-    async () => true,
-    () => "",
-  );
+  const action = await worker.fetch(new Request(`${origin}/read/favorite/${code}`, { headers: { Cookie: browserCookie, Accept: "application/json" } }), env);
   browserCookie = action.headers.get("set-cookie")!.split(";")[0]!;
   assert.equal((await action.json<{ csrf: string }>()).csrf, token);
   const submit = (pin: string, cookie = browserCookie) =>
@@ -133,6 +141,33 @@ test("refreshes, other tabs and reading actions do not expire an open login form
   const success = await submit("012345");
   assert.equal(success.status, 303);
   assert.equal(success.headers.get("Location"), "/settings");
+});
+
+test("login and article actions share a PIN limit without locking out an existing session", async () => {
+  const env = { ...environment(), HIGHLIGHTS_DB: {} as D1Database };
+  const url = `${origin}/auth?next=https://example.org/reader`;
+  const login = await readLogin(new Request(url), env);
+  const cookie = login.headers.get("Set-Cookie")!.split(";")[0]!;
+  const csrf = (await login.text()).match(/name="csrf" value="([a-f0-9]+)"/)![1]!;
+  const post = (path: string, pin: string, session = "") =>
+    new Request(path, {
+      method: "POST",
+      headers: { Origin: origin, Cookie: [cookie, session].filter(Boolean).join("; "), Accept: "application/json" },
+      body: new URLSearchParams({ csrf, pin, action: "verify" }),
+    });
+  const success = await readLogin(post(url, env.FAVORITE_PIN), env);
+  assert.equal(success.status, 303);
+  assert.equal(success.headers.get("Location"), "/reader");
+  const session = success.headers.get("Set-Cookie")!.split(";")[0]!;
+  const endpoint = `${origin}/read/highlight/${code}`;
+  for (let i = 0; i < 4; i++) assert.equal((await worker.fetch(post(endpoint, "999999"), env)).status, 401);
+  assert.equal((await readLogin(post(url, env.FAVORITE_PIN), env)).status, 429);
+  const limited = await worker.fetch(post(`${origin}/read/favorite/${code}`, env.FAVORITE_PIN), env);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("Set-Cookie"), null);
+  const verified = await worker.fetch(post(endpoint, "", session), env);
+  assert.deepEqual(await verified.json(), { ok: true, favorite: true, verified: true });
+  assert.match(verified.headers.get("Set-Cookie")!, /^__Host-read-session=/);
 });
 
 test("login page reuses the PIN input and submits once when six digits are entered", async () => {
