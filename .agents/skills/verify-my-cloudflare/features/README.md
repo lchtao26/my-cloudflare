@@ -18,7 +18,7 @@ Start with [launch and doctor](../SKILL.md). The feature ID is the filename with
 | [解释](explanation.md)          | 解释 from Zen or a saved mark                    | Stream matches the excerpt. Retry cannot duplicate a saved range                |
 | [生词本](wordbook.md)           | 选文 → 生词 or 账户 → 生词本                     | Save and find contexts. Remove a word with all its contexts. Deny guest reads.  |
 | [订阅与图片](feeds.md)          | Book, excerpt and later RSS links                | Parse items, open the linked article and decode proxied images                  |
-| [只读链接](public-api.md)       | Favorites, highlights and wordbook endpoints     | Key scope, cursor order, private no-store responses and denial paths            |
+| [只读链接](collection-links.md) | Favorites, highlights and wordbook endpoints     | Key scope, cursor order, private no-store responses and denial paths            |
 
 ## Run order
 

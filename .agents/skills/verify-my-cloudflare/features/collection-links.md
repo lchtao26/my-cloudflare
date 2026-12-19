@@ -4,10 +4,10 @@ Each link grants access to one complete collection. The request format is `GET /
 
 ## Sub-features
 
-- `public-api-favorites` Read favorite article summaries and page through them with the favorites link.
-- `public-api-highlights` Read saved quotes and article summaries with the highlights link.
-- `public-api-wordbook` Read words and their contexts with the wordbook link.
-- `public-api-errors` Reject missing, invalid and wrong-collection keys without returning data or redirecting.
+- `collection-links-favorites` Read favorite article summaries and page through them with the favorites link.
+- `collection-links-highlights` Read saved quotes and article summaries with the highlights link.
+- `collection-links-wordbook` Read words and their contexts with the wordbook link.
+- `collection-links-errors` Reject missing, invalid and wrong-collection keys without returning data or redirecting.
 
 ## How to get to it (user POV)
 

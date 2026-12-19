@@ -67,7 +67,7 @@ python3 "$VERIFY_SCRIPT" launch --built --evidence "$VERIFY_EVIDENCE" --port 879
 python3 "$VERIFY_SCRIPT" doctor --evidence "$VERIFY_EVIDENCE"
 ```
 
-This runs the same local migrations, builds in the snapshot, disables the generated server Sentry setting and serves the generated Worker and assets via local Wrangler with the same D1 state. Expect `built: true` in doctor. Use a fresh evidence directory per launch. After the signed-out baseline, clean up before launching with local auth. Follow the [collection checks](features/public-api.md). A bare collection URL returns 403 even with a session. Sign in and expand **账户 → 只读链接** to issue links with a same-origin `POST /api/collection-links`. A built Worker is local and does not establish production edge cache behavior.
+This runs the same local migrations, builds in the snapshot, disables the generated server Sentry setting and serves the generated Worker and assets via local Wrangler with the same D1 state. Expect `built: true` in doctor. Use a fresh evidence directory per launch. After the signed-out baseline, clean up before launching with local auth. Follow the [collection checks](features/collection-links.md). A bare collection URL returns 403 even with a session. Sign in and expand **账户 → 只读链接** to issue links with a same-origin `POST /api/collection-links`. A built Worker is local and does not establish production edge cache behavior.
 
 ## Doctor
 

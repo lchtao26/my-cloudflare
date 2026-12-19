@@ -1,6 +1,6 @@
 # Personal wordbook
 
-Signed-in readers save selected text with its sentence and source. The wordbook is private. A [read-only link](public-api.md) grants access to its JSON separately.
+Signed-in readers save selected text with its sentence and source. The wordbook is private. A [read-only link](collection-links.md) grants access to its JSON separately.
 
 ## Sub-features
 
