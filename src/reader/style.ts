@@ -77,6 +77,7 @@ html.kindle-scribe {
   --ink: #000;
   --muted: #222;
   --rule: #666;
+  --progress-track: #ddd;
   --wash: #fff;
   --radius: 6px;
   --panel-radius: 10px;
@@ -446,20 +447,6 @@ html:not([data-reader-pointer]) .search-bar button:focus::after {
   .search-trigger:hover { background: var(--rule); }
   .categories a:not([aria-current]):hover, .article-dock > button:hover, .btn:hover { background: var(--wash); }
 }
-@media (hover:hover) and (pointer:fine) and (min-width:720px) {
-  .read-list-content > ul:not(.highlight-list) .item-link[data-code] { position: relative; }
-  .read-list-content > ul:not(.highlight-list) .item-link[data-code]:hover::before {
-    content: "";
-    position: absolute;
-    left: -23px;
-    top: 36px;
-    width: 8px;
-    height: 8px;
-    border-top: 1.5px solid var(--ink);
-    border-right: 1.5px solid var(--ink);
-    transform: rotate(45deg);
-  }
-}
 .list-empty p, .search-state span { font-family: var(--ui); }
 `,
   "a.metadata-link{text-decoration:underline;text-decoration-thickness:1px;text-decoration-skip-ink:none;text-underline-offset:0.28em;}",
@@ -556,14 +543,13 @@ html:not([data-reader-pointer]) .highlight-delete-quote:focus { border-color: va
   flex: none;
   padding-top: calc(8px + env(safe-area-inset-top,0px));
   padding-bottom: var(--progress-after);
-  --progress-track: var(--rule);
   --progress-muted: var(--muted);
 }
 .progress-line { display: flex; align-items: center; }
 .progress-line [role=status] { margin-left: 10px; color: var(--progress-muted); font: 12px/18px var(--ui); }
 .progress { flex: 1; display: flex; align-items: center; height: 18px; pointer-events: none; }
 .progress[data-start] { opacity: 0; }
-.progress-track { flex: 1; height: 3px; background: var(--progress-track); overflow: hidden; border-radius: 2px; }
+.progress-track { flex: 1; height: 3px; background: var(--progress-track, var(--rule)); overflow: hidden; border-radius: 2px; }
 .progress-bar { display: block; height: 100%; background: var(--accent); transform-origin: left center; }
 .progress-sync {
   display: flex;
@@ -579,7 +565,7 @@ html:not([data-reader-pointer]) .highlight-delete-quote:focus { border-color: va
   ".progress-sync button{min-width:48px;height:var(--progress-sync-height);margin:0;padding:0;border:0;background:transparent;color:var(--article-ink);font:inherit;font-size:15px;cursor:pointer;touch-action:manipulation}",
   ".progress-sync button:first-child{margin-right:5px;font-weight:600;color:var(--accent)}",
   ".progress-sync button+button{position:relative;text-align:right;color:var(--progress-muted)}",
-  '.progress-sync button+button::before{content:"";position:absolute;top:50%;left:1px;height:12px;margin-top:-6px;border-left:1px solid var(--progress-track)}',
+  '.progress-sync button+button::before{content:"";position:absolute;top:50%;left:1px;height:12px;margin-top:-6px;border-left:1px solid var(--rule)}',
   "#search-dialog:not([open]){display:none;}",
   `
 #search-dialog[open]:not(.article-sheet) {
@@ -817,6 +803,29 @@ html:not(.kindle-scribe) #share-dialog .article-sheet-scroll {
   "@media (prefers-reduced-motion:no-preference){.read-list-content{transition:transform 260ms cubic-bezier(0.22,1,0.36,1)!important}.pull-refresh{transition:transform 260ms cubic-bezier(0.22,1,0.36,1),opacity 180ms ease!important}[data-pull-dragging] .read-list-content,[data-pull-dragging] .pull-refresh{transition:none!important}[data-pull-state=refreshing] .pull-refresh-dots>span{animation:refresh-dot 1s ease-in-out infinite!important}[data-pull-state=refreshing] .pull-refresh-dots>span:nth-child(2){animation-delay:120ms!important}[data-pull-state=refreshing] .pull-refresh-dots>span:nth-child(3){animation-delay:240ms!important}}",
   "@keyframes refresh-dot{0%,60%,100%{transform:translateY(0);opacity:0.35}30%{transform:translateY(-4px);opacity:1}}",
   ".loading{position:fixed;padding:0 16px;text-align:center;top:0;right:0;bottom:0;left:0;z-index:1;display:flex;justify-content:center;align-items:center;margin:0;color:var(--muted);font:15px/1.5 var(--ui);pointer-events:none}",
+  `
+.loader { position: relative; width: 48px; height: 48px; color: var(--ink); }
+.loader::before, .loader::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: 2px solid;
+  border-radius: 50%;
+  opacity: .4;
+}
+.loader::after { transform: scale(.5); }
+@media (prefers-reduced-motion: no-preference) {
+  .loader::before, .loader::after { animation: reader-pulse 2s linear infinite!important; }
+  .loader::after { animation-delay: -1s!important; }
+}
+@keyframes reader-pulse {
+  from { transform: scale(0); opacity: .4; }
+  to { transform: scale(1); opacity: 0; }
+}
+`,
   "html.kindle-scribe .read-list-content,html.kindle-scribe .pull-refresh,html.kindle-scribe [data-pull-state] .pull-refresh-dots>span{animation:none!important;transition:none!important}",
   // color-scheme is Chrome 98+. Silk 80 ignores it, so the dark palette is overridden directly.
   // The html background is set with the scheme so text and canvas stay a matched pair.

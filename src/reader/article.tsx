@@ -30,7 +30,7 @@ export function ArticleRoute({ code, category, page, shared, relocateId }: { cod
   if (query.isPending)
     return (
       <main>
-        <LoadingStatus offline={query.isPaused} />
+        <LoadingStatus offline={query.isPaused} pulse />
       </main>
     );
   if (!query.data) {

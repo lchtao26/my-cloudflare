@@ -132,6 +132,9 @@ test("Kindle path survives SPA links, reload, login targets and Back until expli
   assert.equal(await item.getAttribute("href"), "/e-reader/r/abc123");
   await item.click();
   await page.waitForURL("https://reader.test/e-reader/r/abc123");
+  const track = page.locator(".progress-track");
+  assert.equal(await track.evaluate(node => getComputedStyle(node).backgroundColor), "rgb(221, 221, 221)");
+  assert.equal(await track.locator(".progress-bar").evaluate(node => getComputedStyle(node).backgroundColor), "rgb(0, 0, 0)");
   await page.reload();
   await page.locator("#body-body").waitFor();
   await page.goBack();
@@ -146,6 +149,30 @@ test("Kindle path survives SPA links, reload, login targets and Back until expli
   await page.waitForURL("https://reader.test/reader");
   assert.equal(await item.getAttribute("href"), "/r/abc123");
   assert.equal(await page.locator("html.kindle-scribe").count(), 0);
+});
+
+test("article loading pulses until the response arrives and respects reduced motion", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  await page.route("https://reader.test/api/r/abc123", async route => {
+    await pending;
+    await route.fulfill({ json: article });
+  });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("https://reader.test/e-reader/r/abc123");
+  const status = page.getByRole("status");
+  assert.equal(await status.textContent(), "正在加载…");
+  const rings = status.locator('[aria-hidden="true"]');
+  await rings.waitFor();
+  assert.equal(await rings.evaluate(node => node.getAnimations({ subtree: true }).length), 2);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await rings.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+  release();
+  await page.locator("#body-body").waitFor();
+  assert.equal(await rings.count(), 0);
 });
 
 test("Kindle touch events alone can refine and save a highlight without a native selection", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
@@ -1101,6 +1128,7 @@ test("desktop hover cues the article title without painting a row or shifting th
     assert.equal(await title.evaluate(node => getComputedStyle(node).borderBottomWidth), "0px");
     await link.hover();
     assert.equal(await title.evaluate(node => getComputedStyle(node).borderBottomWidth), "1px");
+    assert.equal(await link.evaluate(node => getComputedStyle(node, "::before").content), "none");
     assert.equal(await link.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
     assert.deepEqual(await link.boundingBox(), before);
   }
