@@ -15,9 +15,9 @@ In a normal article, sign in and open Zen with Enter on a focused paragraph or a
 
 ## Driving it with Orca
 
-The helper omits AI keys even with local auth. For the unavailable outcome, choose 解释 on a focused sentence and on an explicit selection. Check the exact excerpt, HTTP 503, `解释暂不可用。` and both 复制摘录 and 重试. Copy the excerpt and check the clipboard. A fresh highlight read must show neither attempt added a mark.
+The helper omits AI keys even with local auth. For the unavailable outcome, choose 解释 on a focused sentence and on an explicit selection. Check the exact excerpt, HTTP 503, `解释暂不可用。` and **重试** next to the error before **复制摘录**. For a long excerpt, expand it and check **收起** stays reachable without scrolling to the end. Copy the excerpt and check the clipboard. A fresh highlight read must show neither attempt added a mark.
 
-Streaming requires a separately authorized sandbox with AI credentials and incurs upstream calls. Choose 解释 before and after selecting text. Check the quote matches the scope, text arrives before completion and Markdown renders. Interrupt a stream and check the error and manual retry; retry must not duplicate a saved selection. Close during generation and check cancellation and retained chooser selection. Tap a saved highlight and explain it; check the exact excerpt, no duplicate and return to the article with its toolbar dismissed.
+Streaming requires a separately authorized sandbox with AI credentials and incurs upstream calls. Choose 解释 before and after selecting text. Check the quote matches the scope, text arrives before completion and Markdown renders. In a wide table scroll to the last column and check row labels remain visible. Interrupt a stream and check the error and manual retry; retry must not duplicate a saved selection. Close during generation and check cancellation and retained chooser selection. Tap a saved highlight and explain it; check the exact excerpt, no duplicate and return to the article with its toolbar dismissed.
 
 Compare fresh highlight reads before and after explaining a whole paragraph or focused sentence without an explicit selection. For an explicit selection check the mark saved when generation started; a later stream failure can leave it intact. Check favorite state remains unchanged throughout.
 

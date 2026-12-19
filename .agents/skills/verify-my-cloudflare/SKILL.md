@@ -1,11 +1,11 @@
 ---
 name: verify-my-cloudflare
-description: Verify my-cloudflare's reader web UI, RSS, image proxies and public APIs with an isolated local Worker, Orca browser actions, and retained evidence. Use for reading-list navigation, article return positions, paragraph controls, saved-state prerequisites, and feed behavior.
+description: Verify my-cloudflare's reader web UI, RSS, image proxies and read-only collection links with an isolated local Worker, Orca browser actions, and retained evidence. Use for reading-list navigation, article return positions, paragraph controls, saved-state prerequisites, and feed behavior.
 ---
 
 # Verify my-cloudflare
 
-Primary surface is the `/reader` web reader. Secondary surfaces are RSS, image proxies, public favorites, highlights and wordbook APIs, and authenticated reader actions. Read [features/README.md](features/README.md) and the relevant feature recipe before driving.
+Primary surface is the `/reader` web reader. Secondary surfaces are RSS, image proxies, key-protected favorites, highlights and wordbook APIs, and authenticated reader actions. Read [features/README.md](features/README.md) and the relevant feature recipe before driving.
 
 ## Launch
 
@@ -37,15 +37,15 @@ One long-lived instance is driven serially. Port conflicts fail before launch; u
   trap 'rm "$snapshot/index"; rmdir "$snapshot"' EXIT
   export GIT_INDEX_FILE="$snapshot/index"
   git read-tree HEAD
-  git add -N -- src/reader/category-list.tsx
-  git ls-files --error-unmatch src/reader/category-list.tsx
+  git add -N -- src/server/collection-links.ts
+  git ls-files --error-unmatch src/server/collection-links.ts
   python3 "$VERIFY_SCRIPT" launch --evidence "$VERIFY_EVIDENCE" --port 8799
 )
 ```
 
 Check `run.json` for that source path. Restart after source changes because this is a snapshot, not checkout HMR.
 
-The baseline omits PIN/session, Instapaper, and AI credentials. Protected writes and paid AI calls cannot succeed. No Notion PATCH is issued by baseline journeys. Confirm signed-out state and action responses when testing denial; a mode name alone is not proof.
+The baseline omits session, collection, Instapaper and AI credentials. Guests can still read ordinary articles and share pages. Check that personal reads and writes require login and each collection GET requires its own key. No Notion PATCH is issued by baseline journeys. Confirm signed-out state and action responses when testing denial; a mode name alone is not proof.
 
 For authorized local login, paragraph tools, and local D1 progress/highlight verification, opt in at launch:
 
@@ -53,13 +53,13 @@ For authorized local login, paragraph tools, and local D1 progress/highlight ver
 python3 "$VERIFY_SCRIPT" launch --evidence "$VERIFY_EVIDENCE" --port 8799 --vars-file /path/to/ignored/local.vars --with-auth
 ```
 
-Only `NOTION_TOKEN`, `FAVORITE_PIN` (six ASCII digits), and `FAVORITE_SESSION_SECRET` (at least 32 characters) are allowlisted; environment values override the file. Without `--with-auth`, only the Notion token is copied. If no local auth values exist, an authorized run may generate temporary random values in a mode-0600 file outside evidence, then delete it at teardown. Never use example placeholders. The helper copies credentials only into its private temporary workspace, never `run.json` or `doctor.json`. Restart to change configuration. Doctor checks an anonymous request. A new tab can inherit a browser session, even on a different port.
+Only `NOTION_TOKEN`, `FAVORITE_PIN` (six ASCII digits), and `FAVORITE_SESSION_SECRET` (at least 32 characters) can come from the environment or vars file. Environment values take precedence. With `--with-auth` the helper generates a fresh temporary `COLLECTION_LINK_SECRET` and ignores any supplied value. It sets `PUBLIC_ORIGIN` to the run’s exact loopback base in both development and built modes. Without `--with-auth`, only the Notion token is copied. If no local auth values exist, an authorized run may generate temporary random values in a mode-0600 file outside evidence, then delete it at teardown. Never use example placeholders. The helper copies credentials only into its private temporary workspace, never `run.json` or `doctor.json`. Restart to change configuration. Doctor checks an anonymous request. A new tab can inherit a browser session, even on a different port.
 
 Login does not authorize arbitrary external writes. Highlights and progress use isolated local D1; favorites update Notion `已收藏`. Test favorites only with a disposable seed or explicit permission plus an independently recorded original value, a fresh-read check, and exact restoration before finishing. Otherwise report the attempted route and prerequisite as `verified-unreachable`. Instapaper writes need their own disposable/restorable bookmark state; the helper never copies Instapaper or AI secrets. With local auth, verify the [unavailable explanation and excerpt copy](features/explanation.md) without a model call.
 
 ### Built Worker for a complete pass
 
-Use `--built` for public APIs and production shell checks. The development adapter strips the matching `X-Forwarded-Host` that Vite adds. Use the built Worker to verify that production rejects this header with HTTP 400. In the temporary index example above, add `--built` to the launch command and add the local auth flags when needed.
+Use `--built` for read-only links and production shell checks. The development adapter strips the matching `X-Forwarded-Host` that Vite adds. Use the built Worker to verify that production rejects this header with HTTP 400. In the temporary index example above, add `--built` to the launch command and add the local auth flags when needed.
 
 ```sh
 VERIFY_EVIDENCE=$(mktemp -d /tmp/my-cloudflare-built.XXXXXX)
@@ -67,7 +67,7 @@ python3 "$VERIFY_SCRIPT" launch --built --evidence "$VERIFY_EVIDENCE" --port 879
 python3 "$VERIFY_SCRIPT" doctor --evidence "$VERIFY_EVIDENCE"
 ```
 
-This runs the same local migrations, builds in the snapshot, disables the generated server Sentry setting and serves the generated Worker and assets via local Wrangler with the same D1 state. Expect `built: true` in doctor. Use a fresh evidence directory per launch. After the signed-out baseline, clean up before launching with local auth. The [public API checks](features/public-api.md) distinguish missing configuration from usable pages. A built Worker is local and does not establish production edge cache behavior.
+This runs the same local migrations, builds in the snapshot, disables the generated server Sentry setting and serves the generated Worker and assets via local Wrangler with the same D1 state. Expect `built: true` in doctor. Use a fresh evidence directory per launch. After the signed-out baseline, clean up before launching with local auth. Follow the [collection checks](features/public-api.md). A bare collection URL returns 403 even with a session. Sign in and expand **账户 → 只读链接** to issue links with a same-origin `POST /api/collection-links`. A built Worker is local and does not establish production edge cache behavior.
 
 ## Doctor
 
@@ -97,9 +97,9 @@ Check the session in the owned tab before any protected action. For a guest jour
 orca eval --page "$VERIFY_PAGE" --expression "fetch('/api/session').then(r => r.json()).then(s => s.authenticated)" --json
 ```
 
-If a previous login is active, leave it intact. Use a fresh browser profile or a unique `<run>.localhost` hostname on the same local port. Check the session again and keep that origin throughout the journey.
+If a previous login is active, leave it intact. Use a fresh browser profile on the exact loopback origin from doctor. A different hostname cannot issue or use links for that origin. Check the session again and keep that origin throughout the journey.
 
-Wait for requested content after navigation, then use snapshot refs for actual `click`, `fill`, and `scroll` commands. New snapshots supply new refs after navigation. Useful handles are `nav[aria-label="阅读分类"]`, `a.item-link[data-code]`, `.read-list`, `.reader-scroll`, `nav[aria-label="文章导航"]`, `#pin`, `[data-paragraph]`, and the bottom 搜索文章 button. Open 账户 → 划线 for public highlights or 账户 → 生词本 for public vocabulary. On a normal article a guest uses native selection. With local auth and highlights enabled, keyboard focus on a nonempty `[data-paragraph][tabindex="0"]` followed by Enter opens 专注摘录. For long press, open `/e-reader` directly. The URL prefix alone selects the edition, regardless of user agent. Tap unmarked article text to show the bottom dock. It offers 返回, 相关文章, 收藏 or 取消收藏, and 分享. Articles with both versions also offer 阅读模式.
+Wait for requested content after navigation, then use snapshot refs for actual `click`, `fill`, and `scroll` commands. New snapshots supply new refs after navigation. Useful handles are `nav[aria-label="阅读分类"]`, `a.item-link[data-code]`, `.read-list`, `.reader-scroll`, `nav[aria-label="文章导航"]`, `#pin`, `[data-paragraph]`, and the bottom 搜索文章 button. After login open **账户 → 划线** or **账户 → 生词本** for personal records. On a normal article a guest uses native selection. With local auth and highlights enabled, keyboard focus on a nonempty `[data-paragraph][tabindex="0"]` followed by Enter opens 专注摘录. For long press, open `/e-reader` directly. The URL prefix alone selects the edition, regardless of user agent. Tap unmarked article text to show the bottom dock. It offers 返回, 相关文章, 收藏 or 取消收藏, and 分享. Articles with both versions also offer 阅读模式.
 
 List window scrolling and article scrolling differ. Inspect `.reader-scroll` client/scroll height: ordinarily it is the detail scrollport, with a window fallback when actual layout does not constrain it. For a nested detail use `orca exec --page "$VERIFY_PAGE" --command "scroll down 500 --selector .reader-scroll" --json`. Inspect the correct offset after the action. Use `orca eval` for read-only geometry/visible-state assertions, not to set query caches, manufacture articles, authenticate, or dispatch synthetic app events as proof.
 
@@ -109,7 +109,7 @@ Touch gutter paging requires mobile viewport **and real browser touch input**. A
 
 Follow the [interaction states](references/interaction-states.md), [device matrix](references/device-matrix.md) and [coverage rules](references/evidence.md). Link each observed result to its [journey](features/README.md).
 
-Store proof outside the checkout, in `VERIFY_EVIDENCE`. Keep launch/doctor logs plus, for each journey, the starting URL/state, action commands and their outputs, resulting URL/state, an ARIA snapshot, and a screenshot. Save `orca click/scroll` JSON outputs as the action record. `orca screenshot --page "$VERIFY_PAGE" --json` returns an artifact path; copy that actual PNG into the evidence directory before closing the tab. Use the returned path rather than assuming a screenshot flag. Inspect the copied PNG.
+Store proof outside the checkout, in `VERIFY_EVIDENCE`. Authenticated runs discard server output and Wrangler debug logs because these can contain credentialed URLs. Never capture a collection query, response with keys, raw clipboard content or manual-copy field. For these steps keep only the path without its query, status, counts and comparison results. For ordinary journeys keep the starting URL/state, action commands and their outputs, resulting URL/state, an ARIA snapshot, and a screenshot. Save `orca click/scroll` JSON outputs as the action record. `orca screenshot --page "$VERIFY_PAGE" --json` returns an artifact path; copy that actual PNG into the evidence directory before closing the tab. Use the returned path rather than assuming a screenshot flag. Inspect the copied PNG.
 
 Assert the full user path. For list return, record the visible article identity and viewport offset before opening it, then both after tapping 返回. Repeat with browser Back. A numeric offset alone can match while a different page's content is displayed. For mutations, verify a fresh read of saved state and the corresponding local D1 row or permitted Notion property. For feeds, capture status, content type, XML, and item links. Do not store cookies, CSRF tokens, PINs, API keys, or full authorization headers in evidence. Never dump AI configuration or direct-mode network bodies. Check status codes and visible output only. Supply PIN with Orca `fill --value-stdin`, and retain only sanitized action success plus the resulting URL/session boolean; never retain the filled field, raw fill response, or an auth-page screenshot containing the value. Real article content can be private; keep artifacts local unless sharing them is explicitly requested.
 
@@ -126,7 +126,7 @@ orca tab close --page "$VERIFY_PAGE" --json
 python3 "$VERIFY_SCRIPT" cleanup --evidence "$VERIFY_EVIDENCE"
 ```
 
-Launch failures automatically run cleanup and retain logs. Cleanup validates process identity and never kills by process name. If the leader identity is lost while children remain, it refuses to signal and names the residue; inspect `run.json` and stop only the recorded run's children. Repeated cleanup is allowed. Do not remove the checkout's `.wrangler`, `.dev.vars`, other tabs, or other servers.
+Launch failures automatically run cleanup. Inspect startup-check.txt and the available build and migration logs. Cleanup validates process identity and never kills by process name. If the leader identity is lost while children remain, it refuses to signal and names the residue; inspect `run.json` and stop only the recorded run's children. Repeated cleanup is allowed. Do not remove the checkout's `.wrangler`, `.dev.vars`, other tabs, or other servers.
 
 Finally check `run.json` says `stopped: true`, its workspace is absent, the chosen port is no longer listening, and the copied PNG, snapshots, action outputs, and `notes.md` still exist. Evidence survives cleanup.
 
@@ -139,4 +139,4 @@ python3 .agents/skills/verify-my-cloudflare/scripts/report.py
 python3 .agents/skills/verify-my-cloudflare/scripts/report.py --evidence "$VERIFY_EVIDENCE"
 ```
 
-The executable `scripts/verify.py` has three commands, all shown above: `launch`, `doctor`, and `cleanup`. `--evidence` is required; `launch --port` defaults to 8799 and refuses 8787. `launch --vars-file` defaults to the checkout's `.dev.vars`; `--with-auth` enables the two local auth keys. It uses only the Python standard library and repo-installed npm tools. No helper deploys or installs dependencies. Use `/maintain-verification-skill` to update this map as the app changes.
+The executable `scripts/verify.py` has three commands, all shown above: `launch`, `doctor`, and `cleanup`. `--evidence` is required; `launch --port` defaults to 8799 and refuses 8787. `launch --vars-file` defaults to the checkout's `.dev.vars`; `--with-auth` enables local authentication and a temporary collection secret. It uses only the Python standard library and repo-installed npm tools. No helper deploys or installs dependencies. Use `/maintain-verification-skill` to update this map as the app changes.

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import signal
 import socket
@@ -36,6 +37,7 @@ def credentials(path, with_auth):
         pin = selected["FAVORITE_PIN"]
         if len(pin) != 6 or not pin.isascii() or not pin.isdecimal() or len(selected["FAVORITE_SESSION_SECRET"]) < 32:
             raise RuntimeError("--with-auth requires a six-digit FAVORITE_PIN and FAVORITE_SESSION_SECRET of at least 32 characters")
+        selected["COLLECTION_LINK_SECRET"] = secrets.token_hex(32)
     return selected
 
 
@@ -140,6 +142,8 @@ def launch(evidence, port, vars_path, with_auth, built=False):
     if port == 8787:
         raise RuntimeError("Port 8787 is reserved for the user's development instance")
     selected = credentials(vars_path, with_auth)
+    base = f"http://127.0.0.1:{port}"
+    selected["PUBLIC_ORIGIN"] = base
     with socket.socket() as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", port))  # Refuse to reuse another instance.
@@ -162,41 +166,49 @@ def launch(evidence, port, vars_path, with_auth, built=False):
     vars_file.chmod(0o600)
     vars_file.write_text("".join(name + "=" + json.dumps(value) + "\n" for name, value in selected.items()) + 'SENTRY_DSN=""\n')
     (workspace / "vite.verify.config.ts").write_text('import base from "./vite.config";\nimport { defineConfig, mergeConfig } from "vite";\nexport default defineConfig(async env => mergeConfig(await (typeof base === "function" ? base(env) : base), { cacheDir: ".verify-vite-cache" }));\n')
-    m = {"built": built, "workspace": str(workspace), "base": f"http://127.0.0.1:{port}", "port": port, "auth_configured": with_auth, "revision": run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True).stdout.strip(), "source_files": names, "source_sha256": digest(workspace, names)}
+    m = {"built": built, "workspace": str(workspace), "base": base, "port": port, "auth_configured": with_auth, "revision": run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True).stdout.strip(), "source_files": names, "source_sha256": digest(workspace, names)}
     (evidence / "run.json").write_text(json.dumps(m, indent=2) + "\n")
     env = dict(os.environ)
     # Do not inherit mutation, deployment, telemetry or AI credentials.
     for name in list(env):
-        if name.startswith(("NOTION_", "FAVORITE_", "INSTAPAPER_", "AI302_", "OPENAI_", "SENTRY_", "VITE_SENTRY_", "CLOUDFLARE_", "WRANGLER_")):
+        if name in {"COLLECTION_LINK_SECRET", "PUBLIC_ORIGIN"} or name.startswith(("NOTION_", "FAVORITE_", "INSTAPAPER_", "AI302_", "OPENAI_", "SENTRY_", "VITE_SENTRY_", "CLOUDFLARE_", "WRANGLER_")):
             env.pop(name)
+    env["READER_DEV_ORIGIN"] = m["base"]
+    if with_auth:
+        # Wrangler also writes a debug file independently of its console output.
+        log = workspace / "wrangler.log"
+        log.symlink_to(os.devnull)
+        env["WRANGLER_LOG_PATH"] = str(log)
     try:
         with (evidence / "migrations.log").open("w") as output:
             run([str(REPO / "node_modules/.bin/wrangler"), "d1", "migrations", "apply", "HIGHLIGHTS_DB", "--local", "--config", "wrangler.jsonc"], cwd=workspace, env=env, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         command = ["npm", "run", "dev", "--", "--config", "vite.verify.config.ts", "--host", "127.0.0.1", "--port", str(port), "--strictPort"]
         if built:
-            # Vite injects X-Forwarded-Host, which the public API intentionally rejects.
             with (evidence / "build.log").open("w") as output:
                 run(["npm", "run", "build", "--", "--config", "vite.verify.config.ts"], cwd=workspace, env=env, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
             config = workspace / "dist/server/wrangler.json"
             settings = json.loads(config.read_text())
             settings["vars"]["SENTRY_DSN"] = ""
+            settings["vars"]["PUBLIC_ORIGIN"] = m["base"]
             config.write_text(json.dumps(settings))
+            # Wrangler gives .dev.vars precedence over generated Worker bindings.
             shutil.copy2(vars_file, config.parent / ".dev.vars")
             command = [str(REPO / "node_modules/.bin/wrangler"), "dev", "--local", "--config", str(config),
                        "--ip", "127.0.0.1", "--port", str(port), "--persist-to", str(workspace / ".wrangler/state")]
-        with (evidence / "server.log").open("w") as output:
+        # Request logs can include the whole read-only URL.
+        with open(os.devnull if with_auth else evidence / "server.log", "w") as output:
             proc = subprocess.Popen(command, cwd=workspace, env=env, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         m.update(pid=proc.pid, started=stamp(proc.pid))
         (evidence / "run.json").write_text(json.dumps(m, indent=2) + "\n")
         for _ in range(60):
             if proc.poll() is not None:
-                raise RuntimeError("Server exited; inspect server.log")
+                raise RuntimeError("Server exited during startup" if with_auth else "Server exited; inspect server.log")
             try:
                 return doctor(evidence)
             except Exception as error:
                 (evidence / "startup-check.txt").write_text(str(error) + "\n")
                 time.sleep(0.5)
-        raise RuntimeError("Usable startup timed out; inspect server.log and migrations.log")
+        raise RuntimeError("Usable startup timed out; inspect startup-check.txt and migrations.log")
     except BaseException:
         cleanup(evidence)
         raise

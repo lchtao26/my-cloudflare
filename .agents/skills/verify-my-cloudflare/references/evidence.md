@@ -13,7 +13,7 @@ A real 503 can pass the unavailable-service check. Record successful generation 
 
 ## Keep the sequence
 
-Use ordered filenames within each journey. For a mutation pair the before, waiting, completion and fresh-read frames with the request method, path, status and a minimal state comparison. Keep failure and retry frames in the same group. For HTTP-only cases use sanitized transcripts, response shapes and decoded dimensions. Never collect secrets, PIN values, raw cookies, authorization headers or direct model configuration. Omit sensitive frames and say why.
+Use ordered filenames within each journey. For a mutation pair the before, waiting, completion and fresh-read frames with the request method, path, status and a minimal state comparison. Keep failure and retry frames in the same group. For HTTP-only cases use sanitized transcripts, response shapes and decoded dimensions. Never collect secrets, PIN values, raw cookies, authorization headers or direct model configuration. Treat collection URLs, keys, cursors and clipboard contents as secrets. Omit the entire query, issuance payload, browser traces and manual-copy frames. Keep only the route, status, counts and comparison results. Explain any omitted frames.
 
 When presenting an album, label each frame by journey and source. Preserve distinct steps even if they look identical. Report gaps alongside passes. Inspect the rendered album and check referenced files again after cleanup.
 

@@ -1,29 +1,27 @@
-# Public wordbook
+# Personal wordbook
 
-Anyone can read the public wordbook. Signed-in readers publish selected text and nearby sentences by choosing 生词.
+Signed-in readers save selected text with its sentence and source. The wordbook is private. A [read-only link](public-api.md) grants access to its JSON separately.
 
 ## Sub-features
 
-- `wordbook-save` saves verified text, its sentence and source without an AI request or a new highlight.
-- `wordbook-contexts` keeps distinct positions together and deduplicates retries.
-- `wordbook-browse` lets visitors search, expand a word, hide previews and follow public sources.
-- `wordbook-speech` uses local speech only and stops on dismissal.
-- `wordbook-remove` requires authentication and confirmation before deleting a word and all its contexts.
+- `wordbook-save` Save selected text and its source without AI or an extra highlight.
+- `wordbook-contexts` Keep distinct positions together and deduplicate retries.
+- `wordbook-browse` Search by word, sentence or source and browse matches while signed in.
+- `wordbook-speech` Use local speech only and stop playback on dismissal.
+- `wordbook-remove` Confirm the word and total number of contexts before removing them all.
 
 ## How to get to it (user POV)
 
-Choose 账户 → 生词本 in either edition. To save, sign in and select text, tap a saved mark, or long-press a paragraph under `/e-reader` to open 专注摘录. Check that the toolbar has one row of actions with no visible notice. The accessible description of 生词 identifies the public save.
+Sign in and choose **账户 → 生词本** in either edition. To save a word, select text, tap a saved mark or long-press a paragraph under `/e-reader` to open **专注摘录**. Choose **生词**.
 
 ## Driving it with Orca
 
-Use local auth and isolated D1. Record the initial list, highlights and favorite state. Capture the selection, 正在收录, success and a fresh read. Check the only write is save-word. Interrupt a save, retry, then close during a pending save and check that completion does not reopen the dialog. Closing the book should restore the prior selection in 专注摘录.
-
-Repeat the same selection. Check 该语境已收录. Select another occurrence and check one word with both contexts in the [public API](public-api.md). Verify same-paragraph neighbors, source links, the selected substring and independent noncontiguous ranges. Confirm favorites and highlights are unchanged.
-
-In an anonymous profile search by word, neighboring sentence, source and an absent term. Try 仅看生词, 显示原句 and the source link. With more than 20 entries search for an unloaded word and test 加载更多. Check the absence of removal controls. Test playback with a local voice and close during playback.
-
-Signed in, cancel removal and refresh. Then remove only the test word and check the guest view, API and D1 for orphaned contexts.
+1. As a guest, check settings have no wordbook. A same-origin `POST /api/wordbook` must return 401. Sign in and check a fresh list using the same method. Check the empty state and the original highlight and favorite state.
+2. Save a selection. Check **正在收录**, the notice that closing allows the request to continue, and the number added. Verify only `save-word` was written. Interrupt a save and retry. Close during a pending save and verify completion does not reopen the book or affect the next selection. Read the list again to determine the outcome.
+3. Repeat the same selection and check **该语境已收录**. Save another occurrence and check the total, same-paragraph neighbors, exact highlighted substring and source links. Verify disjoint ranges, fresh signed-in results, local D1 and the corresponding read-only collection. Favorites and highlights must stay unchanged.
+4. Search by word, neighboring sentence, source and an absent term. Check the matching context appears first and the matched source survives **仅看生词**. Choose **显示原句**. With more than 20 entries, search for an unloaded word and check the waiting message in the results area. Test **加载更多**, failure and retry. Play a local voice and close during playback.
+5. Filter to one source of a word with multiple contexts. Choose **移除** at the word heading. Verify the confirmation names the word and counts all its contexts. Cancel and refresh. Then remove only the test word and check a fresh signed-in read, its collection and D1 for orphaned contexts.
 
 ## Gotchas
 
-The helper omits AI credentials. Word capture must still work. Record missing local voices separately. Use only disposable text for shared screenshots. Keep live articles, credentials and cookies out of shared evidence.
+The helper omits AI credentials. Record missing local voices separately. Keep selections and private records out of shared evidence. Never retain the credentialed URL.

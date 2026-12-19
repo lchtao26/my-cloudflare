@@ -26,7 +26,7 @@ Preconditions:
 
 ## Gotchas
 
-- Book feeds, excerpt feeds, image bytes, and signed-out public list/article data can cache for five minutes. The Instapaper feed does not. Personalized data and mutations use no-store. Capture headers instead of inferring freshness from a changed UI.
+- Book feeds, excerpt feeds, image bytes, ordinary article lists and share pages can cache for five minutes. Check that ordinary article API responses use no-store. The Instapaper feed does not. Personalized data and mutations use no-store. Capture headers instead of inferring freshness from a changed UI.
 - Old `/book/rss` and `/read/{code}` routes are not supported entry points.
 - Feed/cache requests may contact upstream services. This is a real read path, not an offline/dry-run guarantee.
 - Never publish private Instapaper feed bodies or credentials as evidence.

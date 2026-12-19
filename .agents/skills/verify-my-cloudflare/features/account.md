@@ -1,25 +1,25 @@
 # Account settings
 
-Readers can inspect their session and reach public highlights and the wordbook.
+Guests can sign in. Signed-in readers can open their personal records and copy read-only collection links.
 
 ## Sub-features
 
-- `account-settings` Account shows session status and a highlights entry and returns to the reader.
-- `account-collections` Both editions list public wordbook, highlights and favorites links and can copy their addresses.
-- `account-session-recovery` An offline or failed session lookup shows its status and recovers on reconnect or retry.
+- `account-settings` Show session status and the correct navigation for that session.
+- `account-collections` Issue links only after a signed-in reader expands **只读链接** in either edition.
+- `account-session-recovery` Recover from an offline or failed session lookup without exposing records.
 
 ## How to get to it (user POV)
 
-From the reader list choose 账户 to open `/settings`. 划线 opens the public highlights list. 生词本 opens the [public wordbook](wordbook.md). 首页 or browser Back returns to the list.
+Choose **账户** from a scrolled list. Check both `/settings` and `/e-reader/settings`. After login, open [划线](highlights.md), [生词本](wordbook.md) and **只读链接**. Use **首页** and browser Back to verify category, position and edition.
 
 ## Driving it with Orca
 
-Preconditions: Pass doctor. Check both a visitor and a signed-in session. The [AI routing checks](explanation.md) run separately.
-
-- **Account.** From a scrolled list open 账户; check 访客 or 已登录 and 划线 with its latest quote or empty hint. Neither session should show an AI provider selector. Return with 首页 and check category and position; repeat with browser Back.
-- **Collections.** Check each link against the HTML alternate link and the [public endpoint](public-api.md). Copy each URL. Deny clipboard access and verify the link remains usable. Repeat on `/e-reader/settings` and check that opening the cards preserves the edition.
-- **Session recovery.** In a fresh tab, disable network before opening `/settings` and check 当前离线，联网后自动重试. Restore network and check the session status loads. For a failed session response at an isolated network boundary, check 无法确认登录状态 and 重试; restore the response, press 重试 and check status. Record a harness limitation if network control is unavailable.
+1. As a guest, require **访客** and no personal cards or link controls. Check neither the HTML nor its alternate links advertise collection URLs. Sign in and check **已登录** and both personal cards. Neither session offers an AI provider selector.
+2. Check the links start collapsed with no issuance request. Expand **只读链接**. Require a same-origin `POST /api/collection-links`, a private no-store response, a warning that anyone with the link can read the whole collection, and three copy buttons. Check only the chosen row shows **已复制**. Compare the clipboard and issued URL in memory. Use the [collection checks](public-api.md) for recipient reads.
+3. If both copy methods fail, check **未复制，重试** and a selectable read-only field for the chosen row. Skip screenshots and snapshots while the field contains a link. Collapse the section and check the field disappears. Reopen and require a fresh request.
+4. For issuance, check same-origin guest POST returns 401, missing or foreign Origin returns 403, and GET returns 405. An expired session offers **重新登录**. An unavailable signer returns 503 and offers **重试**. Record simulated failures separately.
+5. Open settings offline and check the reconnect message. Restore connectivity and check the session status. On a failed session lookup, require **无法确认登录状态** and **重试**. Check the personal cards remain hidden until a signed-in response arrives.
 
 ## Gotchas
 
-- The highlights list has its own journey; login and logout have separate recipes.
+Never retain raw issuance responses, copied URLs, fallback fields or clipboard dumps. Keep the exact origin from doctor for issuance and recipient reads. Use a separate browser profile to check guest behavior on that origin.
