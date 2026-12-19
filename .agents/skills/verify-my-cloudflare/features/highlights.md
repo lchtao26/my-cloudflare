@@ -23,7 +23,7 @@ Save two separate highlights in one paragraph. With dock visible and hidden, tap
 
 Choose 移除划线 and require 确认移除划线 with the mark intact. Cancel with Escape or outside the dialog, then repeat and confirm. A fresh article read and local D1 must show only the chosen row removed. In Zen select an exact saved match and check 移除划线 is offered.
 
-For a failed save, keep the selection, restore connectivity and submit again. Check the pending state and confirm one saved range after reload. For a failed highlights list request, check the error, restore service and choose 重试. Verify the fetched rows and confirm no extra writes. Label injected responses as simulated.
+For a native selection, record the field and range before choosing **划线**. Let the initial GET succeed. Simulate a 503 for the first save POST and check that the selection clears. Restore service and choose **重试** without selecting text again. Reload and check that the original range appears exactly once. For a failed highlights list request, check the error, restore service and choose 重试. Verify the fetched rows and confirm no extra writes. Label injected responses as simulated.
 
 For relocation a saved quote must no longer match a readable article. While signed in expand 待定位 and check 打开文章, 重新定位 and 移除划线. An unavailable article offers only 移除划线. Cancel the confirmation dialog. Choose 重新定位 on a readable article, select one continuous range with native selection or Zen and tap 更新划线. Reopen the list and verify the new quote and destination; repeat an identical update and check the original row remains unique. Record a missing seed if every quote resolves.
 

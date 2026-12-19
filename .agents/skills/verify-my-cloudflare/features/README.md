@@ -16,7 +16,7 @@ Start with [launch and doctor](../SKILL.md). The feature ID is the filename with
 | [选字与摘录](selection.md)      | Native selection, Enter or long press            | Exact excerpt, order and scope survive changes to the selection                 |
 | [划线](highlights.md)           | 选择文字, saved mark, 账户 → 划线                | Correct saved range, article anchor, relocation and deletion after reload       |
 | [解释](explanation.md)          | 解释 from Zen or a saved mark                    | Stream matches the excerpt. Retry cannot duplicate a saved range                |
-| [生词本](wordbook.md)           | 选文 → 生词 or 账户 → 生词本                     | Signed-in readers can save, search and remove contexts. Guest reads are denied. |
+| [生词本](wordbook.md)           | 选文 → 生词 or 账户 → 生词本                     | Save and find contexts. Remove a word with all its contexts. Deny guest reads.  |
 | [订阅与图片](feeds.md)          | Book, excerpt and later RSS links                | Parse items, open the linked article and decode proxied images                  |
 | [只读链接](public-api.md)       | Favorites, highlights and wordbook endpoints     | Key scope, cursor order, private no-store responses and denial paths            |
 
