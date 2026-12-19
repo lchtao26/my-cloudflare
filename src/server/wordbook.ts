@@ -1,5 +1,5 @@
 import { captureException } from "@sentry/core";
-import { readForm } from "../reader/favorite.ts";
+import { readForm } from "./access.ts";
 import { studySentences } from "../reader/study.ts";
 import { wordKey, type SavedWord } from "../reader/wordbook.ts";
 import type { WorkerBindings } from "./bindings.ts";

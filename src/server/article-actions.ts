@@ -1,5 +1,5 @@
 import { isReaderAiAction } from "../reader/explanation-stream.ts";
-import { favoriteRequest } from "../reader/favorite.ts";
+import { signedArticleRequest } from "./article-request.ts";
 import { runReaderAi } from "./ai.ts";
 import { notionSource, type WorkerBindings } from "./bindings.ts";
 import { NOTION_PAGE_ID } from "./content.ts";
@@ -16,11 +16,11 @@ import { deleteWord, saveWord } from "./wordbook.ts";
 export function articleAction(request: Request, env: WorkerBindings, operation: "favorite" | "add-later", code: string, ctx?: OpenApiCacheContext) {
   const shortId = shareCodeId(code);
   if (shortId === null) return new Response("Not found", { status: 404 });
-  return favoriteRequest(
+  return signedArticleRequest(
     request,
     env,
     code,
-    async desired => {
+    async ({ favorite: desired }) => {
       const source = notionSource(env, "excerpts");
       if (!source) throw new Error("Notion is not configured");
       const excerpt = await fetchExcerptByShortId(source, shortId);
@@ -39,8 +39,7 @@ export function articleAction(request: Request, env: WorkerBindings, operation: 
       purgeOpenApiCache(ctx, [OPEN_API_FAVORITES_TAG]);
       return true;
     },
-    einkDocument,
-    operation === "add-later" ? { errorMessage: "加入待读失败，请稍后再试。" } : undefined,
+    operation === "add-later" ? { errorMessage: "加入待读失败，请稍后再试。" } : { renderFavorite: einkDocument },
   );
 }
 
@@ -49,11 +48,11 @@ export function selectionRequest(request: Request, env: WorkerBindings, code: st
   if (id === null) return readerError("未找到文章。", 404);
   if (!env.HIGHLIGHTS_DB) return readerError("划线数据库未配置。", 503);
   const db = env.HIGHLIGHTS_DB;
-  return favoriteRequest(
+  return signedArticleRequest(
     request,
     env,
     code,
-    async (desired, data) => {
+    async ({ favorite: desired, data, hasSession }) => {
       const action = data.get("action") || "";
       if (action === "verify") return { verified: true };
       if (action === "delete-word") return deleteWord(db, id, data.get("id") || "", ctx);
@@ -63,14 +62,13 @@ export function selectionRequest(request: Request, env: WorkerBindings, code: st
       const relocateId = action === "relocate" ? highlightId(data) : null;
       const submitted = parseSelection(id, data);
       if (relocateId && submitted.ranges.length !== 1) throw readerError("重新定位仅支持单个连续选区。", 400);
-      if (usesAi) return runReaderAi(request, env, { action, data, desired, submitted, db, ctx });
+      if (usesAi) return runReaderAi(request, env, { action, data, desired, hasSession, submitted, db, ctx });
       const selection = await loadSelection(env, submitted);
       if (action === "save-word") return saveWord(db, id, selection.field, data, selection.quote, ctx);
       if (relocateId) return relocateHighlight(db, selection, relocateId, ctx);
       const highlights = await saveHighlights(db, selection, ctx);
       return data.get("ranges") === null ? { highlight: highlights[0], highlights } : { highlights };
     },
-    einkDocument,
     { maxBytes: 65536, errorMessage: "请求失败，请稍后再试。" },
   );
 }

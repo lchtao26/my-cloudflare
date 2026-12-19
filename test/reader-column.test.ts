@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { chromium, type Locator } from "playwright-core";
-import { readLogin } from "../src/reader/auth.ts";
+import { readLogin } from "../src/server/auth.ts";
 import { canonicalText } from "../src/reader/highlight-anchor.ts";
 import type { ReaderArticle } from "../src/reader/data.ts";
 

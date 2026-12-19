@@ -1,7 +1,7 @@
-import type { FavoriteBindings } from "../reader/favorite.ts";
+import type { AccessBindings } from "./access.ts";
 import type { InstapaperBindings } from "./instapaper.ts";
 
-export type WorkerBindings = FavoriteBindings &
+export type WorkerBindings = AccessBindings &
   InstapaperBindings & {
     HIGHLIGHTS_DB?: D1Database;
     AI302_API_KEY?: string;

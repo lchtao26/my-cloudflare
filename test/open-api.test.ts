@@ -6,7 +6,7 @@ import worker from "../src/index.ts";
 import type { NotionPage } from "../src/server/content.ts";
 import { shareCode } from "../src/server/share-code.ts";
 import type { PublicCursorPage } from "../src/reader/data.ts";
-import { protectRead } from "../src/reader/auth.ts";
+import { protectRead } from "../src/server/auth.ts";
 import { decodeOpenApiCursor, DEFAULT_PUBLIC_ORIGIN, encodeOpenApiCursor, etagMatches, OPEN_API_FAVORITES_PATH, OPEN_API_FAVORITES_TAG, OPEN_API_HIGHLIGHTS_PATH, OPEN_API_HIGHLIGHTS_TAG, type OpenApiCacheContext, type PublicFavoriteItem, type PublicHighlightItem } from "../src/server/open-api.ts";
 
 const origin = "https://example.workers.dev";

@@ -1,7 +1,7 @@
-import { clearedSessionCookie, favoriteRequest, isReadAuthorized, type FavoriteBindings } from "./favorite.ts";
-import { PIN_FIELD, pinFormScript } from "../server/pin-form.ts";
-import { isKindleBrowser } from "./kindle.ts";
-import { EINK_STYLE } from "./style.ts";
+import { clearedSessionCookie, readerAccess, type AccessBindings } from "./access.ts";
+import { PIN_FIELD, pinFormScript } from "./pin-form.ts";
+import { isKindleBrowser } from "../reader/kindle.ts";
+import { EINK_STYLE } from "../reader/style.ts";
 
 const AUTH_STYLE = `
 body.auth-page {
@@ -127,7 +127,6 @@ function loginKeys(next: string) {
   ].join("");
 }
 
-// Feed the existing password input so autofill, paste and keypad taps share one submit path.
 const KEYPAD_SCRIPT = `(function(){
   var pin = document.getElementById("pin");
   var keys = document.getElementById("auth-keys");
@@ -170,17 +169,16 @@ const KEYPAD_SCRIPT = `(function(){
   keys.parentElement.classList.add("has-keypad");
 })();`;
 
-export async function protectRead(request: Request, env: FavoriteBindings): Promise<Response | null> {
+export async function protectRead(request: Request, env: AccessBindings): Promise<Response | null> {
   const url = new URL(request.url);
-  // Pages and article data load without a session. Only saved progress stays behind the PIN.
   if (!/^\/api\/progress\/[A-Za-z0-9]{6}$/.test(url.pathname)) return null;
-  if (await isReadAuthorized(request, env)) return null;
+  if ((await readerAccess(request, env))?.hasSession) return null;
   return Response.json({ error: "请先授权。" }, { status: 401, headers: { "Cache-Control": "no-store" } });
 }
 
-export async function readSession(request: Request, env: FavoriteBindings & { OPENAI_API_KEY?: string; AI302_API_KEY?: string }): Promise<Response> {
+export async function readSession(request: Request, env: AccessBindings & { OPENAI_API_KEY?: string; AI302_API_KEY?: string }): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD", "Cache-Control": "no-store" } });
-  const authenticated = await isReadAuthorized(request, env);
+  const authenticated = (await readerAccess(request, env))?.hasSession ?? false;
   const key = env.OPENAI_API_KEY?.trim();
   const openaiAvailable = authenticated && key && key !== env.AI302_API_KEY?.trim();
   return new Response(request.method === "HEAD" ? null : JSON.stringify({ authenticated, ...(openaiAvailable && { openaiAvailable }) }), {
@@ -222,59 +220,34 @@ function destination(url: URL): string {
     if (target.origin === url.origin && /^\/(?:reader|settings|r\/[A-Za-z0-9]{6})\/?$/.test(target.pathname)) {
       return target.pathname + target.search + target.hash;
     }
-  } catch {
-    /* Use the list if the destination is invalid. */
-  }
+  } catch {}
   return "/reader";
 }
 
-export async function readLogin(request: Request, env: FavoriteBindings): Promise<Response> {
+export async function readLogin(request: Request, env: AccessBindings): Promise<Response> {
   if (request.method !== "GET" && request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, POST" } });
   const url = new URL(request.url);
   const next = destination(url);
-  if (request.method === "GET" && (await isReadAuthorized(request, env))) return Response.redirect(new URL(next, url.origin), 303);
-  const headers = new Headers(request.headers);
-  headers.set("Accept", "application/json");
-  let error = "";
-  let status = 200;
-  if (request.method === "POST") {
-    const result = await favoriteRequest(
-      new Request(request, { headers }),
-      env,
-      "000000",
-      async () => ({ verified: true }),
-      () => "",
-    );
-    if (result.ok) {
-      const responseHeaders = new Headers({ Location: next, "Cache-Control": "no-store" });
-      const session = result.headers.get("Set-Cookie");
-      if (session) responseHeaders.append("Set-Cookie", session);
-      return new Response(null, { status: 303, headers: responseHeaders });
-    }
-    status = result.status;
-    const body: { error?: string } = await result.json<{ error?: string }>().catch(() => ({}));
-    error = body.error || "验证失败，请重试。";
+  const access = await readerAccess(request, env);
+  if (!access) return new Response("授权服务暂不可用，请稍后再试。", { status: 503, headers: { "Cache-Control": "no-store" } });
+  if (request.method === "GET" && access.hasSession) return Response.redirect(new URL(next, url.origin), 303);
+  const result = request.method === "POST" ? await access.submit() : null;
+  if (result?.kind === "granted") {
+    return new Response(null, { status: 303, headers: { Location: next, "Cache-Control": "no-store", "Set-Cookie": await result.sessionCookie() } });
   }
-  const tokenResponse = await favoriteRequest(
-    new Request(request.url, { method: "GET", headers }),
-    env,
-    "000000",
-    async () => true,
-    () => "",
-  );
-  if (!tokenResponse.ok) return new Response("授权服务暂不可用，请稍后再试。", { status: 503, headers: { "Cache-Control": "no-store" } });
-  const { csrf } = await tokenResponse.json<{ csrf: string }>();
+  const status = result?.status ?? 200;
+  const error = result?.error ?? "";
+  const { csrf, cookie } = access.csrfForm();
   const nonce = crypto.randomUUID().replaceAll("-", "");
   const escape = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
   const responseHeaders = new Headers({
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
     "Referrer-Policy": "same-origin",
+    "Set-Cookie": cookie,
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
   });
-  const csrfCookie = tokenResponse.headers.get("Set-Cookie");
-  if (csrfCookie) responseHeaders.append("Set-Cookie", csrfCookie);
   const pinField = error ? PIN_FIELD.replace('id="pin"', 'id="pin" aria-invalid="true" aria-describedby="auth-error"') : PIN_FIELD;
   const kindleClass = isKindleBrowser(request.headers.get("User-Agent") || "") ? ' class="kindle-scribe"' : "";
   return new Response(

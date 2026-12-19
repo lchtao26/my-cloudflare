@@ -2,7 +2,6 @@ import { captureException, logger } from "@sentry/core";
 import { isReaderAiProvider, type ReaderAiProvider } from "../reader/ai-provider.ts";
 import { DirectError, readAiResult, readerAiRequest, readProviderError, studyDetailTarget, type ReaderAiRequest, type ReaderDirectConfig } from "../reader/ai.ts";
 import { checkAbort, EXPLANATION_STREAM_TYPE, InvalidExplanationStream, type ExplanationFrame, type ReaderAiAction } from "../reader/explanation-stream.ts";
-import { isReadAuthorized } from "../reader/favorite.ts";
 import type { WorkerBindings } from "./bindings.ts";
 import { saveHighlights } from "./highlights.ts";
 import type { OpenApiCacheContext } from "./open-api.ts";
@@ -95,19 +94,20 @@ type AiOperation = {
   action: ReaderAiAction;
   data: URLSearchParams;
   desired: boolean;
+  hasSession: boolean;
   submitted: SubmittedSelection;
   db: D1Database;
   ctx?: OpenApiCacheContext;
 };
 
-export async function runReaderAi(request: Request, env: WorkerBindings, { action, data, desired, submitted, db, ctx }: AiOperation) {
+export async function runReaderAi(request: Request, env: WorkerBindings, { action, data, desired, hasSession, submitted, db, ctx }: AiOperation) {
   const save = action === "explain" && data.get("save") === "1";
   const provider = data.get("provider");
   if ((provider !== null && !isReaderAiProvider(provider)) || data.getAll("provider").length > 1) throw readerError("AI 服务无效。", 400);
   const wantsDirect = data.get("direct") === "1" && data.getAll("direct").length === 1;
   if (provider === "openai") {
     if (!wantsDirect) throw readerError("OpenAI 需要直连，请刷新页面后重试。", 409);
-    if (!request.headers.get("Accept")?.includes("application/json") || !(await isReadAuthorized(request, env))) throw readerError("请先登录。", 401);
+    if (!request.headers.get("Accept")?.includes("application/json") || !hasSession) throw readerError("请先登录。", 401);
   }
   const { quote, ranges } = submitted;
   let detail: ReturnType<typeof studyDetailTarget>;

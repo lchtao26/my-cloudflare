@@ -4,7 +4,7 @@ import { sentryOptions } from "./sentry.server.ts";
 import { DurableObject } from "cloudflare:workers";
 import start from "@tanstack/react-start/server-entry";
 import worker from "./index.ts";
-import { protectRead, readLogin, readLogout, readSession } from "./reader/auth.ts";
+import { protectRead, readLogin, readLogout, readSession } from "./server/auth.ts";
 import { readProgress } from "./server/progress.ts";
 
 // One shared PIN needs one global counter: per-IP limits can be bypassed with multiple IPs.
