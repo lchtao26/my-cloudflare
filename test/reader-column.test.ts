@@ -41,7 +41,7 @@ async function openReader(t: TestContext, article: ReaderArticle, study?: string
     const request = route.request();
     const { origin, pathname } = new URL(request.url());
     if (origin !== "https://reader.test") return route.abort();
-    if (/^\/(?:kindle\/)?(?:r\/abc123|reader|settings)$/.test(pathname)) return route.fulfill({ path: "dist/client/_shell.html" });
+    if (/^\/(?:e-reader\/)?(?:r\/abc123|reader|settings)$/.test(pathname)) return route.fulfill({ path: "dist/client/_shell.html" });
     if (pathname.startsWith("/assets/")) return route.fulfill({ path: join("dist/client", pathname) });
     if (pathname === "/api/r/abc123") return route.fulfill({ json: article });
     if (pathname === "/api/read") return route.fulfill({ json: { kind: "articles", items: [article.item], hasMore: false } });
@@ -74,7 +74,7 @@ for (const [device, userAgent, zenHold] of [
         window.getSelection = () => null;
       });
     await page.setViewportSize({ width: 393, height: 844 });
-    await page.goto(zenHold ? "https://reader.test/kindle/r/abc123" : "https://reader.test/r/abc123");
+    await page.goto(zenHold ? "https://reader.test/e-reader/r/abc123" : "https://reader.test/r/abc123");
     assert.equal(await page.locator("html").evaluate(node => node.classList.contains("kindle-scribe")), zenHold);
     const paragraph = page.locator("#body-body [data-paragraph][tabindex]");
     const point = await paragraph.evaluate(node => {
@@ -118,22 +118,22 @@ test("Kindle path survives SPA links, reload, login targets and Back until expli
   await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: false } }));
   await page.goto("https://reader.test/settings");
   await page.getByRole("link", { name: /切换到 Kindle 版/ }).click();
-  await page.waitForURL("https://reader.test/kindle/reader");
+  await page.waitForURL("https://reader.test/e-reader/reader");
   const login = page.getByRole("link", { name: "登录" });
-  assert.equal(await login.getAttribute("href"), "/kindle/auth?next=%2Fkindle%2Freader");
+  assert.equal(await login.getAttribute("href"), "/e-reader/auth?next=%2Fe-reader%2Freader");
   const item = page.locator("a.item-link").first();
-  assert.equal(await item.getAttribute("href"), "/kindle/r/abc123");
+  assert.equal(await item.getAttribute("href"), "/e-reader/r/abc123");
   await item.click();
-  await page.waitForURL("https://reader.test/kindle/r/abc123");
+  await page.waitForURL("https://reader.test/e-reader/r/abc123");
   await page.reload();
   await page.locator("#body-body").waitFor();
   await page.goBack();
-  await page.waitForURL("https://reader.test/kindle/reader");
+  await page.waitForURL("https://reader.test/e-reader/reader");
   await page.getByRole("link", { name: "账户", exact: true }).click();
-  await page.waitForURL("https://reader.test/kindle/settings");
-  assert.equal(await login.getAttribute("href"), "/kindle/auth?next=%2Fkindle%2Fsettings");
+  await page.waitForURL("https://reader.test/e-reader/settings");
+  assert.equal(await login.getAttribute("href"), "/e-reader/auth?next=%2Fe-reader%2Fsettings");
   await page.getByRole("link", { name: "划线", exact: true }).click();
-  await page.waitForURL("https://reader.test/kindle/settings?view=highlights");
+  await page.waitForURL("https://reader.test/e-reader/settings?view=highlights");
   await page.getByRole("link", { name: "返回设置" }).click();
   await page.getByRole("link", { name: /切换到标准版/ }).click();
   await page.waitForURL("https://reader.test/reader");
@@ -152,7 +152,7 @@ test("Kindle touch events alone can refine and save a highlight without a native
     }
   });
   await page.setViewportSize({ width: 540, height: 664 });
-  await page.goto("https://reader.test/kindle/r/abc123");
+  await page.goto("https://reader.test/e-reader/r/abc123");
   const input = await page.context().newCDPSession(page);
   const zen = page.getByRole("dialog", { name: "专注摘录" });
   async function start(target: Locator) {
@@ -970,7 +970,7 @@ for (const device of ["iPhone", "Kindle Silk/80.0"]) {
     const page = await openReader(t, { ...article, actions: { ...article.actions!, highlights: [{ ...mark, start: 0, end: 4 }] } }, undefined, true, device);
     await page.setViewportSize({ width: 320, height: 568 });
     await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: false } }));
-    await page.goto(device === "iPhone" ? "https://reader.test/r/abc123" : "https://reader.test/kindle/r/abc123");
+    await page.goto(device === "iPhone" ? "https://reader.test/r/abc123" : "https://reader.test/e-reader/r/abc123");
     const paragraph = page.locator("#body-body [data-paragraph]");
     await paragraph.waitFor();
     assert.equal(await paragraph.getAttribute("tabindex"), null);

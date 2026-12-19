@@ -11,7 +11,7 @@ Readers can request an AI explanation for a paragraph, selected text or a saved 
 
 ## How to get to it (user POV)
 
-In a normal article, sign in and open Zen with Enter on a focused paragraph or a long press in the `/kindle/` edition. Choose 解释 with or without a selection. Alternatively tap a saved highlight and choose 解释. Close the full-screen view to return.
+In a normal article, sign in and open Zen with Enter on a focused paragraph or a long press in the `/e-reader/` edition. Choose 解释 with or without a selection. Alternatively tap a saved highlight and choose 解释. Close the full-screen view to return.
 
 ## Driving it with Orca
 

@@ -1,6 +1,6 @@
 import { clearedSessionCookie, readerAccess, type AccessBindings } from "./access.ts";
 import { PIN_FIELD, pinFormScript } from "./pin-form.ts";
-import { isPrivateReaderPath, loginHref, readerPrefix, readerPath } from "../reader/paths.ts";
+import { isPrivateReaderPath, legacyReaderTarget, loginHref, readerPrefix, readerPath } from "../reader/paths.ts";
 import { EINK_STYLE } from "../reader/style.ts";
 
 const AUTH_STYLE = `
@@ -209,8 +209,9 @@ function destination(url: URL): string {
   const value = url.searchParams.get("next") || "/reader";
   try {
     const target = new URL(value, url.origin);
-    if (target.origin === url.origin && isPrivateReaderPath(target.pathname)) {
-      return (prefix || readerPrefix(target.pathname)) + readerPath(target.pathname) + target.search + target.hash;
+    const pathname = legacyReaderTarget(target.pathname) ?? target.pathname;
+    if (target.origin === url.origin && isPrivateReaderPath(pathname)) {
+      return (prefix || readerPrefix(pathname)) + readerPath(pathname) + target.search + target.hash;
     }
   } catch {}
   return prefix + "/reader";

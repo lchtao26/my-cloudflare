@@ -280,8 +280,8 @@ test("remote sync is offered only for a lead of at least 2% and 40px", () => {
 
 test("Kindle login and logout retain the edition, limit return paths and share the standard session", async () => {
   const env = environment();
-  const next = `/kindle/r/${code}?page=2#hl-test`;
-  const path = "/kindle/auth?next=" + encodeURIComponent(next);
+  const next = `/e-reader/r/${code}?page=2#hl-test`;
+  const path = "/e-reader/auth?next=" + encodeURIComponent(next);
   const login = await worker.fetch(new Request(origin + path), env);
   const html = await login.text();
   assert.equal(login.status, 200);
@@ -301,14 +301,32 @@ test("Kindle login and logout retain the edition, limit return paths and share t
   assert.equal(response.headers.get("Location"), next);
   const headers = { Cookie: response.headers.get("Set-Cookie")!.split(";")[0]! };
   assert.deepEqual(await (await worker.fetch(new Request(origin + "/api/session", { headers }), env)).json(), { authenticated: true });
-  for (const target of ["//evil.example/reader", "/kindle//reader", "/kindle/api/session", "/kindle/kindle/reader"]) {
-    const result = await worker.fetch(new Request(origin + "/kindle/auth?next=" + encodeURIComponent(target), { headers }), env);
-    assert.equal(result.headers.get("Location"), origin + "/kindle/reader");
+  const legacyNext = await worker.fetch(new Request(origin + "/e-reader/auth?next=" + encodeURIComponent(next.replace("/e-reader/", "/kindle/")), { headers }), env);
+  assert.equal(legacyNext.headers.get("Location"), origin + next);
+  for (const target of ["//evil.example/reader", "/e-reader//reader", "/e-reader/api/session", "/e-reader/e-reader/reader"]) {
+    const result = await worker.fetch(new Request(origin + "/e-reader/auth?next=" + encodeURIComponent(target), { headers }), env);
+    assert.equal(result.headers.get("Location"), origin + "/e-reader/reader");
   }
-  const logout = await worker.fetch(new Request(origin + "/kindle/logout", { method: "POST", headers: { ...headers, Origin: origin } }), env);
-  assert.equal(logout.headers.get("Location"), "/kindle/reader");
+  const logout = await worker.fetch(new Request(origin + "/e-reader/logout", { method: "POST", headers: { ...headers, Origin: origin } }), env);
+  assert.equal(logout.headers.get("Location"), "/e-reader/reader");
   assert.match(logout.headers.get("Set-Cookie")!, /Max-Age=0/);
-  assert.equal((await worker.fetch(new Request(origin + "/kindle/api/session"), env)).status, 404);
+  assert.equal((await worker.fetch(new Request(origin + "/e-reader/api/session"), env)).status, 404);
   const standard = await worker.fetch(new Request(origin + "/auth", { headers: { "User-Agent": "Kindle Silk/80.0" } }), env);
   assert.doesNotMatch(await standard.text(), /<html [^>]*class="kindle-scribe"/);
+});
+
+test("old Kindle links redirect to the equivalent e-reader page and preserve the query", async () => {
+  const env = environment();
+  for (const suffix of ["", "/", "/reader?tab=reading&page=2", "/settings?view=highlights", "/r/abc123", "/s/abc123", "/auth?next=%2Fkindle%2Freader"]) {
+    const response = await worker.fetch(new Request(origin + "/kindle" + suffix), env);
+    assert.equal(response.status, 307);
+    assert.equal(response.headers.get("Location"), "/e-reader" + (suffix.length <= 1 ? "/reader" : suffix));
+  }
+  for (const suffix of ["r/abc123", "settings"]) {
+    const response = await worker.fetch(new Request(origin + "/kindle/" + suffix, { method: "POST" }), env);
+    assert.equal(response.headers.get("Location"), null);
+  }
+  for (const name of ["/kindle/api/session", "/kindle//example.com", "/kindles/reader"]) {
+    assert.equal((await worker.fetch(new Request(origin + name), env)).status, 404);
+  }
 });

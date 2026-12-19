@@ -1,4 +1,4 @@
-import { KINDLE_PREFIX, readerPath } from "../reader/paths.ts";
+import { E_READER_PREFIX, readerPath } from "../reader/paths.ts";
 import { publicWordbookPath } from "../reader/wordbook.ts";
 import type { AssetRoute } from "./assets.ts";
 import { NOTION_PAGE_ID } from "./content.ts";
@@ -11,11 +11,11 @@ type Route = ReadRoute | { kind: "login" | "logout" | "session" } | { kind: "pro
 
 export function matchRoute(path: string): Route {
   switch (path) {
-    case KINDLE_PREFIX + "/auth":
+    case E_READER_PREFIX + "/auth":
     case "/auth":
       return { kind: "login" };
-    case KINDLE_PREFIX + "/logout":
-    case KINDLE_PREFIX + "/logout/":
+    case E_READER_PREFIX + "/logout":
+    case E_READER_PREFIX + "/logout/":
     case "/logout":
     case "/logout/":
       return { kind: "logout" };

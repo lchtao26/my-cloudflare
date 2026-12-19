@@ -3,5 +3,5 @@
 | 阅读器规则                                                                                           | 自动检查                                                                                                                                              |
 | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 点击或轻触后不残留焦点框。键盘返回导航控件时保留焦点，用短线指示当前位置。不要用 `blur()` 清除焦点。 | `test/reader-column.test.ts` 的键盘、鼠标与触屏用例，运行 `npm run build` 和 `npm run check:client`。                                                 |
-| 版本只由路径决定。登录后 `/kindle/` 下长按正文直接摘录，标准路径保留系统选字。登录和返回保持版本。   | `test/reader-column.test.ts` 和 `test/read-access.test.ts` 的跨版本导航、登录和划线用例，运行 `npm test`、`npm run build` 和 `npm run check:client`。 |
+| 版本只由路径决定。登录后 `/e-reader/` 下长按正文直接摘录，标准路径保留系统选字。登录和返回保持版本。 | `test/reader-column.test.ts` 和 `test/read-access.test.ts` 的跨版本导航、登录和划线用例，运行 `npm test`、`npm run build` 和 `npm run check:client`。 |
 | 正文和摘录里的长按使用同一套手势处理。只收到触摸事件也能选字，短按或滑动不触发长按。                 | `test/reader-column.test.ts` 的 Kindle 纯触摸用例和 `test/press-hold.test.ts` 的移动、滚动与松手用例。                                                |

@@ -1,5 +1,5 @@
 import { captureException, logger } from "@sentry/core";
-import { readerPrefix } from "./reader/paths.ts";
+import { legacyReaderTarget, readerPrefix } from "./reader/paths.ts";
 import { readLogin, readLogout, readSession } from "./server/auth.ts";
 import { readProgress } from "./server/progress.ts";
 import { articleAction, selectionRequest } from "./server/article-actions.ts";
@@ -18,6 +18,13 @@ import { readWordbook } from "./server/wordbook.ts";
 const worker = {
   async fetch(request: Request, env: WorkerBindings, ctx?: OpenApiCacheContext): Promise<Response> {
     const url = new URL(request.url);
+    const target = legacyReaderTarget(url.pathname);
+    if (target) {
+      const read = request.method === "GET" || request.method === "HEAD";
+      if (read || (request.method === "POST" && /^\/kindle\/(auth|logout\/?)$/.test(url.pathname))) {
+        return new Response(null, { status: 307, headers: { Location: target + url.search, "Cache-Control": "no-store" } });
+      }
+    }
     const route = matchRoute(url.pathname);
     switch (route.kind) {
       case "login":

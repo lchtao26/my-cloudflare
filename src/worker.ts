@@ -3,7 +3,7 @@ import { wrapFetchWithSentry } from "@sentry/tanstackstart-react";
 import { sentryOptions } from "./sentry.server.ts";
 import { DurableObject } from "cloudflare:workers";
 import start from "@tanstack/react-start/server-entry";
-import { KINDLE_PREFIX, isPrivateReaderPath, readerPath } from "./reader/paths.ts";
+import { E_READER_PREFIX, isPrivateReaderPath, readerPath } from "./reader/paths.ts";
 import worker from "./index.ts";
 
 // One shared PIN needs one global counter: per-IP limits can be bypassed with multiple IPs.
@@ -38,7 +38,7 @@ function noStore(response: Response): Response {
 export default Sentry.withSentry(sentryOptions, {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const entry = url.pathname === KINDLE_PREFIX || url.pathname === KINDLE_PREFIX + "/";
+    const entry = url.pathname === E_READER_PREFIX || url.pathname === E_READER_PREFIX + "/";
     const isPrivatePage = isPrivateReaderPath(url.pathname);
     if (!entry && !isPrivatePage && !/^\/s\/[A-Za-z0-9]{6}\/?$/.test(readerPath(url.pathname))) {
       if (import.meta.env.DEV && url.pathname.startsWith("/api/public/") && request.headers.get("X-Forwarded-Host") === url.host) {
@@ -53,7 +53,7 @@ export default Sentry.withSentry(sentryOptions, {
     }
 
     if (entry) {
-      return new Response(null, { status: 302, headers: { Location: KINDLE_PREFIX + "/reader" + url.search, "Cache-Control": "no-store" } });
+      return new Response(null, { status: 302, headers: { Location: E_READER_PREFIX + "/reader" + url.search, "Cache-Control": "no-store" } });
     }
     if (import.meta.env.DEV) {
       const response = await startWithSentry.fetch(request);
