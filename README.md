@@ -169,8 +169,8 @@ npm run dev -- --host 0.0.0.0
 ### 配置和更换密钥
 
 1. 用 `openssl rand -hex 32` 单独生成 64 位小写十六进制字符串，作为 Worker Secret `COLLECTION_LINK_SECRET`。本地测试另生成一个，写入忽略提交的 `.dev.vars`。保留独立的 `FAVORITE_SESSION_SECRET` 用于会话和游标。
-2. `PUBLIC_ORIGIN` 必须和访问来源一致。线上使用 HTTPS，本地默认 `http://127.0.0.1:8787`。Vite 使用其他端口时同步设置 `READER_DEV_ORIGIN`。
-3. 登录后的设置页通过同源空 POST `/api/collection-links` 获取链接。签名绑定来源和集合。配置未就绪时签发返回 503。复制和退出登录都不会更换链接。轮换 `COLLECTION_LINK_SECRET` 会一次性撤销全部三个地址，要重新分发新链接。
+2. 只读链接在 `PUBLIC_ORIGIN` 和可选的 `COLLECTION_LINK_ALIAS`（线上为 `https://chui.dev`）上分别签发，只能在签发域名使用。两个来源都必须使用 HTTPS 才能启用别名。本地仅使用 `PUBLIC_ORIGIN`，默认 `http://127.0.0.1:8787`。Vite 使用其他端口时同步设置 `READER_DEV_ORIGIN`。
+3. 登录后的设置页通过同源空 POST `/api/collection-links` 获取链接。签名绑定来源和集合。配置未就绪时签发返回 503。复制和退出登录都不会更换链接。轮换 `COLLECTION_LINK_SECRET` 会一次性撤销所有签发域名下的只读链接，要重新分发新链接。
 4. 读接口和签发接口禁用浏览器及边缘缓存。只有鉴权通过后才处理游标和条件请求。响应仍支持 ETag 和跨域读取。分享地址不携带集合密钥。
 5. 切换版本时，检查旧域名和历史版本入口，清理早期 `open-api:*` 标签对应的旧缓存。复测先前已有缓存的匿名地址、带分页的旧地址和 `If-None-Match` 请求，确认无数据且无重定向。另检查外部代理和日志目的地没有记录查询串。
 

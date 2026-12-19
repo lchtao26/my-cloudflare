@@ -12,11 +12,12 @@ function bytes(hex: string) {
 
 async function signer(request: Request, env: WorkerBindings) {
   const secret = env.COLLECTION_LINK_SECRET;
-  const origin = env.PUBLIC_ORIGIN && resolvePublicOrigin(env.PUBLIC_ORIGIN);
-  if (!secret || !hexKey.test(secret) || !origin) return null;
-  const { protocol, hostname } = new URL(origin);
+  const primary = env.PUBLIC_ORIGIN && resolvePublicOrigin(env.PUBLIC_ORIGIN);
+  if (!secret || !hexKey.test(secret) || !primary) return null;
+  const { origin, protocol, hostname } = new URL(request.url);
   if (protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) return null;
-  if (new URL(request.url).origin !== origin) return null;
+  const alias = primary.startsWith("https://") && protocol === "https:" && origin === env.COLLECTION_LINK_ALIAS;
+  if (origin !== primary && !alias) return null;
   const key = await crypto.subtle.importKey("raw", bytes(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
   const message = (scope: OpenApiScope) => encoder.encode(`reader-collection-read:v1\n${origin}\n${scope}`);
   return { key, message, origin };

@@ -20,9 +20,9 @@ const linkEnv = {
   PUBLIC_ORIGIN: origin,
 };
 
-async function issueLinks(env = linkEnv) {
-  const cookie = await loginCookie(origin, env);
-  const response = await worker.fetch(new Request(origin + "/api/collection-links", { method: "POST", headers: { Origin: origin, Cookie: cookie } }), env);
+async function issueLinks(env = linkEnv, site = env.PUBLIC_ORIGIN) {
+  const cookie = await loginCookie(site, env);
+  const response = await worker.fetch(new Request(site + "/api/collection-links", { method: "POST", headers: { Origin: site, Cookie: cookie } }), env);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("Access-Control-Allow-Origin"), null);
   assert.match(response.headers.get("Cache-Control") || "", /no-store/);
@@ -966,4 +966,53 @@ test("only an authenticated account can copy links and rotation invalidates exis
   env.COLLECTION_LINK_SECRET = "";
   assert.equal((await issue(origin, cookie)).status, 503);
   assert.equal((await worker.fetch(new Request(fresh.wordbook), env)).status, 403);
+});
+
+test("collection links on the custom domain and the Worker stay bound to the issuing origin", async t => {
+  const primary = "https://my-cloudflare.lichcode.workers.dev";
+  const alias = "https://chui.dev";
+  const { db, sql } = highlightsDatabase();
+  sql.exec(readFileSync("migrations/0005_wordbook.sql", "utf8"));
+  sql.exec(readFileSync("migrations/0006_wordbook_contexts.sql", "utf8"));
+  t.after(() => sql.close());
+  const env = {
+    ...linkEnv,
+    PUBLIC_ORIGIN: primary,
+    COLLECTION_LINK_ALIAS: alias,
+    HIGHLIGHTS_DB: db,
+    NOTION_TOKEN: "token",
+    NOTION_EXCERPTS_DATA_SOURCE_ID: "source",
+    NOTION_EXCERPTS_FAVORITES_VIEW_ID: "fav-view",
+  };
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (String(url).includes("/views/fav-view")) return Response.json({ data_source_id: "source" });
+    return Response.json({ results: [excerptPage(1)], has_more: false, next_cursor: null });
+  });
+  const previous = await issueLinks({ ...linkEnv, PUBLIC_ORIGIN: primary });
+  assert.deepEqual(await issueLinks(env), previous);
+  const custom = await issueLinks(env, alias);
+  for (const [site, links, other] of [
+    [primary, previous, alias],
+    [alias, custom, primary],
+  ] as const) {
+    for (const [scope, url] of Object.entries(links)) {
+      assert.equal(new URL(url).origin, site);
+      const response = await worker.fetch(new Request(url), env);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("Cache-Control")!, /private, no-store/);
+      if (scope === "favorites") {
+        const { items } = await response.json<{ items: PublicFavoriteItem[] }>();
+        assert.equal(new URL(items[0]!.shareUrl).origin, site);
+      }
+      assert.equal((await worker.fetch(new Request(url.replace(site, other)), env)).status, 403);
+    }
+  }
+  async function issue(site: string, from = site, config = env) {
+    const cookie = await loginCookie(site, config);
+    return worker.fetch(new Request(site + "/api/collection-links", { method: "POST", headers: { Origin: from, Cookie: cookie } }), config);
+  }
+  assert.equal((await issue(alias, primary)).status, 403);
+  assert.equal((await issue("https://other.chui.dev")).status, 503);
+  assert.equal((await issue(alias, alias, { ...env, PUBLIC_ORIGIN: "http://127.0.0.1:8799" })).status, 503);
+  assert.equal((await issue("http://chui.dev", "http://chui.dev", { ...env, COLLECTION_LINK_ALIAS: "http://chui.dev" })).status, 503);
 });
