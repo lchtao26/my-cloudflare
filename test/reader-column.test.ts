@@ -559,6 +559,61 @@ test("native paragraph boundary selection submits the chosen repeated paragraph"
   assert.deepEqual(JSON.parse(new URLSearchParams((await post).postData()!).get("ranges")!), [{ start: 3, end: 6, quote: text }]);
 });
 
+test("touch selection keeps reader actions away from the system menu and saves the adjusted range", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article, true);
+  await page.setViewportSize({ width: 393, height: 844 });
+  await page.goto("https://reader.test/r/abc123");
+  const paragraph = page.locator("#body-body [data-paragraph][tabindex]");
+  const tools = page.getByRole("toolbar", { name: "选中文字操作" });
+  await paragraph.tap({ position: { x: 20, y: 12 } });
+  const scrollTop = await page.locator("main").evaluate(node => node.scrollTop);
+  const select = async (y: number) => {
+    const offsets = await page.evaluate(y => {
+      const start = document.caretRangeFromPoint(110, 380)!;
+      const end = document.caretRangeFromPoint(240, y)!;
+      window.getSelection()!.setBaseAndExtent(start.startContainer, start.startOffset, end.startContainer, end.startOffset);
+      return { start: start.startOffset, end: end.startOffset };
+    }, y);
+    await tools.waitFor();
+    const selected = quote.slice(offsets.start, offsets.end);
+    assert.equal(await page.evaluate(() => String(window.getSelection())), selected);
+    assert.equal(await page.locator("main").evaluate(node => node.scrollTop), scrollTop);
+    return { ...offsets, quote: selected };
+  };
+  await select(480);
+  const menu = await tools.boundingBox();
+  const rangeBottom = await page.evaluate(() => window.getSelection()!.getRangeAt(0).getBoundingClientRect().bottom);
+  assert.ok(menu && menu.y >= rangeBottom + 80 && menu.y + menu.height <= 844);
+  assert.ok(Math.abs(menu.x + menu.width / 2 - 393 / 2) < 1);
+  const adjusted = await select(740);
+  await page.waitForFunction(() => {
+    const toolbar = document.querySelector('[aria-label="选中文字操作"]')!.getBoundingClientRect();
+    return toolbar.top >= 0 && toolbar.bottom < window.getSelection()!.getRangeAt(0).getBoundingClientRect().top - 80;
+  });
+  const post = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/read/highlight/abc123"));
+  await tools.getByRole("button", { name: "划线", exact: true }).tap();
+  assert.deepEqual(JSON.parse(new URLSearchParams((await post).postData()!).get("ranges")!), [adjusted]);
+});
+
+test("a screen-spanning touch selection keeps both endpoints accessible", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article, true);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("https://reader.test/r/abc123");
+  const paragraph = page.locator("#body-body [data-paragraph][tabindex]");
+  await paragraph.tap({ position: { x: 20, y: 12 } });
+  const endpoints = await paragraph.evaluate(node => {
+    const main = document.querySelector("main")!;
+    main.scrollTop = node.getBoundingClientRect().top - 68;
+    const start = document.caretRangeFromPoint(120, 83)!;
+    const end = document.caretRangeFromPoint(200, 530)!;
+    window.getSelection()!.setBaseAndExtent(start.startContainer, start.startOffset, end.startContainer, end.startOffset);
+    const rect = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+    return { top: rect.top, bottom: rect.bottom };
+  });
+  const menu = await page.getByRole("toolbar", { name: "选中文字操作" }).boundingBox();
+  assert.ok(menu && menu.y > endpoints.top + 80 && menu.y + menu.height < endpoints.bottom - 80);
+});
+
 test("native toolbar uses available space below a short selection in a shallow viewport", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const page = await openReader(t, article);
   await page.setViewportSize({ width: 320, height: 220 });

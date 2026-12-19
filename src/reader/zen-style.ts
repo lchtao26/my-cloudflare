@@ -379,6 +379,7 @@ html:not([data-reader-pointer]) #body-actions-buttons button:focus::after {
   --zen-paper: var(--ink);
   --zen-ink: var(--paper);
   --tool-bg: var(--paper);
+  --tool-safe-bottom: env(safe-area-inset-bottom,0px);
   position: fixed;
   z-index: 3;
   width: max-content;
@@ -399,7 +400,7 @@ html:not([data-reader-pointer]) #body-actions-buttons button:focus::after {
   border-radius: 20px;
   box-shadow: 0 4px 20px rgba(0,0,0,.12), 0 1px 3px rgba(0,0,0,.06);
 }
-.highlight-tools .text-action-group::before {
+.highlight-tools:not([data-side=dock]) .text-action-group::before {
   content: "";
   position: absolute;
   left: var(--anchor-x);

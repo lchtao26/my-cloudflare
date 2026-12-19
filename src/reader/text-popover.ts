@@ -1,6 +1,26 @@
 import { useLayoutEffect, useRef } from "react";
 import type { HighlightToolsAnchor } from "./chrome.ts";
 
+// The native touch menu and its handles are outside the DOM.
+function touchDockTop(bounds: DOMRect, min: number, max: number, height: number) {
+  const above = bounds.top - min;
+  const below = max - bounds.bottom;
+  const menuGap = 80;
+  const handleGap = 24;
+  if (below >= height + menuGap) return max - height;
+  if (above >= height + menuGap) return min;
+  // A long range can leave a handle at each edge.
+  const inside = (Math.min(max, bounds.bottom) - Math.max(min, bounds.top) - height) / 2;
+  if (inside >= menuGap || (inside >= handleGap && Math.max(above, below) < height + handleGap)) {
+    const gap = Math.min(menuGap, inside);
+    const center = (min + max - height) / 2;
+    return Math.max(bounds.top + gap, Math.min(center, bounds.bottom - gap - height));
+  }
+  if (above < 0 && below < height + handleGap) return min;
+  if (below < 0 && above < height + handleGap) return max - height;
+  return below >= above ? max - height : min;
+}
+
 function placeBesideText(bounds: DOMRect, rows: DOMRectList, index: number, min: number, max: number, height: number, native: boolean, articleBottom: number) {
   const gap = native ? 18 : 12;
   if (articleBottom + gap + height <= max) return { below: true, edge: rows[rows.length - 1] ?? bounds, y: articleBottom + gap };
@@ -29,6 +49,7 @@ export function useTextPopover(anchor: HighlightToolsAnchor | Range | null, dism
     if (!anchor || !menu || !surface || !scroll) return;
     const viewport = window.visualViewport;
     const native = anchor instanceof Range;
+    const dock = native && document.documentElement.dataset.readerPointer === "touch";
     const target = native ? anchor : anchor.element;
     const index = native ? -1 : Array.from(target.getClientRects()).findIndex(box => box.top <= anchor.y && anchor.y <= box.bottom);
 
@@ -39,7 +60,6 @@ export function useTextPopover(anchor: HighlightToolsAnchor | Range | null, dism
     function place() {
       if (!menu || !surface || !scroll) return;
       const bounds = target.getBoundingClientRect();
-      const rows = target.getClientRects();
       const viewTop = viewport?.offsetTop ?? 0;
       const viewLeft = viewport?.offsetLeft ?? 0;
       const width = viewport?.width ?? window.innerWidth;
@@ -61,14 +81,23 @@ export function useTextPopover(anchor: HighlightToolsAnchor | Range | null, dism
         if (erase) eraseStart = erase.getBoundingClientRect().left - menu.getBoundingClientRect().left;
       }
       const height = menu.offsetHeight;
-      const { below, edge, y } = placeBesideText(bounds, rows, index, min, max, menuHeight, native, article?.getBoundingClientRect().bottom ?? max);
-      const center = edge.left + edge.width / 2;
+      let center, y;
+      if (dock) {
+        const safeBottom = parseFloat(getComputedStyle(menu).getPropertyValue("--tool-safe-bottom")) || 0;
+        center = viewLeft + width / 2;
+        y = touchDockTop(bounds, min, max - safeBottom - 6, menuHeight);
+        menu.dataset.side = "dock";
+      } else {
+        const placement = placeBesideText(bounds, target.getClientRects(), index, min, max, menuHeight, native, article?.getBoundingClientRect().bottom ?? max);
+        center = placement.edge.left + placement.edge.width / 2;
+        y = placement.y;
+        menu.dataset.side = placement.below ? "below" : "above";
+      }
       const span = Math.min(menuWidth, width - 16);
       const start = Math.max(viewLeft + 8, Math.min(center - span / 2, viewLeft + width - span - 8));
       const left = confirming ? start + Math.max(0, Math.min((span - menu.offsetWidth) / 2, eraseStart - menu.offsetWidth - 8)) : start;
-      if (!confirming) {
+      if (!confirming && !dock) {
         const tip = center - left;
-        menu.dataset.side = below ? "below" : "above";
         menu.style.setProperty("--anchor-x", Math.round(Math.max(20, Math.min(tip, menu.offsetWidth - 20))) + "px");
       }
       menu.style.left = Math.round(left) + "px";

@@ -54,7 +54,7 @@ function ReaderApp() {
       if (event.persisted) window.location.reload();
     };
     window.addEventListener("pageshow", restore);
-    const pointer = () => root.setAttribute("data-reader-pointer", "");
+    const pointer = (event: PointerEvent | TouchEvent) => root.setAttribute("data-reader-pointer", "pointerType" in event ? event.pointerType : "touch");
     const keyboard = () => root.removeAttribute("data-reader-pointer");
     document.addEventListener("pointerdown", pointer, true);
     document.addEventListener("touchstart", pointer, true);

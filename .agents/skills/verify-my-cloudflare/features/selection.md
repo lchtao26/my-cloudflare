@@ -4,7 +4,7 @@ Readers select a paragraph or a narrower range to copy or use paragraph tools.
 
 ## Sub-features
 
-- `native-selection` uses browser selection for guests and an anchored action menu for signed-in readers when highlights are enabled.
+- `native-selection` uses browser selection for guests and an input-specific action menu for signed-in readers when highlights are enabled.
 - `paragraph-panel` opens Zen with Enter on a focused paragraph or a long press in the `/e-reader/` edition.
 - `token-selection` drills through logical lines, sentences and characters, skipping levels with only one item.
 - `copy` preserves intervening whitespace in adjacent ranges and joins separate ranges in reading order with newlines.
@@ -15,7 +15,9 @@ Open a normal `/r/{code}` article. Tap plain text to toggle the dock. Focus a no
 
 ## Driving it with Orca
 
-Use local auth for Zen. As a guest drag across text and check native selection without reader tools or a login prompt. Sign in and repeat; check the anchored menu, selection across paragraphs in one field, and translation and original separately in 双语对照. A mixed-field selection must not offer a save. Copy and check the clipboard and dismissal.
+Use local auth for Zen. As a guest drag across text and check native selection without reader tools or a login prompt. Sign in and repeat; check the reader toolbar, selection across paragraphs in one field, and translation and original separately in 双语对照. A mixed-field selection must not offer a save. Copy and check the clipboard and dismissal.
+
+On a signed-in iPhone at `/r/{code}`, long-press in the middle of a paragraph and extend the native selection across several lines. With the iOS menu still visible, check the reader actions are centered near the bottom, clear of the home indicator. Move the selection near the bottom and check the toolbar moves above it. Extend the selection across the screen and check both handles are reachable. Tap 划线 and verify the saved range matches the adjusted text. Tap a saved highlight separately and check its menu still points at the mark. Record real-device results separately. Browser automation can check toolbar geometry and the submitted range but cannot render the iOS menu.
 
 Drag backward with the mouse. Pause before release and check the selection is visible without a menu. Release and check the menu appears clear of the text. Use a 320 × 220 viewport to check placement near the top edge. Scroll the selection out of view and back. The browser keeps the text selected and the menu stays closed.
 
