@@ -1012,6 +1012,9 @@ test("sheets close from the bottom or by dragging, with short drags cancelled", 
     await trigger.tap();
     const grip = sheet.locator(".article-sheet-grip");
     await grip.waitFor();
+    await sheet.evaluate(async node => {
+      await Promise.all(node.getAnimations().map(animation => animation.finished));
+    });
     const close = await sheet.getByRole("button", { name: "关闭", exact: true }).boundingBox();
     assert.ok(close && close.height >= 44 && close.y > 480 && close.y + close.height <= 568);
     for (const distance of [28, 92]) {
