@@ -6,7 +6,7 @@ import { SaveWordButton, WordbookDialog, WordbookProvider } from "./wordbook-dia
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { studyIcon } from "./body-actions.tsx";
 import { copyText } from "./clipboard.ts";
-import { AiFailure, type ExcerptDialogProps } from "./explanation-dialog.tsx";
+import { AiFailure, type ExcerptDialogProps } from "./excerpt-session.tsx";
 import { ReaderDialog } from "./dialog.tsx";
 import { findStudyWord, japaneseMora, parseStudy, type StudyEntry, type StudyLesson, type StudySentence } from "./study.ts";
 

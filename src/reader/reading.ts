@@ -19,7 +19,15 @@ export function localReadingProgress(code?: string): number | null {
   return null;
 }
 
-export function useReaderScroll(code?: string, enabled = true, hasAnchor = false, authorized = false, onGutterTap?: () => boolean) {
+type ScrollOptions = {
+  code?: string;
+  enabled?: boolean;
+  hasAnchor?: boolean;
+  authorized?: boolean;
+  onGutterTap?: () => boolean;
+};
+
+export function useReaderScroll({ code, enabled = true, hasAnchor = false, authorized = false, onGutterTap }: ScrollOptions) {
   const main = useRef<HTMLElement | null>(null);
   const [progress, setProgress] = useState(0);
   const [syncError, setSyncError] = useState(false);

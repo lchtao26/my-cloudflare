@@ -9,7 +9,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import worker, { shareCode } from "../src/index.ts";
 import type { ReaderArticle, ReaderList, ResolvedHighlight } from "../src/reader/data.ts";
 import { renderMarkdown } from "../src/reader/markdown-elements.ts";
-import { articleQuery, listKey, performAction, ReaderError, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader, updateArticleCache, validateArticleSearch } from "../src/reader/queries.ts";
+import { articleQuery, validateArticleSearch } from "../src/reader/queries.ts";
+import { listKey, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader, applyArticleResult } from "../src/reader/reader-cache.ts";
+import { submitReaderAction } from "../src/reader/submit-action.ts";
+import { ReaderError } from "../src/reader/request.ts";
 
 const origin = "https://example.com",
   code = shareCode(42),
@@ -827,7 +830,7 @@ test("throwing sessionStorage getter falls back to in-memory revalidation withou
   assert.equal(calls[1]?.cache, "no-store");
 });
 
-test("updateArticleCache cancels in-flight inactive prefetches and refetches active queries without blocking", async t => {
+test("applyArticleResult cancels in-flight inactive prefetches and refetches active queries without blocking", async t => {
   const targetCode = shareCode(79);
   const mark: ResolvedHighlight = { id: "11111111-1111-4111-8111-111111111111", field: "translation", start: 0, end: 2 };
   const articleSnapshot = (highlights: ResolvedHighlight[]): ReaderArticle => ({
@@ -879,7 +882,7 @@ test("updateArticleCache cancels in-flight inactive prefetches and refetches act
   assert.equal(pendingResponses.length, 1);
 
   serverHighlights = [mark];
-  await updateArticleCache(queryClient, targetCode, "highlights", current => (current.actions ? { ...current, actions: { ...current.actions, highlights: [mark] } } : current));
+  await applyArticleResult(queryClient, targetCode, { type: "highlight", data: {} }, { highlights: [mark] });
   assert.equal(pendingResponses[0]?.signal?.aborted, true);
   pendingResponses[0]?.resolve();
   await addPrefetch;
@@ -903,7 +906,7 @@ test("updateArticleCache cancels in-flight inactive prefetches and refetches act
   assert.equal(pendingResponses.length, 2);
 
   serverHighlights = [];
-  await updateArticleCache(queryClient, targetCode, "highlights", current => (current.actions ? { ...current, actions: { ...current.actions, highlights: current.actions.highlights.filter(item => item.id !== mark.id) } } : current));
+  await applyArticleResult(queryClient, targetCode, { type: "delete", data: { id: mark.id } }, {});
   assert.equal(pendingResponses[1]?.signal?.aborted, true);
   pendingResponses[1]?.resolve();
   await deletePrefetch.catch(() => {});
@@ -1497,9 +1500,11 @@ test("proxy explanation delivers text before completion and returns saved highli
     report = resolve;
   });
   const action = { type: "explain", data: { action: "explain", field: "translation", start: "5", end: "7", quote: "重复", save: "1" } } as const;
-  const pending = performAction(code, action, undefined, undefined, undefined, text => {
-    chunks.push(text);
-    report();
+  const pending = submitReaderAction(code, action, {
+    onText: text => {
+      chunks.push(text);
+      report();
+    },
   });
   await first;
   assert.deepEqual(chunks, ["说明"]);
@@ -1516,7 +1521,7 @@ test("proxy explanation delivers text before completion and returns saved highli
   assert.equal((sql.prepare("SELECT id FROM highlights").get() as { id: string }).id, result.highlights?.[0]?.id);
   assert.ok(!JSON.stringify(result).includes("private"));
   const fallback: string[] = [];
-  const fallbackResult = await performAction(code, { ...action, data: { ...action.data, save: "0" } }, undefined, undefined, undefined, text => fallback.push(text));
+  const fallbackResult = await submitReaderAction(code, { ...action, data: { ...action.data, save: "0" } }, { onText: text => fallback.push(text) });
   assert.deepEqual(fallback, ["最终说明"]);
   assert.equal(fallbackResult.explanation, "最终说明");
   assert.equal(calls, 2);

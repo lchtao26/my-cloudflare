@@ -5,7 +5,10 @@ import { type ReadCategory, type ReaderHighlight, type ReaderList } from "./data
 import { ReaderDialog } from "./dialog.tsx";
 import { ReaderIcon } from "./icons.tsx";
 import { PinForm } from "./pin-dialog.tsx";
-import { articleQuery, listKey, listQuery, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader } from "./queries.ts";
+import { articleQuery, listQuery, readerSearch, readSessionQuery } from "./queries.ts";
+import { listKey, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader } from "./reader-cache.ts";
+import { submitReaderAction } from "./submit-action.ts";
+import { ReaderError } from "./request.ts";
 import { LoadingStatus } from "./loading.tsx";
 import { usePullToRefresh } from "./pull-to-refresh.ts";
 import { localReadingProgress, useReaderScroll } from "./reading.ts";
@@ -35,7 +38,7 @@ export function CategoryList({ category, page }: { category: ReadCategory; page:
     if (result.isError) throw result.error;
   }, [category, queryClient, query.refetch]);
   const { surfaceRef, state, label, error: refreshError, refreshing, refresh } = usePullToRefresh(reload);
-  const { gutter, mainRef } = useReaderScroll(undefined, Boolean(data));
+  const { gutter, mainRef } = useReaderScroll({ enabled: Boolean(data) });
   useLayoutEffect(() => {
     document.documentElement.classList.add("reader-list");
     document.body.classList.add("reader-list");
@@ -91,7 +94,7 @@ export function CategoryList({ category, page }: { category: ReadCategory; page:
   const [pinPrompt, setPinPrompt] = useState<ReaderHighlight | null>(null);
   const [pinError, setPinError] = useState<string | undefined>(undefined);
   const deleteMutation = useMutation({
-    mutationFn: ({ item, pin }: { item: ReaderHighlight; pin?: string }) => performAction(item.code, { type: "delete", data: { action: "delete", id: item.id } }, pin),
+    mutationFn: ({ item, pin }: { item: ReaderHighlight; pin?: string }) => submitReaderAction(item.code, { type: "delete", data: { id: item.id } }, { pin }),
   });
 
   function openDeleteConfirm(item: ReaderHighlight) {
@@ -123,7 +126,7 @@ export function CategoryList({ category, page }: { category: ReadCategory; page:
           await removeHighlightFromListCaches(queryClient, item.id, item.code);
         },
         onError(error) {
-          reconcileArticleOnError(queryClient, item.code, { type: "delete", data: { action: "delete", id: item.id } }, error);
+          reconcileArticleOnError(queryClient, item.code, { type: "delete", data: { id: item.id } }, error);
           if (error instanceof ReaderError && error.requiresPin) {
             setPinPrompt(item);
             setPinError(error.message === "请输入 6 位密码。" ? "" : error.message);

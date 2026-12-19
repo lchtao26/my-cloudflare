@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefCallback } from "react";
 import { readAiProvider } from "./ai-provider.ts";
-import { createExcerptSession, ExplanationDialog, type ExcerptAiAction } from "./explanation-dialog.tsx";
+import { ExplanationDialog } from "./explanation-dialog.tsx";
+import { createExcerptSession, type ExcerptSession, type ExcerptAiAction } from "./excerpt-session.tsx";
 import { StudyDialog } from "./study-dialog.tsx";
 import { requestStudy } from "./study-request.ts";
 import { readerByline, type ReadCategory, type ReaderArticle } from "./data.ts";
@@ -15,7 +16,10 @@ import { RelatedDialog } from "./related-dialog.tsx";
 import { ArticleDock } from "./article-menu.tsx";
 import { copyText } from "./clipboard.ts";
 import { LoadingStatus } from "./loading.tsx";
-import { articleQuery, performAction, ReaderError, readerSearch, readSessionQuery, reconcileArticleOnError, updateArticleCache, type ReaderAction } from "./queries.ts";
+import { articleQuery, readerSearch, readSessionQuery } from "./queries.ts";
+import { submitReaderAction, type ReaderAction } from "./submit-action.ts";
+import { ReaderError } from "./request.ts";
+import { reconcileArticleOnError, applyArticleResult } from "./reader-cache.ts";
 import { modeForHighlight, readMode, rememberMode, type ReadingMode, type ParagraphSource } from "./reading-mode.ts";
 import { useReaderScroll } from "./reading.ts";
 
@@ -76,13 +80,18 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const [chrome, setChrome] = useState<ReadingChrome>({ dockVisible: true, selection: null });
   const [arrival, setArrival] = useState<string>();
   const dismissSelection = useCallback(() => setChrome(clearSelection), []);
-  const { progress, syncError, remoteProgress, syncToRemote, dismissRemote, gutter, mainRef } = useReaderScroll(actions ? item.code : undefined, true, Boolean(hash), signedIn, () => {
-    if (!chrome.dockVisible && !chrome.selection) {
-      setArrival(undefined);
-      return false;
-    }
-    setChrome(escapeChrome);
-    return true;
+  const { progress, syncError, remoteProgress, syncToRemote, dismissRemote, gutter, mainRef } = useReaderScroll({
+    code: actions ? item.code : undefined,
+    hasAnchor: Boolean(hash),
+    authorized: signedIn,
+    onGutterTap() {
+      if (!chrome.dockVisible && !chrome.selection) {
+        setArrival(undefined);
+        return false;
+      }
+      setChrome(escapeChrome);
+      return true;
+    },
   });
   const highlights = actions?.highlights ?? [];
   const unlocatedHighlights = actions?.unlocatedHighlights ?? [];
@@ -94,7 +103,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const scroller = useRef<HTMLElement | null>(null);
   const pendingPosition = useRef<{ index: number; top: number } | null>(null);
   const [pinPrompt, setPinPrompt] = useState<ArticleAction | null>(null);
-  const [excerptSession, setExcerptSession] = useState<ReturnType<typeof createExcerptSession> | null>(null);
+  const [excerptSession, setExcerptSession] = useState<ExcerptSession | null>(null);
   const [failure, setFailure] = useState<{ message: string; retry?: ArticleAction } | null>(null);
   const scrollIntent = useRef(false);
   const [toast, setToast] = useState<{ message: string } | null>(null);
@@ -155,53 +164,11 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
 
   const mutation = useMutation({
     retry: false,
-    mutationFn: ({ action, pin, session }: { action: ArticleAction; pin?: string; session: ReturnType<typeof createExcerptSession> | null }) => {
+    mutationFn: ({ action, pin, session }: { action: ArticleAction; pin?: string; session: ExcerptSession | null }) => {
       if (action.type === "study" && session && !pin) return requestStudy(queryClient, data, session);
-      return performAction(item.code, action, pin, session?.controller.signal, data, session?.onText);
+      return submitReaderAction(item.code, action, { pin, signal: session?.controller.signal, article: data, onText: session?.onText });
     },
-    onSuccess: async (result, { action }) => {
-      if (action.type === "favorite") {
-        await updateArticleCache(queryClient, item.code, "favorites", current => (current.actions ? { ...current, actions: { ...current.actions, favorite: Boolean(result.favorite) } } : current));
-      }
-      if (action.type === "delete") {
-        const deletedId = result.id ?? action.data.id;
-        await updateArticleCache(queryClient, item.code, "highlights", current => {
-          if (!current.actions) return current;
-          return {
-            ...current,
-            actions: {
-              ...current.actions,
-              highlights: current.actions.highlights.filter(mark => mark.id !== deletedId),
-              unlocatedHighlights: current.actions.unlocatedHighlights.filter(mark => mark.id !== deletedId),
-            },
-          };
-        });
-      }
-      if (action.type === "relocate" && result.highlight) {
-        const updatedMark = result.highlight;
-        await updateArticleCache(queryClient, item.code, "highlights", current => {
-          if (!current.actions) return current;
-          const updated = current.actions.highlights.filter(mark => mark.id !== updatedMark.id);
-          updated.push(updatedMark);
-          return {
-            ...current,
-            actions: {
-              ...current.actions,
-              highlights: updated,
-              unlocatedHighlights: current.actions.unlocatedHighlights.filter(mark => mark.id !== updatedMark.id),
-            },
-          };
-        });
-      } else if (result.highlights?.length) {
-        const savedIds = new Set(result.highlights.map(mark => mark.id));
-        await updateArticleCache(queryClient, item.code, "highlights", current => {
-          if (!current.actions) return current;
-          const updated = current.actions.highlights.filter(mark => !savedIds.has(mark.id));
-          updated.push(...result.highlights!);
-          return { ...current, actions: { ...current.actions, highlights: updated } };
-        });
-      }
-    },
+    onSuccess: (result, { action }) => applyArticleResult(queryClient, item.code, action, result),
     onError: (error, { action }) => {
       reconcileArticleOnError(queryClient, item.code, action, error);
     },
@@ -257,7 +224,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   }
 
   function deleteHighlight(id: string) {
-    run({ type: "delete", data: { action: "delete", id } });
+    run({ type: "delete", data: { id } });
   }
 
   function highlightAction(type: "copy" | "explain" | "study" | "delete") {
@@ -266,7 +233,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     const { id, field, range } = highlight;
     if (type === "copy") void copySelection(range.quote);
     else if (type === "delete") deleteHighlight(id);
-    else run({ type, quote: range.quote, data: { action: type, provider: readAiProvider(), field, ranges: JSON.stringify([range]), context: "paragraph" } });
+    else run({ type, quote: range.quote, data: { provider: readAiProvider(), field, ranges: JSON.stringify([range]), context: "paragraph" } });
   }
 
   function paragraphAction(action: ParagraphAction) {
@@ -296,7 +263,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       run({
         type,
         quote: text,
-        data: { action: type, provider: readAiProvider(), field, ranges: JSON.stringify(ranges), context: submit.kind === "paragraph" ? "around" : "paragraph", ...(type === "explain" && submit.kind === "ranges" && { save: "1" }) },
+        data: { provider: readAiProvider(), field, ranges: JSON.stringify(ranges), context: submit.kind === "paragraph" ? "around" : "paragraph", ...(type === "explain" && submit.kind === "ranges" && { save: "1" }) },
       });
       return;
     }
@@ -304,7 +271,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     if (type === "relocate") {
       if (!relocating || ranges.length !== 1) return;
       dismissSelection();
-      run({ type, data: { ...target, action: type, id: relocating.id } });
+      run({ type, data: { ...target, id: relocating.id } });
     } else {
       dismissSelection();
       run({ type, data: target });

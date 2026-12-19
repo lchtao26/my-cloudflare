@@ -4,7 +4,9 @@ import { ReaderDialog } from "./dialog.tsx";
 import type { StudyEntry, StudyLesson, StudySentence } from "./study.ts";
 import type { PublicCursorPage } from "./open-api.ts";
 import { publicWordbookPath, wordKey, type SavedWord } from "./wordbook.ts";
-import { performAction, readSessionQuery, readWordbook, ReaderError } from "./queries.ts";
+import { submitReaderAction } from "./submit-action.ts";
+import { readSessionQuery, readWordbook } from "./queries.ts";
+import { ReaderError } from "./request.ts";
 
 const bookKey = ["reader", "wordbook"];
 type Source = { code: string; selection: Record<string, string> };
@@ -38,7 +40,7 @@ export function SaveWordButton({ entry, lang, sentence, index, noticeId }: { ent
       if (!book) throw new Error("选区无效。");
       const { field, ranges } = book.selection;
       const { head, word, reading, headReading, pos, gloss } = entry;
-      await performAction(book.code, { type: "save-word", data: { action: "save-word", field, ranges, sentence: String(index), lang, head, word, reading, headReading: headReading || "", pos, gloss, meaning: sentence.meaning } });
+      await submitReaderAction(book.code, { type: "save-word", data: { field, ranges, sentence: String(index), lang, head, word, reading, headReading: headReading || "", pos, gloss, meaning: sentence.meaning } });
     },
     onSuccess: async () => {
       await client.cancelQueries({ queryKey: [...bookKey, "matches"] });
@@ -113,7 +115,7 @@ export function WordbookDialog({ dismiss }: { dismiss: () => void }) {
   const words = list.data?.pages.flatMap(page => page.items) || [];
   const remove = useMutation({
     retry: false,
-    mutationFn: (item: SavedWord) => performAction(item.code, { type: "delete-word", data: { action: "delete-word", id: item.id } }),
+    mutationFn: (item: SavedWord) => submitReaderAction(item.code, { type: "delete-word", data: { id: item.id } }),
     onSuccess: async () => {
       setDeleting("");
       await client.invalidateQueries({ queryKey: bookKey });

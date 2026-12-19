@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DirectError, runDirectAi, type ReaderDirectConfig } from "../src/reader/ai.ts";
 import { readAiProvider, rememberAiProvider } from "../src/reader/ai-provider.ts";
-import { performAction, reconcileArticleOnError, articleQuery, ReaderError } from "../src/reader/queries.ts";
+import { submitReaderAction } from "../src/reader/submit-action.ts";
+import { reconcileArticleOnError } from "../src/reader/reader-cache.ts";
+import { articleQuery } from "../src/reader/queries.ts";
+import { ReaderError } from "../src/reader/request.ts";
 import type { ReaderArticle, ReaderParagraph } from "../src/reader/data.ts";
 import { canonicalText } from "../src/reader/highlight-anchor.ts";
 import { parseStudyDetail } from "../src/reader/study-detail.ts";
@@ -177,7 +180,7 @@ test("direct selection limits reject invalid input before a paid request", async
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test("performAction opts in per operation and returns no direct credential", async t => {
+test("submitReaderAction opts in per operation and returns no direct credential", async t => {
   const paths: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     paths.push(String(input));
@@ -186,7 +189,7 @@ test("performAction opts in per operation and returns no direct credential", asy
     assert.equal((init.body as URLSearchParams).get("direct"), "1");
     return Response.json({ direct: config });
   });
-  const result = await performAction("abcdef", { type: "explain", data: { ...data, provider: "openai" } }, undefined, undefined, article);
+  const result = await submitReaderAction("abcdef", { type: "explain", data: { ...data, provider: "openai" } }, { article });
   assert.equal(result.explanation, "解释");
   assert.ok(!JSON.stringify(result).includes("official-key"));
   assert.equal(paths.length, 3);
@@ -217,10 +220,10 @@ test("OpenAI verifies the PIN and then contacts the selected endpoint once", asy
     return Response.json({ direct: config });
   });
   const explain = { type: "explain", data: { ...data, provider: "openai" } } as const;
-  await assert.rejects(performAction("abcdef", explain, undefined, undefined, article), (error: unknown) => error instanceof ReaderError && error.requiresPin);
+  await assert.rejects(submitReaderAction("abcdef", explain, { article }), (error: unknown) => error instanceof ReaderError && error.requiresPin);
   assert.equal(paid, 0);
   const texts: string[] = [];
-  const result = await performAction("abcdef", explain, "012345", undefined, article, text => texts.push(text));
+  const result = await submitReaderAction("abcdef", explain, { pin: "012345", article, onText: text => texts.push(text) });
   assert.equal(result.explanation, "解释");
   assert.deepEqual(texts, ["解释"]);
   assert.equal(paid, 1);
@@ -238,10 +241,7 @@ test("missing or invalid OpenAI credentials end the action before any provider c
   for (const type of ["explain", "study"] as const) {
     for (const invalid of [undefined, { kind: "ai302", apiKey: "other-private-key" }, { kind: "openai", apiKey: " " }, { kind: "openai", apiKey: 42 }]) {
       direct = invalid;
-      await assert.rejects(
-        performAction("abcdef", { type, data: { ...data, provider: "openai" } }, undefined, undefined, article, () => assert.fail("unexpected text")),
-        error => error instanceof DirectError && error.status === 503 && !String(error).includes("private-key"),
-      );
+      await assert.rejects(submitReaderAction("abcdef", { type, data: { ...data, provider: "openai" } }, { article, onText: () => assert.fail("unexpected text") }), error => error instanceof DirectError && error.status === 503 && !String(error).includes("private-key"));
     }
   }
   assert.equal(fetch.mock.callCount(), 16);
@@ -256,7 +256,7 @@ test("canceling an OpenAI action during the credential request never sends the p
     return Response.json({ direct: config });
   });
   const action = { type: "study", data: { ...data, provider: "openai" } } as const;
-  await assert.rejects(performAction("abcdef", action, undefined, controller.signal, article), { name: "AbortError" });
+  await assert.rejects(submitReaderAction("abcdef", action, { signal: controller.signal, article }), { name: "AbortError" });
   assert.equal(fetch.mock.callCount(), 2);
 });
 
@@ -269,7 +269,7 @@ test("provider 401 never opens the PIN flow and saved errors remain reconcilable
   const key = articleQuery("abcdef", false, "all", 1).queryKey;
   client.setQueryData(key, article);
   const action = { type: "explain", data: { ...data, save: "1", provider: "openai" } } as const;
-  await assert.rejects(performAction("abcdef", action, undefined, undefined, article), error => {
+  await assert.rejects(submitReaderAction("abcdef", action, { article }), error => {
     if (!(error instanceof DirectError) || error.status !== 401) return false;
     reconcileArticleOnError(client, "abcdef", action, error);
     return true;
@@ -325,7 +325,7 @@ test("study streams the selected original text past the explanation deadline and
     received = resolve;
   });
   const request = { type: "study", data: { field: "original", start: "0", end: "4", quote: "Rain", provider: "openai" } } as const;
-  const pending = performAction("abcdef", request, undefined, undefined, original, received);
+  const pending = submitReaderAction("abcdef", request, { article: original, onText: received });
   assert.equal(await first, header);
   t.mock.timers.tick(60_001);
   assert.equal(signal?.aborted, false);
@@ -377,7 +377,7 @@ test("direct study detail posts only the chosen sentence and focus and returns v
     assert.doesNotMatch(body.input, /First sentence|译文标题/);
     return output(responseText);
   });
-  assert.deepEqual(await performAction("abcdef", request, undefined, undefined, article), { explanation: detail });
+  assert.deepEqual(await submitReaderAction("abcdef", request, { article }), { explanation: detail });
   assert.equal(fetch.mock.callCount(), 3);
 
   for (const changes of [{ focus: "First" }, { focus: "" }, { focus: " Second" }, { sentence: "" }, { sentence: "2" }, { sentence: "-1" }, { sentence: "01" }]) {
@@ -422,9 +422,9 @@ test("a blocked OpenAI request makes no 302 call until the reader switches provi
     return Response.json({ explanation: "代理解释", direct: config });
   });
   const action = { type: "explain", data: { ...data, provider: "openai" } } as const;
-  await assert.rejects(performAction("abcdef", action, undefined, undefined, article), /无法连接 OpenAI/);
+  await assert.rejects(submitReaderAction("abcdef", action, { article }), /无法连接 OpenAI/);
   assert.deepEqual(providers, ["openai"]);
-  const result = await performAction("abcdef", { ...action, data: { ...data, provider: "ai302", direct: "1" } }, undefined, undefined, article);
+  const result = await submitReaderAction("abcdef", { ...action, data: { ...data, provider: "ai302", direct: "1" } }, { article });
   assert.deepEqual(result, { explanation: "代理解释" });
   assert.deepEqual(providers, ["openai", "ai302"]);
 });
