@@ -22,27 +22,6 @@ function ReadingList() {
   const { tab, page = 1 } = Route.useSearch();
   const category = readCategory(tab);
   const entryKey = useLocation({ select: location => location.state.__TSR_key });
-  return (
-    <>
-      <ReadBar key={entryKey} entryKey={entryKey} category={category} page={page} />
-      <CategoryList key={category} category={category} page={page} />
-    </>
-  );
-}
-
-function ReadBar({ category, page, entryKey }: { entryKey: string | undefined; category: ReadCategory; page: number }) {
-  const [searchOpen, setSearchOpen] = useState(() => hasReaderSearchRestoration(entryKey));
-  const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (event.key !== "/" || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]")) return;
-      if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest("input,textarea,select"))) return;
-      event.preventDefault();
-      trigger.current?.click();
-    }
-    document.addEventListener("keydown", shortcut);
-    return () => document.removeEventListener("keydown", shortcut);
-  }, []);
   const next = useLocation({ select: location => location.publicHref });
   const { data: session } = useQuery(readSessionQuery());
 
@@ -76,11 +55,33 @@ function ReadBar({ category, page, entryKey }: { entryKey: string | undefined; c
               {item.label}
             </Link>
           ))}
+          <span className="category-lens" aria-hidden="true" />
         </nav>
-        <button type="button" ref={trigger} className="search-trigger" aria-label="搜索文章" aria-keyshortcuts="/" title="搜索 (/)" aria-haspopup="dialog" onClick={() => setSearchOpen(true)}>
-          <SearchIcon />
-        </button>
+        <ListSearch key={entryKey} entryKey={entryKey} category={category} page={page} />
       </div>
+      <CategoryList key={category} category={category} page={page} />
+    </>
+  );
+}
+
+function ListSearch({ category, page, entryKey }: { entryKey: string | undefined; category: ReadCategory; page: number }) {
+  const [searchOpen, setSearchOpen] = useState(() => hasReaderSearchRestoration(entryKey));
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.key !== "/" || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]")) return;
+      if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest("input,textarea,select"))) return;
+      event.preventDefault();
+      trigger.current?.click();
+    }
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  }, []);
+  return (
+    <>
+      <button type="button" ref={trigger} className="search-trigger" aria-label="搜索文章" aria-keyshortcuts="/" title="搜索 (/)" aria-haspopup="dialog" onClick={() => setSearchOpen(true)}>
+        <SearchIcon />
+      </button>
       {searchOpen && (
         <ReaderSearchDialog
           entryKey={entryKey}

@@ -337,6 +337,7 @@ html:not([data-reader-pointer]) .search-bar button:focus::after {
   font: 500 12px/1.25 var(--ui);
   white-space: nowrap;
 }
+.category-lens { display: none; }
 .categories svg { flex: none; margin-bottom: 3px; }
 @media (min-width: 720px) {
   .categories a { flex-direction: row; font-size: 15px; }
@@ -784,6 +785,48 @@ html:not(.kindle-scribe) #share-dialog .article-sheet-scroll {
 
   `
 @media (prefers-reduced-motion:no-preference) {
+  html:not(.kindle-scribe) .categories { isolation: isolate; }
+  html:not(.kindle-scribe) .categories a {
+    z-index: 1;
+    color: #fff;
+    mix-blend-mode: difference;
+    background: transparent;
+    -webkit-tap-highlight-color: transparent;
+  }
+  html:not(.kindle-scribe) .categories a:not([aria-current]):hover { background: transparent; opacity: .74; }
+  html:not(.kindle-scribe) .category-lens {
+    display: block;
+    position: absolute;
+    grid-column: 1 / 2;
+    grid-row: 1 / 2;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    transition: transform 380ms cubic-bezier(.23,.8,.28,1.08)!important;
+  }
+  html:not(.kindle-scribe) .category-lens::before {
+    content: "";
+    display: block;
+    height: 100%;
+    border-radius: 28px;
+    background: linear-gradient(115deg, transparent 28%, rgba(255,255,255,.19) 47%, transparent 65%) var(--ink) var(--shine, 0%) 50% / 200% 100%;
+    box-shadow: inset 0 1px 2px rgba(255,255,255,.5), inset 0 -1px 2px rgba(0,0,0,.16), 0 2px 6px rgba(0,0,0,.13);
+    transition: transform 300ms ease-out, background-position 420ms ease!important;
+  }
+  html:not(.kindle-scribe) .categories:active .category-lens::before {
+    transform: scale(1.05);
+    transition-duration: 80ms!important;
+  }
+  .categories a:nth-child(2)[aria-current=page] ~ .category-lens {
+    transform: translateX(calc(100% + .2rem));
+    --shine: 50%;
+  }
+  .categories a:nth-child(3)[aria-current=page] ~ .category-lens {
+    transform: translateX(calc(200% + .4rem));
+    --shine: 100%;
+  }
   html:not(.kindle-scribe) .article-dock,
   html:not(.kindle-scribe) .article-sheet[open] {
     animation: reader-rise 150ms ease-out!important;

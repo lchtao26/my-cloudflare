@@ -324,6 +324,49 @@ test("Reader editions keep their own home and login paths without a switch in se
   assert.equal(await page.locator("html.kindle-scribe").count(), 0);
 });
 
+test("category selection slides with navigation and stays instant on e-readers or with reduced motion", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article, true);
+  await page.setViewportSize({ width: 393, height: 844 });
+  const tabs = page.getByRole("navigation", { name: "阅读分类" });
+  const current = tabs.locator('[aria-current="page"]');
+  const lens = tabs.locator(".category-lens");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("https://reader.test/reader");
+  const [start] = await edges(current);
+  assert.deepEqual(await edges(lens), await edges(current));
+  await lens.evaluate(node => {
+    function pauseSlide(event: Event) {
+      if (!(event instanceof TransitionEvent) || event.pseudoElement || event.propertyName !== "transform") return;
+      node.removeEventListener("transitionrun", pauseSlide);
+      for (const motion of node.getAnimations()) {
+        motion.pause();
+        motion.currentTime = 60;
+      }
+    }
+    node.addEventListener("transitionrun", pauseSlide);
+  });
+  await tabs.getByRole("link", { name: "收藏" }).tap();
+  await page.waitForURL("https://reader.test/reader?tab=likes");
+  await page.waitForFunction(() => document.getAnimations().some(animation => animation.playState === "paused"));
+  const [middle] = await edges(lens);
+  assert.ok(start! < middle! && middle! < (await edges(current))[0]!);
+  await tabs.getByRole("link", { name: "书刊" }).tap();
+  await page.waitForURL("https://reader.test/reader?tab=reading");
+  await lens.evaluate(node => node.getAnimations().forEach(animation => animation.finish()));
+  const target = await edges(current);
+  (await edges(lens)).forEach((edge, i) => assert.ok(Math.abs(edge - target[i]!) < 1));
+
+  for (const path of ["e-reader", "reader"]) {
+    await page.emulateMedia({ reducedMotion: path === "reader" ? "reduce" : "no-preference" });
+    await page.goto("https://reader.test/" + path);
+    await tabs.getByRole("link", { name: "书刊" }).tap();
+    await page.waitForURL("https://reader.test/" + path + "?tab=reading");
+    assert.equal(await lens.isVisible(), false);
+    assert.equal(await current.innerText(), "书刊");
+    assert.equal(await tabs.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+  }
+});
+
 test("article loading pulses until the response arrives and respects reduced motion", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const page = await openReader(t, article);
   let release!: () => void;
