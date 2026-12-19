@@ -4,8 +4,6 @@ import { sentryOptions } from "./sentry.server.ts";
 import { DurableObject } from "cloudflare:workers";
 import start from "@tanstack/react-start/server-entry";
 import worker from "./index.ts";
-import { protectRead, readLogin, readLogout, readSession } from "./reader/auth.ts";
-import { readProgress } from "./reader/progress.ts";
 
 // One shared PIN needs one global counter: per-IP limits can be bypassed with multiple IPs.
 class FavoriteLoginLimitBase extends DurableObject<Env> {
@@ -39,15 +37,13 @@ function noStore(response: Response): Response {
 export default Sentry.withSentry(sentryOptions, {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname === "/auth") return readLogin(request, env);
-    if (url.pathname === "/logout" || url.pathname === "/logout/") return readLogout(request);
-    if (url.pathname === "/api/session") return readSession(request, env);
-    const progressMatch = url.pathname.match(/^\/api\/progress\/([A-Za-z0-9]{6})$/);
-    const blocked = await protectRead(request, env);
-    if (blocked) return blocked;
-    if (progressMatch) return readProgress(request, env.HIGHLIGHTS_DB, progressMatch[1]!);
     const isPrivatePage = /^\/(?:reader|settings|r\/[A-Za-z0-9]{6})\/?$/.test(url.pathname);
     if (!isPrivatePage && !/^\/s\/[A-Za-z0-9]{6}\/?$/.test(url.pathname)) {
+      if (import.meta.env.DEV && url.pathname.startsWith("/api/public/") && request.headers.get("X-Forwarded-Host") === url.host) {
+        const headers = new Headers(request.headers);
+        headers.delete("X-Forwarded-Host");
+        return worker.fetch(new Request(request, { headers }), env, ctx);
+      }
       return worker.fetch(request, env, ctx);
     }
     if (request.method !== "GET" && request.method !== "HEAD") {

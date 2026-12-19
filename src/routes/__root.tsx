@@ -2,9 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { createIsomorphicFn } from "@tanstack/react-start";
 import { getRequestHeader } from "@tanstack/react-start/server";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { isKindleBrowser } from "../reader/kindle.ts";
 import { KINDLE_BOOT_SCRIPT } from "../reader/kindle-boot.ts";
+import { publicWordbookPath } from "../reader/wordbook.ts";
 import { EINK_STYLE } from "../reader/style.ts";
 
 const readUserAgent = createIsomorphicFn()
@@ -22,6 +23,7 @@ export const Route = createRootRoute({
       { title: "Reader" },
     ],
     links: [
+      { rel: "alternate", type: "application/json", title: "公开单词本", href: publicWordbookPath },
       { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon.png" },
       { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
       { rel: "manifest", href: "/manifest.webmanifest" },
@@ -30,26 +32,41 @@ export const Route = createRootRoute({
   component: ReaderApp,
   shellComponent: ReaderDocument,
   errorComponent: ({ reset }) => (
-    <main>
+    <main className="reader-error">
       <p role="alert">页面出错了，请重试。</p>
-      <p>
-        <button type="button" className="other-link" onClick={reset}>
-          重试
-        </button>
-      </p>
-      <p>
-        <a href="/reader">返回列表</a>
-      </p>
+      <button type="button" className="btn" onClick={reset}>
+        重试
+      </button>
+      <a className="btn" href="/reader">
+        返回列表
+      </a>
     </main>
   ),
   notFoundComponent: () => (
-    <main>
+    <main className="reader-error">
       <p>未找到页面。</p>
+      <a className="btn" href="/reader">
+        返回列表
+      </a>
     </main>
   ),
 });
 
 function ReaderApp() {
+  // Silk 80 lacks :focus-visible. Track input before dialogs move or restore focus.
+  useEffect(() => {
+    const root = document.documentElement;
+    const pointer = () => root.setAttribute("data-reader-pointer", "");
+    const keyboard = () => root.removeAttribute("data-reader-pointer");
+    document.addEventListener("pointerdown", pointer, true);
+    document.addEventListener("keydown", keyboard, true);
+    return () => {
+      document.removeEventListener("pointerdown", pointer, true);
+      document.removeEventListener("keydown", keyboard, true);
+      keyboard();
+    };
+  }, []);
+
   const [client] = useState(
     () =>
       new QueryClient({

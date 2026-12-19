@@ -1,36 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ReaderAiProvider } from "./ai-provider.ts";
-import { copyText } from "./clipboard.ts";
 import { ReaderDialog } from "./dialog.tsx";
-import type { explanationMarkdown, MarkdownNode } from "./explanation-markdown.ts";
-import type { ReaderAiAction } from "./explanation-stream.ts";
-import { SparkIcon } from "./icons.tsx";
+import type { explanationMarkdown } from "./explanation-markdown.ts";
+import { ReaderIcon } from "./icons.tsx";
 import { renderMarkdown } from "./markdown-elements.ts";
-import type { ReaderAction } from "./queries.ts";
 
-export type ExcerptAiAction = ReaderAction & { type: ReaderAiAction; quote: string; data: { provider: ReaderAiProvider } };
-
-export function createExcerptSession(action: ExcerptAiAction) {
-  let text = "";
-  let display: ((text: string) => void) | undefined;
-  const controller = new AbortController();
-  return {
-    action,
-    controller,
-    onText(next: string) {
-      if (controller.signal.aborted) return;
-      text = next;
-      display?.(text);
-    },
-    subscribe(update: (text: string) => void) {
-      display = update;
-      update(text);
-      return () => {
-        display = undefined;
-      };
-    },
-  };
-}
+import { AiFailure, type ExcerptDialogProps } from "./excerpt-session.tsx";
 
 function Excerpt({ quote, lang }: { quote: string; lang?: string }) {
   const ref = useRef<HTMLParagraphElement>(null);
@@ -64,33 +38,7 @@ function Excerpt({ quote, lang }: { quote: string; lang?: string }) {
   );
 }
 
-export type ExcerptDialogProps = {
-  session: ReturnType<typeof createExcerptSession>;
-  lang?: string;
-  result?: { markdown?: MarkdownNode[]; explanation?: string };
-  pending: boolean;
-  error?: string;
-  unavailable: boolean;
-  alternative?: ReaderAiProvider;
-  retry: (provider?: ReaderAiProvider) => void;
-  dismiss: () => void;
-};
-
-export function AiFailure({ error, alternative, retry }: Pick<ExcerptDialogProps, "error" | "alternative" | "retry">) {
-  if (!error) return null;
-  return (
-    <div className="ai-failure">
-      <p role="alert">{error}</p>
-      {alternative && (
-        <button type="button" onClick={() => retry(alternative)}>
-          本次用 {alternative === "openai" ? "OpenAI" : "302.AI"} 重试
-        </button>
-      )}
-    </div>
-  );
-}
-
-export function ExplanationDialog({ session, lang, result, pending, error, unavailable, alternative, retry, dismiss }: ExcerptDialogProps) {
+export function ExplanationDialog({ session, lang, result, pending, error, unavailable, retry, dismiss }: ExcerptDialogProps) {
   const [partial, setPartial] = useState("");
   const [parse, setParse] = useState<typeof explanationMarkdown>();
   const page = useRef<HTMLDivElement>(null);
@@ -110,25 +58,21 @@ export function ExplanationDialog({ session, lang, result, pending, error, unava
         <div className="explanation-page reader-column">
           <Excerpt quote={session.action.quote} lang={lang} />
           <div className="explanation-heading">
-            <SparkIcon />
+            <ReaderIcon name="explain" size={18} />
             解释
             <span role="status">{pending ? (partial ? "生成中…" : "正在生成…") : ""}</span>
           </div>
           <div id="explanation-text" aria-busy={pending}>
             {nodes ? renderMarkdown(nodes) : text}
           </div>
-          <AiFailure error={error} alternative={alternative} retry={retry} />
+          <AiFailure error={error} unavailable={unavailable} quote={session.action.quote} />
         </div>
       </div>
       <div className="explanation-controls">
-        {unavailable ? (
-          <CopyExcerpt quote={session.action.quote} />
-        ) : (
-          error && (
-            <button type="button" onClick={() => retry()}>
-              重试
-            </button>
-          )
+        {error && (
+          <button type="button" onClick={retry}>
+            重试
+          </button>
         )}
         <button className="zen-exit" type="button" aria-label="关闭解释" onClick={event => event.currentTarget.closest("dialog")?.close()}>
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
@@ -137,14 +81,5 @@ export function ExplanationDialog({ session, lang, result, pending, error, unava
         </button>
       </div>
     </ReaderDialog>
-  );
-}
-
-function CopyExcerpt({ quote }: { quote: string }) {
-  const [label, setLabel] = useState("复制摘录");
-  return (
-    <button type="button" aria-live="polite" onClick={async () => setLabel((await copyText(quote)) ? "已复制" : "复制失败，请重试")}>
-      {label}
-    </button>
   );
 }

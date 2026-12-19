@@ -10,6 +10,7 @@ function PinFields({ pending, error, submit, cancel }: { pending: boolean; error
   return (
     <>
       <form
+        className="pin-form"
         onSubmit={event => {
           event.preventDefault();
           if (!pending && /^[0-9]{6}$/.test(pin)) submit(pin);
@@ -29,6 +30,8 @@ function PinFields({ pending, error, submit, cancel }: { pending: boolean; error
             maxLength={6}
             value={pin}
             disabled={pending}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "favorite-error" : undefined}
             onChange={event => {
               const value = event.currentTarget.value.replace(/\D/g, "");
               setPin(value);
@@ -41,10 +44,14 @@ function PinFields({ pending, error, submit, cancel }: { pending: boolean; error
             ))}
           </div>
         </div>
-        <p id="favorite-error" role="alert">
+        <p id="favorite-error" className="pin-message" role="alert">
           {error}
         </p>
-        {pending && <p role="status">正在验证…</p>}
+        {pending && (
+          <p className="pin-message" role="status">
+            正在验证…
+          </p>
+        )}
       </form>
       <button type="button" className="favorite-close" onClick={cancel}>
         取消

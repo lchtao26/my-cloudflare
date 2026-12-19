@@ -11,7 +11,7 @@ const HAS_OWN = POLYFILL_MODULES[2];
 const AGGREGATE_ERROR = POLYFILL_MODULES[3];
 const SEARCH_PARAMS_SIZE = POLYFILL_MODULES[4];
 
-export const SERVER_SOURCE_FILES = new Set(["src/index.ts", "src/worker.ts", "src/start.ts", "src/sentry.server.ts"]);
+const SERVER_SOURCE_FILES = new Set(["src/index.ts", "src/worker.ts", "src/start.ts", "src/sentry.server.ts"]);
 
 const POLYFILL_FILE = "src/client-polyfills.ts";
 
@@ -41,7 +41,10 @@ export function findRuntimeViolations(files: Map<string, string>): RuntimeViolat
   const live = reachableFiles(files);
   const violations: RuntimeViolation[] = [];
   for (const [file, names] of live) {
-    if (SERVER_SOURCE_FILES.has(file)) continue;
+    if (SERVER_SOURCE_FILES.has(file) || file.startsWith("src/server/")) {
+      violations.push({ file, line: 1, api: "server module reachable from client" });
+      continue;
+    }
     const source = files.get(file);
     if (source === undefined) continue;
     if (names !== "*" && pureStringExports(source, names)) continue;
@@ -84,7 +87,7 @@ function reachableFiles(files: Map<string, string>): Map<string, Live> {
   const live = new Map<string, Live>();
   const queue: string[] = [];
   const mark = (file: string, names: Live) => {
-    if (SERVER_SOURCE_FILES.has(file) || !files.has(file)) return;
+    if (!files.has(file)) return;
     const current = live.get(file);
     if (current === "*") return;
     if (names === "*") {
@@ -134,6 +137,8 @@ function runtimeImports(source: string, fromFile: string, files: Map<string, str
     if (clause.startsWith("type ") || clause.startsWith("type\n")) continue;
     add(match[3], importNames(clause));
   }
+  for (const match of source.matchAll(/\bimport\s*\(\s*(['"])([^'"]+)\1\s*\)/g)) add(match[2], "*");
+  for (const match of source.matchAll(/(?:^|\n)[ \t]*export\s+(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s+from\s+(['"])([^'"]+)\1/g)) add(match[2], "*");
   return edges;
 }
 

@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
+import { ReaderIcon } from "./icons.tsx";
 import { copyText } from "./clipboard.ts";
 import type { ReaderArticle } from "./data.ts";
-import { ArticlePanelClose, ReaderDialog } from "./dialog.tsx";
+import { ArticleSheet, ReaderDialog } from "./dialog.tsx";
 import type { ReadingMode } from "./reading-mode.ts";
 
 type ArticleDockProps = {
@@ -22,8 +23,8 @@ const readingModes: { mode: ReadingMode; label: string }[] = [
   { mode: "bilingual", label: "双语对照" },
 ];
 
-function ShareDialog({ item, dismiss }: { item: ReaderArticle["item"]; dismiss: () => void }) {
-  const url = new URL(`/s/${item.code}`, location.origin);
+function ShareDialog({ code, dismiss }: { code: string; dismiss: () => void }) {
+  const url = new URL(`/s/${code}`, location.origin);
   const urlRef = useRef<HTMLDivElement>(null);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "manual">("idle");
 
@@ -32,110 +33,92 @@ function ShareDialog({ item, dismiss }: { item: ReaderArticle["item"]; dismiss: 
   }
 
   return (
-    <ReaderDialog id="share-dialog" className="article-sheet" label="分享文章" dismiss={dismiss}>
-      <header className="article-sheet-header share-dialog-header">
-        <h2>分享文章</h2>
-        <ArticlePanelClose />
-      </header>
-      <h3 lang={item.titleLang}>{item.title}</h3>
-      {item.author && <p className="share-dialog-author">{item.author}</p>}
-      <div ref={urlRef} className="share-dialog-url" role="group" aria-label="分享链接" tabIndex={0}>
-        {url.origin}
-        <wbr />
-        <span>{url.pathname}</span>
+    <ArticleSheet id="share-dialog" label="分享文章" dismiss={dismiss}>
+      <div className="article-sheet-scroll">
+        <div className="share-link-row">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+          </svg>
+          <div ref={urlRef} className="share-dialog-url" role="group" aria-label="分享链接" tabIndex={0}>
+            {url.origin}
+            <wbr />
+            <span>{url.pathname}</span>
+          </div>
+        </div>
+        <p className="share-dialog-status" role="status">
+          {copyStatus === "manual" ? "请手动复制链接" : ""}
+        </p>
       </div>
-      <button className="share-dialog-copy" type="button" onClick={() => void copyLink()}>
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="8" y="8" width="13" height="13" rx="2" />
-          <path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2" />
-        </svg>
-        <span aria-live="polite">{copyStatus === "copied" ? "已复制" : "复制链接"}</span>
-      </button>
-      <p className="share-dialog-status" role="status">
-        {copyStatus === "manual" ? "请手动复制链接" : ""}
-      </p>
-    </ReaderDialog>
+      <footer className="article-sheet-actions">
+        <button className="article-panel-close" type="button" onClick={event => event.currentTarget.closest("dialog")?.close()}>
+          关闭
+        </button>
+        <button className="share-dialog-copy" type="button" onClick={() => void copyLink()}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="8" y="8" width="13" height="13" rx="2" />
+            <path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2" />
+          </svg>
+          <span aria-live="polite">{copyStatus === "copied" ? "已复制" : "复制链接"}</span>
+        </button>
+      </footer>
+    </ArticleSheet>
   );
 }
 
 export function ArticleDock({ favorite, pending, hasOriginal, item, mode, back, related, chooseMode, toggleFavorite }: ArticleDockProps) {
   const [panel, setPanel] = useState<"mode" | "share" | null>(null);
+  const modeLabel = readingModes.find(option => option.mode === mode)?.label;
   const favoriteLabel = favorite ? "取消收藏" : "收藏";
 
   return (
     <>
       <nav className="article-dock" aria-label="文章导航">
         <button className="article-dock-back" type="button" aria-label="返回" title="返回" onClick={back}>
-          <svg width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M19 12H6" />
-            <path d="M11.5 6.5L6 12l5.5 5.5" />
-          </svg>
+          <ReaderIcon name="back" />
         </button>
         <button className="article-dock-related" type="button" aria-label="相关文章" aria-haspopup="dialog" title="相关文章" onClick={related}>
-          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="5.5" cy="7" r="1" fill="currentColor" stroke="none" />
-            <path d="M9.5 7h9.5" />
-            <circle cx="5.5" cy="12" r="1" fill="currentColor" stroke="none" />
-            <path d="M9.5 12h9.5" />
-            <circle cx="5.5" cy="17" r="1" fill="currentColor" stroke="none" />
-            <path d="M9.5 17h6.5" />
-          </svg>
+          <ReaderIcon name="related" />
         </button>
         {hasOriginal && (
-          <button className="article-dock-original" type="button" aria-label="阅读模式" title="阅读模式" aria-haspopup="dialog" aria-expanded={panel === "mode"} aria-controls="reading-mode-dialog" aria-pressed={mode !== "translation"} onClick={() => setPanel("mode")}>
-            <span>
-              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M4 6.5h9" />
-                <path d="M8.5 4.5v2" />
-                <path d="M11.2 6.5c-.7 3.2-2.7 5.7-6.2 7.2" />
-                <path d="M6.4 9.2c1 1.8 2.6 3.3 4.6 4.3" />
-                <path d="M13.8 19.5l3.2-8.5 3.2 8.5" />
-                <path d="M14.9 16.8h4.2" />
-              </svg>
-            </span>
+          <button type="button" aria-label="阅读模式" title={`阅读模式 · ${modeLabel}`} aria-haspopup="dialog" aria-expanded={panel === "mode"} aria-controls="reading-mode-dialog" onClick={() => setPanel("mode")}>
+            <ReaderIcon name="languages" />
           </button>
         )}
-        <button className="article-dock-favorite" type="button" aria-label={favoriteLabel} title={favoriteLabel} aria-pressed={favorite} disabled={pending} onClick={toggleFavorite}>
-          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M6.5 4.5h11a1 1 0 0 1 1 1v14.5l-6.5-4.3-6.5 4.3V5.5a1 1 0 0 1 1-1z" />
-          </svg>
+        <button className="article-dock-favorite" type="button" aria-label={favoriteLabel} title={favoriteLabel} aria-pressed={favorite} aria-busy={pending} disabled={pending} onClick={toggleFavorite}>
+          <ReaderIcon name="favorites" />
         </button>
         <button type="button" aria-label="分享" title="分享" aria-haspopup="dialog" aria-expanded={panel === "share"} aria-controls="share-dialog" onClick={() => setPanel("share")}>
-          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 14.5V4.5" />
-            <path d="M8.5 8L12 4.5 15.5 8" />
-            <path d="M5.5 12.5v5.5a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-5.5" />
-          </svg>
+          <ReaderIcon name="share" />
         </button>
       </nav>
       {panel === "mode" && (
         <ReaderDialog id="reading-mode-dialog" label="阅读模式" dismiss={() => setPanel(null)}>
-          <header className="reading-mode-header">
+          <header className="article-sheet-header">
             <h2>阅读模式</h2>
-            <ArticlePanelClose />
+            <button type="button" aria-label="关闭" className="reading-mode-close" onClick={event => event.currentTarget.closest("dialog")?.close()}>
+              <ReaderIcon name="close" size={21} />
+            </button>
           </header>
-          <div className="reading-mode-options" role="group" aria-label="正文显示方式">
-            {readingModes.map(option => (
-              <button
-                key={option.mode}
-                type="button"
-                aria-pressed={mode === option.mode}
-                onClick={event => {
-                  event.currentTarget.closest("dialog")?.close();
-                  chooseMode(option.mode);
-                }}
-              >
-                {option.label}
-              </button>
-            ))}
+          <div className="article-sheet-scroll">
+            <div className="reading-mode-options" role="group" aria-label="正文显示方式">
+              {readingModes.map(option => (
+                <button
+                  key={option.mode}
+                  type="button"
+                  aria-pressed={mode === option.mode}
+                  onClick={event => {
+                    event.currentTarget.closest("dialog")?.close();
+                    chooseMode(option.mode);
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <svg className="reading-mode-caret" width="16" height="9" viewBox="0 0 16 9" aria-hidden="true">
-            <path d="M0 0h16L8 8z" />
-            <path d="M.5.5 8 8 15.5.5" />
-          </svg>
         </ReaderDialog>
       )}
-      {panel === "share" && <ShareDialog key={item.code} item={item} dismiss={() => setPanel(null)} />}
+      {panel === "share" && <ShareDialog key={item.code} code={item.code} dismiss={() => setPanel(null)} />}
     </>
   );
 }

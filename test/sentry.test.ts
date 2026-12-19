@@ -3,7 +3,7 @@ import test from "node:test";
 import { withScope, type Event } from "@sentry/core";
 import { ServerRuntimeClient } from "@sentry/core/server";
 import worker from "../src/index.ts";
-import { instapaperFeed } from "../src/reader/instapaper.ts";
+import { instapaperFeed } from "../src/server/instapaper.ts";
 import { sentryDataCollection } from "../src/sentry-options.ts";
 
 test("handled upstream failures reach Sentry while ordinary 4xx responses do not", async t => {

@@ -1,7 +1,11 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { ReaderArticle } from "./data.ts";
+import type { StudyDetail } from "./study-detail.ts";
+import { requestStudyDetail } from "./study-request.ts";
+import { SaveWordButton, WordbookDialog, WordbookProvider } from "./wordbook-dialog.tsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { studyIcon } from "./body-actions.tsx";
-import { copyText } from "./clipboard.ts";
-import { AiFailure, type ExcerptDialogProps } from "./explanation-dialog.tsx";
+import { AiFailure, type ExcerptDialogProps } from "./excerpt-session.tsx";
 import { ReaderDialog } from "./dialog.tsx";
 import { findStudyWord, japaneseMora, parseStudy, type StudyEntry, type StudyLesson, type StudySentence } from "./study.ts";
 
@@ -196,7 +200,12 @@ function Pitch({ accent, reading, id }: { accent: number; reading: string; id: s
   );
 }
 
+type LoadDetail = (sentence: number, word: string) => Promise<StudyDetail>;
+
 type EntryProps = {
+  sentence: StudySentence;
+  sentenceIndex: number;
+  loadDetail: LoadDetail;
   id: string;
   entry: StudyEntry;
   lang: string;
@@ -209,7 +218,8 @@ type EntryProps = {
   pin: (element: HTMLButtonElement, fraction: number) => void;
 };
 
-function Entry({ id, entry, lang, show, open, selected, speech, locate, toggle, pin }: EntryProps) {
+function Entry({ id, entry, sentence, sentenceIndex, loadDetail, lang, show, open, selected, speech, locate, toggle, pin }: EntryProps) {
+  const detail = useMutation({ retry: false, mutationFn: () => loadDetail(sentenceIndex, entry.word) });
   const [pitchOpen, setPitchOpen] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
   const [answerOpen, setAnswerOpen] = useState(false);
@@ -258,17 +268,12 @@ function Entry({ id, entry, lang, show, open, selected, speech, locate, toggle, 
             </div>
           )}
           <p className="study-gloss">{entry.gloss}</p>
-          <div className="study-example">
-            <div className="study-example-row">
-              <div lang={lang}>{exampleText(entry, lang, show)}</div>
-              <Speak id={`example-${id}`} label="例句" text={entry.example} speech={speech} />
-            </div>
-            <div className="study-translation">{entry.translation}</div>
-          </div>
+          {entry.example && <Example entry={entry} lang={lang} show={show} id={id} speech={speech} />}
           <div className="study-entry-tools">
             <button type="button" onClick={event => locate(id, event.detail === 0)}>
               看原文
             </button>
+            <SaveWordButton entry={entry} lang={lang} sentence={sentence} index={sentenceIndex} noticeId={`${domId}-notice`} />
             {pitch !== undefined && (
               <button
                 id={`${domId}-pitch-toggle`}
@@ -290,31 +295,46 @@ function Entry({ id, entry, lang, show, open, selected, speech, locate, toggle, 
               aria-expanded={questionsOpen}
               aria-controls={`${domId}-question`}
               onClick={event => {
-                if (!questionsOpen) pin(event.currentTarget, 0.41);
+                if (!questionsOpen) {
+                  pin(event.currentTarget, 0.41);
+                  if (!entry.example && !detail.data && !detail.isPending) detail.mutate();
+                }
                 setQuestionsOpen(!questionsOpen);
               }}
             >
-              {questionsOpen ? "收起追问" : "深入了解"}
+              {questionsOpen ? "收起" : "深入了解"}
               {arrow}
             </button>
           </div>
           {pitch !== undefined && pitchOpen && <Pitch accent={pitch} reading={entry.reading} id={`${domId}-pitch`} />}
           {questionsOpen && (
             <div id={`${domId}-question`} className="study-question">
-              <button
-                id={`${domId}-answer-toggle`}
-                type="button"
-                aria-expanded={answerOpen}
-                aria-controls={`${domId}-answer`}
-                onClick={event => {
-                  if (!answerOpen) pin(event.currentTarget, 0.55);
-                  setAnswerOpen(!answerOpen);
-                }}
-              >
-                {entry.question}
-                {arrow}
-              </button>
-              {answerOpen && <p id={`${domId}-answer`}>{entry.answer}</p>}
+              {detail.isPending && <p role="status">正在生成例句和问答…</p>}
+              {detail.error && (
+                <>
+                  <p role="alert">{detail.error.message}</p>
+                  <button type="button" onClick={() => detail.mutate()}>
+                    重试
+                  </button>
+                </>
+              )}
+              {detail.data && <Example entry={{ ...entry, ...detail.data }} lang={lang} show={show} id={id} speech={speech} />}
+              {(entry.question || detail.data) && (
+                <button
+                  id={`${domId}-answer-toggle`}
+                  type="button"
+                  aria-expanded={answerOpen}
+                  aria-controls={`${domId}-answer`}
+                  onClick={event => {
+                    if (!answerOpen) pin(event.currentTarget, 0.55);
+                    setAnswerOpen(!answerOpen);
+                  }}
+                >
+                  {detail.data?.question || entry.question}
+                  {arrow}
+                </button>
+              )}
+              {answerOpen && <p id={`${domId}-answer`}>{detail.data?.answer || entry.answer}</p>}
             </div>
           )}
         </div>
@@ -323,10 +343,22 @@ function Entry({ id, entry, lang, show, open, selected, speech, locate, toggle, 
   );
 }
 
+function Example({ entry, lang, show, id, speech }: Pick<EntryProps, "entry" | "lang" | "show" | "id" | "speech">) {
+  return (
+    <div className="study-example">
+      <div className="study-example-row">
+        <div lang={lang}>{exampleText(entry, lang, show)}</div>
+        <Speak id={`example-${id}`} label="例句" text={entry.example} speech={speech} />
+      </div>
+      <div className="study-translation">{entry.translation}</div>
+    </div>
+  );
+}
+
 type ScrollAnchor = { id: string; offset: number };
 type ScrollRequest = ScrollAnchor & { focus?: boolean; source?: boolean };
 
-function StudyContent({ quote, lang, lesson, pending, error, unavailable, alternative, retry }: Omit<ExcerptDialogProps, "session" | "result" | "dismiss"> & { quote: string; lesson?: StudyLesson }) {
+function StudyContent({ quote, lang, lesson, loadDetail, openWordbook, pending, error, unavailable, retry }: Omit<ExcerptDialogProps, "session" | "result" | "dismiss"> & { quote: string; lesson?: StudyLesson; loadDetail: LoadDetail; openWordbook: () => void }) {
   const pane = useRef<HTMLDivElement>(null);
   const dictionary = useRef<HTMLDivElement>(null);
   const dictionaryAnchor = useRef<ScrollAnchor>({ id: "study-dictionary", offset: 0 });
@@ -335,7 +367,6 @@ function StudyContent({ quote, lang, lesson, pending, error, unavailable, altern
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [request, setRequest] = useState<ScrollRequest>();
   const [navigation, setNavigation] = useState({ inDictionary: false, sentence: 0 });
-  const [copy, setCopy] = useState("复制摘录");
   const language = lesson?.lang || lang || "";
   const speech = useSpeech(language);
   const count = lesson?.sentences.length || 0;
@@ -415,8 +446,8 @@ function StudyContent({ quote, lang, lesson, pending, error, unavailable, altern
   const link = { selected, show, lang: language, source: true, jump };
   const currentSentence = !navigation.inDictionary && selected ? Number(selected.split("-")[0]) : navigation.sentence;
   const recovery = error && (
-    <button className="study-retry" type="button" aria-live={unavailable ? "polite" : undefined} onClick={unavailable ? async () => setCopy((await copyText(quote)) ? "已复制" : "复制失败，请重试") : () => retry()}>
-      {unavailable ? copy : "重试"}
+    <button className="study-retry" type="button" onClick={retry}>
+      重试
     </button>
   );
   return (
@@ -431,32 +462,37 @@ function StudyContent({ quote, lang, lesson, pending, error, unavailable, altern
           </blockquote>
           <div className="study-heading">
             {studyIcon}学习
-            <span role="status">{pending ? (lesson ? "生成中…" : "正在生成…") : ""}</span>
-            {lesson && (
-              <div className="study-heading-tools">
-                <Speak id="quote" label="当前选文" text={quote} speech={speech} />
-                {hasReading && (
-                  <button
-                    type="button"
-                    aria-pressed={show}
-                    onClick={() => {
-                      measure();
-                      if (navigation.inDictionary) setRequest({ ...dictionaryAnchor.current });
-                      setShow(!show);
-                    }}
-                  >
-                    {show ? "隐藏" : "显示"}
-                    {readingName}
-                  </button>
-                )}
-              </div>
-            )}
+            <span role="status">{pending ? (lesson ? "选词中…" : "正在翻译…") : ""}</span>
+            <div className="study-heading-tools">
+              <button type="button" aria-haspopup="dialog" onClick={openWordbook}>
+                单词本
+              </button>
+              {lesson && (
+                <>
+                  <Speak id="quote" label="当前选文" text={quote} speech={speech} />
+                  {hasReading && (
+                    <button
+                      type="button"
+                      aria-pressed={show}
+                      onClick={() => {
+                        measure();
+                        if (navigation.inDictionary) setRequest({ ...dictionaryAnchor.current });
+                        setShow(!show);
+                      }}
+                    >
+                      {show ? "隐藏" : "显示"}
+                      {readingName}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
           <div className="study-summary" aria-busy={pending}>
             {lesson?.meaning && <p>{lesson.meaning}</p>}
             {lesson?.note && <p>{lesson.note}</p>}
           </div>
-          <AiFailure error={error} alternative={alternative} retry={retry} />
+          <AiFailure error={error} unavailable={unavailable} quote={quote} />
           {count > 0 && lesson && (
             <div className="study-dictionary" id="study-dictionary" ref={dictionary}>
               {lesson.sentences.map((sentence, index) => (
@@ -475,7 +511,7 @@ function StudyContent({ quote, lang, lesson, pending, error, unavailable, altern
                   )}
                   {sentence.entries.map(entry => {
                     const id = `${index}-${entry.start}`;
-                    return <Entry id={id} entry={entry} lang={language} show={show} open={!entry.brief || expanded.has(id)} selected={selected === id} speech={speech} locate={locate} toggle={toggle} pin={pin} key={id} />;
+                    return <Entry id={id} entry={entry} sentence={sentence} sentenceIndex={index} loadDetail={loadDetail} lang={language} show={show} open={!entry.brief || expanded.has(id)} selected={selected === id} speech={speech} locate={locate} toggle={toggle} pin={pin} key={id + entry.word} />;
                   })}
                 </section>
               ))}
@@ -531,7 +567,12 @@ function StudyContent({ quote, lang, lesson, pending, error, unavailable, altern
   );
 }
 
-export function StudyDialog({ session, result, dismiss, ...props }: ExcerptDialogProps) {
+export function StudyDialog({ session, result, dismiss, article, ...props }: ExcerptDialogProps & { article: ReaderArticle }) {
+  const client = useQueryClient();
+  const [wordbookOpen, setWordbookOpen] = useState(false);
+  function loadDetail(index: number, word: string) {
+    return requestStudyDetail(client, article, session, index, word);
+  }
   const [partial, setPartial] = useState("");
   const quote = session.action.quote;
   useLayoutEffect(() => session.subscribe(text => setPartial(text.slice(0, text.lastIndexOf("\n") + 1))), [session]);
@@ -540,8 +581,13 @@ export function StudyDialog({ session, result, dismiss, ...props }: ExcerptDialo
   const error = props.error || (result && !props.pending && !lesson ? "未能生成学习内容，请重试。" : undefined);
 
   return (
-    <ReaderDialog id="study-dialog" label="学习" dismiss={dismiss} dismissOutside={false}>
-      <StudyContent key={quote} quote={quote} lesson={lesson} {...props} error={error} />
-    </ReaderDialog>
+    <>
+      <ReaderDialog id="study-dialog" label="学习" dismiss={dismiss} dismissOutside={false}>
+        <WordbookProvider code={article.item.code} selection={session.action.data} lesson={props.pending ? undefined : lesson}>
+          <StudyContent key={quote} quote={quote} lesson={lesson} loadDetail={loadDetail} openWordbook={() => setWordbookOpen(true)} {...props} error={error} />
+        </WordbookProvider>
+      </ReaderDialog>
+      {wordbookOpen && <WordbookDialog dismiss={() => setWordbookOpen(false)} />}
+    </>
   );
 }

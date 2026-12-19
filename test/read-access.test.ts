@@ -3,25 +3,38 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { favoriteRequest } from "../src/reader/favorite.ts";
-import { shareCode } from "../src/index.ts";
-import { protectRead, readLogin, readLogout, readSession } from "../src/reader/auth.ts";
-import { readProgress } from "../src/reader/progress.ts";
+import worker from "../src/index.ts";
+import { shareCode } from "../src/server/share-code.ts";
+import { readLogin, readLogout, readSession } from "../src/server/auth.ts";
 import { shouldOfferRemoteSync } from "../src/reader/reading.ts";
 
 const origin = "https://example.com";
 const code = shareCode(42);
 function environment() {
-  let count = 0;
-  return { FAVORITE_PIN: "012345", FAVORITE_SESSION_SECRET: "1234567890abcdef1234567890abcdef", FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => ++count <= 5 }) } };
+  const attempts = new Map<string, number>();
+  return {
+    FAVORITE_PIN: "012345",
+    FAVORITE_SESSION_SECRET: "1234567890abcdef1234567890abcdef",
+    FAVORITE_LOGIN_LIMIT: {
+      getByName(name: string) {
+        return {
+          async attempt() {
+            const count = (attempts.get(name) ?? 0) + 1;
+            attempts.set(name, count);
+            return count <= 5;
+          },
+        };
+      },
+    },
+  };
 }
 
 test("reading access requires the existing session and login rejects forged requests", async () => {
   const env = environment();
   for (const path of ["/reader?tab=weekly", "/settings", `/r/${code}`, "/api/read", "/api/read/search?q=test", `/api/r/${code}`, `/s/${code}`, `/api/s/${code}`]) {
-    assert.equal(await protectRead(new Request(origin + path), env), null);
+    assert.notEqual((await worker.fetch(new Request(origin + path), env)).status, 401, path);
   }
-  const progress = await protectRead(new Request(`${origin}/api/progress/${code}`), env);
+  const progress = await worker.fetch(new Request(`${origin}/api/progress/${code}`), env);
   assert.ok(progress);
   assert.equal(progress.status, 401);
   assert.equal(progress.headers.get("Cache-Control"), "no-store");
@@ -29,6 +42,8 @@ test("reading access requires the existing session and login rejects forged requ
   assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`), env)).json(), { authenticated: false });
   const openaiEnv = { ...env, OPENAI_API_KEY: "test-official-key" };
   assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`), openaiEnv)).json(), { authenticated: false });
+  const both = { ...openaiEnv, AI302_API_KEY: " private-proxy-key " };
+  assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`), both)).json(), { authenticated: false });
   const loginUrl = `${origin}/auth?next=${encodeURIComponent(`/r/${code}?tab=weekly`)}`;
   const login = await readLogin(new Request(loginUrl), env);
   const csrfCookie = login.headers.get("set-cookie")!.split(";")[0]!;
@@ -46,15 +61,14 @@ test("reading access requires the existing session and login rejects forged requ
   assert.equal(success.headers.get("Location"), `/r/${code}?tab=weekly`);
   const session = success.headers.get("set-cookie")!.split(";")[0]!;
   assert.match(session, /^__Host-read-session=/);
-  assert.equal(await protectRead(new Request(`${origin}/api/progress/${code}`, { headers: { Cookie: session } }), env), null);
+  assert.equal((await worker.fetch(new Request(`${origin}/api/progress/${code}`, { headers: { Cookie: session } }), env)).status, 503);
   assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`, { headers: { Cookie: session } }), env)).json(), { authenticated: true });
   const sessionRequest = new Request(`${origin}/api/session`, { headers: { Cookie: session } });
   const configuredSession = await readSession(sessionRequest, openaiEnv);
   assert.equal(configuredSession.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual(await configuredSession.json(), { authenticated: true, openaiAvailable: true });
-  assert.deepEqual(await (await readSession(sessionRequest, { ...openaiEnv, OPENAI_API_KEY: "  " })).json(), { authenticated: true });
-  assert.deepEqual(await (await readSession(sessionRequest, { ...openaiEnv, AI302_API_KEY: " test-official-key " })).json(), { authenticated: true });
-  assert.ok(await protectRead(new Request(`${origin}/api/progress/${code}`, { headers: { Cookie: session } }), { ...env, FAVORITE_PIN: "654321" }));
+  assert.deepEqual(await (await readSession(sessionRequest, both)).json(), { authenticated: true });
+  assert.deepEqual(await configuredSession.json(), { authenticated: true });
+  assert.equal((await worker.fetch(new Request(`${origin}/api/progress/${code}`, { headers: { Cookie: session } }), { ...env, FAVORITE_PIN: "654321" })).status, 401);
   assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`, { headers: { Cookie: session } }), { ...env, FAVORITE_PIN: "654321" })).json(), { authenticated: false });
   assert.equal((await readSession(new Request(`${origin}/api/session`, { method: "POST", headers: { Origin: origin, Cookie: session } }), env)).status, 405);
   const logout = readLogout(new Request(`${origin}/logout`, { headers: { Cookie: session, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none" } }));
@@ -107,13 +121,7 @@ test("refreshes, other tabs and reading actions do not expire an open login form
     assert.notEqual(nonce, firstNonce);
     assert.ok(page.headers.get("Content-Security-Policy")?.includes(`script-src 'nonce-${nonce}'`));
   }
-  const action = await favoriteRequest(
-    new Request(`${origin}/read/favorite/${code}`, { headers: { Cookie: browserCookie, Accept: "application/json" } }),
-    env,
-    code,
-    async () => true,
-    () => "",
-  );
+  const action = await worker.fetch(new Request(`${origin}/read/favorite/${code}`, { headers: { Cookie: browserCookie, Accept: "application/json" } }), env);
   browserCookie = action.headers.get("set-cookie")!.split(";")[0]!;
   assert.equal((await action.json<{ csrf: string }>()).csrf, token);
   const submit = (pin: string, cookie = browserCookie) =>
@@ -133,6 +141,33 @@ test("refreshes, other tabs and reading actions do not expire an open login form
   const success = await submit("012345");
   assert.equal(success.status, 303);
   assert.equal(success.headers.get("Location"), "/settings");
+});
+
+test("login and article actions share a PIN limit without locking out an existing session", async () => {
+  const env = { ...environment(), HIGHLIGHTS_DB: {} as D1Database };
+  const url = `${origin}/auth?next=https://example.org/reader`;
+  const login = await readLogin(new Request(url), env);
+  const cookie = login.headers.get("Set-Cookie")!.split(";")[0]!;
+  const csrf = (await login.text()).match(/name="csrf" value="([a-f0-9]+)"/)![1]!;
+  const post = (path: string, pin: string, session = "") =>
+    new Request(path, {
+      method: "POST",
+      headers: { Origin: origin, Cookie: [cookie, session].filter(Boolean).join("; "), Accept: "application/json" },
+      body: new URLSearchParams({ csrf, pin, action: "verify" }),
+    });
+  const success = await readLogin(post(url, env.FAVORITE_PIN), env);
+  assert.equal(success.status, 303);
+  assert.equal(success.headers.get("Location"), "/reader");
+  const session = success.headers.get("Set-Cookie")!.split(";")[0]!;
+  const endpoint = `${origin}/read/highlight/${code}`;
+  for (let i = 0; i < 4; i++) assert.equal((await worker.fetch(post(endpoint, "999999"), env)).status, 401);
+  assert.equal((await readLogin(post(url, env.FAVORITE_PIN), env)).status, 429);
+  const limited = await worker.fetch(post(`${origin}/read/favorite/${code}`, env.FAVORITE_PIN), env);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("Set-Cookie"), null);
+  const verified = await worker.fetch(post(endpoint, "", session), env);
+  assert.deepEqual(await verified.json(), { ok: true, favorite: true, verified: true });
+  assert.match(verified.headers.get("Set-Cookie")!, /^__Host-read-session=/);
 });
 
 test("login page reuses the PIN input and submits once when six digits are entered", async () => {
@@ -209,8 +244,16 @@ test("progress keeps the furthest position and rejects invalid or cross-origin w
     },
   } as unknown as D1Database;
   const url = `${origin}/api/progress/${code}`;
-  const get = () => readProgress(new Request(url), db, code);
-  const post = (body: string, from = origin) => readProgress(new Request(url, { method: "POST", headers: { Origin: from, "Content-Type": "application/json" }, body }), db, code);
+  const env = { ...environment(), HIGHLIGHTS_DB: db };
+  const login = origin + "/auth";
+  const form = await worker.fetch(new Request(login), env);
+  const cookie = form.headers.get("set-cookie")!.split(";")[0]!;
+  const csrf = cookie.split("=")[1]!;
+  const success = await worker.fetch(new Request(login, { method: "POST", headers: { Origin: origin, Cookie: cookie }, body: new URLSearchParams({ csrf, pin: env.FAVORITE_PIN }) }), env);
+  assert.equal(success.status, 303);
+  const session = success.headers.get("set-cookie")!.split(";")[0]!;
+  const get = (id = code) => worker.fetch(new Request(origin + "/api/progress/" + id, { headers: { Cookie: session } }), env);
+  const post = (body: string, from = origin) => worker.fetch(new Request(url, { method: "POST", headers: { Cookie: session, Origin: from, "Content-Type": "application/json" }, body }), env);
   assert.deepEqual(await (await get()).json(), { progress: null });
   assert.equal((await post('{"progress":0.4}', "https://evil.example")).status, 403);
   assert.equal((await post('{"progress":2}')).status, 400);
@@ -221,7 +264,7 @@ test("progress keeps the furthest position and rejects invalid or cross-origin w
   assert.deepEqual(await (await get()).json(), { progress: 0.4 });
   assert.equal((await post('{"progress":0.75}')).status, 204);
   assert.deepEqual(await (await get()).json(), { progress: 0.75 });
-  assert.deepEqual(await (await readProgress(new Request(url), db, shareCode(43))).json(), { progress: null });
+  assert.deepEqual(await (await get(shareCode(43))).json(), { progress: null });
 });
 
 test("remote sync is offered only for a lead of at least 2% and 40px", () => {

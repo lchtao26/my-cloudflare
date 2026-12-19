@@ -1,10 +1,11 @@
 import { captureException, logger } from "@sentry/core";
-import type { ReaderField } from "./data.ts";
+import type { PublicCursorPage, ReaderField } from "../reader/data.ts";
 
 export const OPEN_API_FAVORITES_PATH = "/api/public/favorites";
 export const OPEN_API_HIGHLIGHTS_PATH = "/api/public/highlights";
 export const OPEN_API_FAVORITES_TAG = "open-api:favorites";
 export const OPEN_API_HIGHLIGHTS_TAG = "open-api:highlights";
+export const OPEN_API_WORDBOOK_TAG = "open-api:wordbook";
 export const DEFAULT_PUBLIC_ORIGIN = "https://my-cloudflare.lichcode.workers.dev";
 
 const OPEN_API_DEFAULT_LIMIT = 20;
@@ -26,7 +27,7 @@ const FORBIDDEN_OPEN_API_HEADERS = ["authorization", "x-http-method-override", "
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
-export type OpenApiScope = "favorites" | "highlights";
+export type OpenApiScope = "favorites" | "highlights" | "wordbook";
 
 export type OpenApiCacheContext = {
   waitUntil?: (promise: Promise<unknown>) => void;
@@ -64,18 +65,13 @@ export type PublicHighlightItem = {
   article: PublicArticleSummary | null;
 };
 
-export type PublicCursorPage<T> = {
-  items: T[];
-  hasMore: boolean;
-  nextCursor: string | null;
-};
-
 type FavoritesCursorPayload = { c: string };
 export type HighlightsCursorPayload = { t: string; i: string };
 
 type CursorPayloadByScope = {
   favorites: FavoritesCursorPayload;
   highlights: HighlightsCursorPayload;
+  wordbook: HighlightsCursorPayload;
 };
 
 function baseHeaders(extra: Record<string, string> = {}): Headers {
@@ -364,7 +360,7 @@ export async function openApiJsonResponse<T>(request: Request, scope: OpenApiSco
   const body = JSON.stringify(data);
   const etag = await weakEtag(body);
   const cdnCacheControl = scope === "favorites" ? FAVORITES_CDN_CACHE_CONTROL : HIGHLIGHTS_CDN_CACHE_CONTROL;
-  const cacheTag = scope === "favorites" ? OPEN_API_FAVORITES_TAG : OPEN_API_HIGHLIGHTS_TAG;
+  const cacheTag = { favorites: OPEN_API_FAVORITES_TAG, highlights: OPEN_API_HIGHLIGHTS_TAG, wordbook: OPEN_API_WORDBOOK_TAG }[scope];
 
   if (etagMatches(request.headers.get("If-None-Match"), etag)) {
     return new Response(null, {

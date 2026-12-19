@@ -52,12 +52,12 @@ test("reader CSS stays on syntax Silk 80 can parse", () => {
   const flexWithGap = EINK_STYLE.split("}").filter(rule => /display\s*:\s*flex/.test(rule) && /gap\s*:/.test(rule));
   assert.deepEqual(flexWithGap, []);
   assert.match(EINK_STYLE, /\.categories\{[^}]*display:grid;[^}]*gap:0\.2rem/);
-  assert.match(EINK_STYLE, /html\.reader-list\{[^}]*scroll-padding-top:calc\(3\.25rem \+ env\(safe-area-inset-top,0px\)\)/);
-  assert.match(EINK_STYLE, /\.reader-surface\.reader-list\{[^}]*padding-top:calc\(3\.25rem \+ env\(safe-area-inset-top,0px\)\)/);
-  assert.match(EINK_STYLE, /\.reader-surface\.has-toast \.reading-actions/);
+  assert.match(EINK_STYLE, /--list-header-height:\s*calc\(\d+px \+ env\(safe-area-inset-top,0px\)\)/);
+  assert.match(EINK_STYLE, /html\.reader-list\{[^}]*scroll-padding-top:var\(--list-header-height\)/);
+  assert.match(EINK_STYLE, /\.reader-surface\.reader-list\{[^}]*padding-top:var\(--list-header-height\)/);
+  assert.match(EINK_STYLE, /\.article-dock-wrap~\.reader-toast/);
   const article = readFileSync(new URL("../src/reader/article.tsx", import.meta.url), "utf8");
-  const list = readFileSync(new URL("../src/routes/reader.tsx", import.meta.url), "utf8");
-  assert.match(article, /has-toast/);
+  const list = readFileSync(new URL("../src/reader/category-list.tsx", import.meta.url), "utf8");
   const dock = readFileSync(new URL("../src/reader/article-menu.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(article + dock, /inset-block-start/);
   assert.match(list, /reader-surface reader-list/);
@@ -85,6 +85,19 @@ test("production client chunks omit syntax Chrome 73 cannot parse", () => {
   assert.ok(files.length > 0, "dist/client has no JavaScript");
   const hits = files.flatMap(file => unsupportedSyntax(readFileSync(file, "utf8")).map(kind => `${path.relative(directory, file)} ${kind}`));
   assert.deepEqual(hits, []);
+});
+
+test("production client leaves AI endpoints, key names and service selection to the Worker", () => {
+  const directory = path.join(process.cwd(), "dist/client");
+  if (!openClientDist(directory, process.env.REQUIRE_DIST_CLIENT === "1")) return;
+  const files = walkJs(directory);
+  assert.ok(files.length > 0);
+  const serverOnly = /api\.(?:openai\.com|302ai\.cn|302\.ai)|OPENAI_API_KEY|AI302_API_KEY|reader-ai-provider/;
+  const hits = files.filter(file => serverOnly.test(readFileSync(file, "utf8")));
+  assert.deepEqual(
+    hits.map(file => path.relative(directory, file)),
+    [],
+  );
 });
 
 function walkJs(directory: string): string[] {

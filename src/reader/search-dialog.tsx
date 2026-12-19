@@ -1,6 +1,6 @@
 import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type FormEvent, type KeyboardEvent } from "react";
 import { readerByline, type ReadCategory, type ReaderItem, type ReaderSearchResult } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { searchArticles } from "./queries.ts";
@@ -26,104 +26,223 @@ export function ArticleByline({ item }: { item: ReaderItem }) {
   );
 }
 
-export function ReaderSearchDialog({ category, listPage, dismiss }: { category: ReadCategory; listPage: number; dismiss: () => void }) {
-  const [draft, setDraft] = useState("");
-  const search = useArticleSearch("");
-  const inputRef = useRef<HTMLInputElement>(null);
+type SearchData = InfiniteData<ReaderSearchResult, string | undefined>;
+type SearchRestoration = {
+  entryKey: string;
+  draft: string;
+  submitted: string;
+  code: string;
+  scrollTop: number;
+  data: SearchData;
+  dataUpdatedAt: number;
+};
 
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
+// Keep the last search-result visit in memory against its existing list history entry.
+let savedSearch: SearchRestoration | undefined;
 
-  function closeDialog(target: HTMLElement) {
-    const dialog = target.closest("dialog");
-    if (dialog?.open) dialog.close();
-    else dismiss();
+export function hasReaderSearchRestoration(entryKey: string | undefined) {
+  return entryKey !== undefined && savedSearch?.entryKey === entryKey;
+}
+
+export function ReaderSearchDialog({ category, listPage, entryKey, dismiss }: { category: ReadCategory; listPage: number; entryKey?: string; dismiss: () => void }) {
+  const [restoration] = useState(() => (hasReaderSearchRestoration(entryKey) ? savedSearch : undefined));
+  const search = useArticleSearch("", restoration);
+  const { inputRef, resultsRef } = search;
+
+  useLayoutEffect(() => {
+    if (!restoration) {
+      inputRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const results = resultsRef.current;
+    if (!results) return;
+    const link = Array.from(results.querySelectorAll<HTMLAnchorElement>("a[data-code]")).find(node => node.dataset.code === restoration.code);
+    (link || results).focus({ preventScroll: true });
+    results.scrollTop = restoration.scrollTop;
+  }, [restoration, resultsRef, inputRef]);
+
+  function select(code: string) {
+    if (!entryKey || !search.query.data || !resultsRef.current) return;
+    savedSearch = {
+      entryKey,
+      draft: search.input.value,
+      submitted: search.submitted,
+      code,
+      scrollTop: resultsRef.current.scrollTop,
+      data: search.query.data,
+      dataUpdatedAt: search.query.dataUpdatedAt,
+    };
   }
 
   return (
-    <ReaderDialog id="search-dialog" label="搜索文章" dismiss={dismiss}>
-      <search className="search-bar">
-        <form
-          className="search-form"
-          onSubmit={event => {
-            event.preventDefault();
-            search.submit(draft);
-            if (!draft.trim()) inputRef.current?.focus();
-          }}
-        >
-          <label htmlFor="reader-search-input" className="visually-hidden">
-            搜索全局文章
-          </label>
-          <input
-            ref={inputRef}
-            id="reader-search-input"
-            name="q"
-            type="search"
-            enterKeyHint="search"
-            autoComplete="off"
-            placeholder="关键词"
-            value={draft}
-            onChange={event => setDraft(event.currentTarget.value)}
-            onKeyDown={event => {
-              if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
-                event.preventDefault();
-              }
-            }}
-          />
-          <button type="submit">搜索</button>
-          <button type="button" onClick={event => closeDialog(event.currentTarget)}>
-            关闭
-          </button>
-        </form>
-      </search>
-      <SearchResults search={search} category={category} listPage={listPage} />
+    <ReaderDialog
+      id="search-dialog"
+      label="搜索文章"
+      dismissOutside={false}
+      dismiss={() => {
+        if (hasReaderSearchRestoration(entryKey)) savedSearch = undefined;
+        dismiss();
+      }}
+    >
+      <SearchResults search={search} category={category} listPage={listPage} select={select} />
+      <SearchBar search={search} />
     </ReaderDialog>
   );
 }
 
-export function useArticleSearch(initial: string) {
-  const [submitted, setSubmitted] = useState(initial);
-  const query = useInfiniteQuery<ReaderSearchResult, Error, InfiniteData<ReaderSearchResult, string | undefined>, readonly unknown[], string | undefined>({
+export function SearchBar({ search, related = false }: { search: ReturnType<typeof useArticleSearch>; related?: boolean }) {
+  return (
+    <div className="search-bar">
+      <div className="search-bar-row">
+        <form className="search-form" role="search" onSubmit={search.submit}>
+          <button type="submit" aria-label="搜索">
+            <SearchIcon />
+          </button>
+          <input ref={search.inputRef} id={related ? "related-keyword" : "reader-search-input"} aria-label={related ? "相关文章关键词" : "搜索全局文章"} name="q" type="search" enterKeyHint="search" autoComplete="off" placeholder={related ? "搜索相关文章" : "搜索文章"} {...search.input} />
+          {search.input.value && (
+            <button
+              type="button"
+              className="search-clear"
+              aria-label="清除搜索词"
+              onClick={() => {
+                search.clear();
+                search.inputRef.current?.focus({ preventScroll: true });
+              }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" focusable="false">
+                <path d="m6 6 12 12M18 6 6 18" />
+              </svg>
+            </button>
+          )}
+        </form>
+        <button type="button" className="search-cancel" aria-label={related ? "关闭" : "取消搜索"} onClick={event => event.currentTarget.closest("dialog")?.close()}>
+          {related ? "关闭" : "取消"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function useArticleSearch(initial: string, restoration?: SearchRestoration) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useLayoutEffect(() => {
+    const dialog = inputRef.current?.closest("dialog");
+    if (!dialog) return;
+    const viewport = window.visualViewport;
+    const resize = () => {
+      const height = viewport?.height ?? window.innerHeight;
+      dialog.style.setProperty("--search-viewport-top", `${viewport?.offsetTop ?? 0}px`);
+      dialog.style.setProperty("--search-viewport-height", `${height}px`);
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    viewport?.addEventListener("resize", resize);
+    viewport?.addEventListener("scroll", resize);
+    return () => {
+      window.removeEventListener("resize", resize);
+      viewport?.removeEventListener("resize", resize);
+      viewport?.removeEventListener("scroll", resize);
+    };
+  }, []);
+  const [draft, setDraft] = useState(restoration?.draft ?? initial);
+  const [submitted, setSubmitted] = useState(restoration?.submitted ?? initial);
+  const composing = useRef(false);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const restoredQuery = restoration?.submitted === submitted ? restoration : undefined;
+  const query = useInfiniteQuery<ReaderSearchResult, Error, SearchData, readonly unknown[], string | undefined>({
     queryKey: ["reader", "search", submitted],
     initialPageParam: undefined,
+    initialData: restoredQuery?.data,
+    initialDataUpdatedAt: restoredQuery?.dataUpdatedAt,
     queryFn: ({ pageParam, signal }) => searchArticles(submitted, pageParam, signal),
     getNextPageParam: lastPage => (lastPage.hasMore && lastPage.nextCursor ? lastPage.nextCursor : undefined),
     enabled: submitted.length > 0,
     staleTime: 60_000,
   });
 
-  function submit(value: string) {
-    const next = value.trim();
-    if (next && next === submitted) {
+  function resetScroll() {
+    if (resultsRef.current) resultsRef.current.scrollTop = 0;
+  }
+
+  function updateDraft(value: string) {
+    setDraft(value);
+    if (!composing.current && !value.trim() && submitted) {
+      resetScroll();
+      setSubmitted("");
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (composing.current) return;
+    const next = draft.trim();
+    if (!next) {
+      event.currentTarget.querySelector("input")?.focus();
+      return;
+    }
+    resetScroll();
+    if (next === submitted) {
       void query.refetch();
     } else {
       setSubmitted(next);
     }
+    resultsRef.current?.focus({ preventScroll: true });
   }
 
-  return { query, submitted, submit };
+  const input = {
+    value: draft,
+    onChange(event: ChangeEvent<HTMLInputElement>) {
+      updateDraft(event.currentTarget.value);
+    },
+    onCompositionStart() {
+      composing.current = true;
+    },
+    onCompositionEnd(event: CompositionEvent<HTMLInputElement>) {
+      composing.current = false;
+      updateDraft(event.currentTarget.value);
+    },
+    onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+      if (event.key === "Enter" && (composing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
+    },
+  };
+
+  function clear() {
+    composing.current = false;
+    updateDraft("");
+  }
+
+  return { input, inputRef, query, resultsRef, submitted, submit, clear };
 }
 
 type SearchResultProps = {
   search: ReturnType<typeof useArticleSearch>;
   category: ReadCategory;
   listPage: number;
-  related?: { currentCode: string; keyword: string; select: () => void };
+  select: (code: string) => void;
+  currentCode?: string;
 };
 
-export function SearchResults({ search: { query, submitted }, category, listPage, related }: SearchResultProps) {
+export function SearchResults({ search: { input, query, resultsRef, submitted }, category, listPage, select, currentCode }: SearchResultProps) {
   const items = new Map<string, ReaderItem>();
   for (const page of query.data?.pages ?? []) {
     for (const item of page.items) {
-      if (related && related.currentCode === item.code && related.keyword === submitted) continue;
+      if (item.code === currentCode) continue;
       items.set(item.code, item);
     }
   }
 
   return (
-    <div className="search-body" aria-busy={query.isFetching}>
-      {!submitted && <p className="search-state">{related ? "输入关键词后按回车搜索。" : "可搜标题、作者或正文"}</p>}
+    <div className="search-body" ref={resultsRef} role="region" aria-label="搜索结果" tabIndex={-1} aria-busy={query.isFetching}>
+      {!submitted &&
+        (currentCode ? (
+          <p className="search-state">按回车或点按放大镜搜索</p>
+        ) : (
+          <p className="search-state search-start">
+            <SearchIcon />
+            {input.value.trim() ? "按回车或点按放大镜搜索" : "可搜标题、作者或正文"}
+          </p>
+        ))}
       {submitted && query.isLoading && (
         <p className="search-state" role="status">
           正在搜索…
@@ -131,33 +250,34 @@ export function SearchResults({ search: { query, submitted }, category, listPage
       )}
       {submitted && query.isSuccess && !query.isPaused && !items.size && !query.hasNextPage && (
         <p className="search-state" role="status">
-          {related ? "未找到相关文章。" : `未找到与「${submitted}」相关的文章。`}
+          {currentCode ? "未找到其他相关文章。" : `未找到与「${submitted}」相关的文章。`}
         </p>
       )}
       {items.size > 0 && (
         <>
-          {!related && (
-            <p className="search-summary" role="status">
+          {!currentCode && (
+            <span className="visually-hidden" role="status">
               找到 {items.size}
               {query.hasNextPage ? "+" : ""} 篇文章
-            </p>
+            </span>
           )}
           <ul className="search-results" role="list">
             {[...items.values()].map(item => (
               <li key={item.code} lang={item.titleLang}>
-                {item.code === related?.currentCode ? (
-                  <div aria-current="page">
-                    {item.title}
-                    <p className="meta" lang="zh-CN">
-                      正在阅读
-                    </p>
-                  </div>
-                ) : (
-                  <Link className="item-link" to="/r/$code" params={{ code: item.code }} search={{ page: listPage === 1 ? undefined : listPage }} state={{ readerListPage: listPage, readerListCategory: category }} data-code={item.code} onClick={related?.select}>
-                    {item.title}
-                    <ArticleByline item={item} />
-                  </Link>
-                )}
+                <Link
+                  className="item-link"
+                  to="/r/$code"
+                  params={{ code: item.code }}
+                  search={{ page: listPage === 1 ? undefined : listPage }}
+                  state={{ readerListPage: listPage, readerListCategory: category }}
+                  data-code={item.code}
+                  onClick={event => {
+                    if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) select(item.code);
+                  }}
+                >
+                  <span className="item-title">{item.title}</span>
+                  <ArticleByline item={item} />
+                </Link>
               </li>
             ))}
           </ul>

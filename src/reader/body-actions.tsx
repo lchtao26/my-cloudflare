@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent } from "react";
 import type { ParagraphSelection } from "./body.tsx";
-import { matchingHighlight, type HighlightToolsAnchor } from "./chrome.ts";
+import { matchingHighlight, type HighlightToolsAnchor, type NativeSelection } from "./chrome.ts";
 import type { ResolvedHighlight } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
-import { SparkIcon } from "./icons.tsx";
+import { ReaderIcon } from "./icons.tsx";
 import { chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoice, resolveLineSentences, resolveParagraphLines, returnToParentChoice, selectCharRange, toggleCharChoice, toggleLineChoice, toggleSentenceChoice, type ChooserState, type ChooserSubmit } from "./paragraph-lines.ts";
 import { beginPress, installReleaseGuard, MOVE_SLOP_PX, type PressHandle } from "./press-hold.ts";
+import { useTextPopover } from "./text-popover.ts";
 import { tokenizeGraphemes, type TokenRange } from "./tokenize.ts";
 
 type TextAction = "highlight" | "explain" | "study" | "copy";
@@ -29,14 +30,18 @@ export const studyIcon = (
   </svg>
 );
 
-function highlightIcon(marking = false) {
-  return (
-    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M15.2 4.8l4 4L9.5 18.5H5.5v-4l9.7-9.7z" fill={marking ? "currentColor" : "none"} />
-      <path d="M4 21h16" />
-    </svg>
-  );
-}
+const highlightIcon = (
+  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M15.2 4.8l4 4L9.5 18.5H5.5v-4l9.7-9.7z" />
+    <path d="M4 21h16" />
+  </svg>
+);
+
+const eraseIcon = (
+  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m4 16 4.5 4.5h4L21 12a2 2 0 0 0 0-2.8L15.8 4a2 2 0 0 0-2.8 0l-9 9a2 2 0 0 0 0 3ZM8 9l8 8M12 20.5h9" />
+  </svg>
+);
 
 const copyIcon = (
   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -46,25 +51,49 @@ const copyIcon = (
 );
 
 function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled: boolean; onAction: (type: TextAction) => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const confirm = useRef<HTMLButtonElement>(null);
+  const keyboard = useRef(false);
+
+  useLayoutEffect(() => {
+    if (confirming && keyboard.current) confirm.current?.focus({ preventScroll: true });
+  }, [confirming]);
+
+  if (confirming) {
+    return (
+      <button ref={confirm} type="button" className="confirm-unhighlight" aria-disabled={disabled || undefined} onClick={() => !disabled && onAction("highlight")}>
+        {eraseIcon}
+        确认移除
+      </button>
+    );
+  }
+
+  function toggleHighlight(event: MouseEvent<HTMLButtonElement>) {
+    if (disabled) return;
+    if (!marked) return onAction("highlight");
+    keyboard.current = event.detail === 0;
+    setConfirming(true);
+  }
+
   return (
-    <>
+    <div className="text-action-group">
       <button id="body-explain" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("explain")}>
-        <SparkIcon size={19} />
+        <ReaderIcon name="explain" size={19} />
         解释
       </button>
       <button id="body-study" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("study")}>
         {studyIcon}
         学习
       </button>
-      <button id={marked ? "body-unhighlight" : "body-highlight"} type="button" aria-disabled={disabled || undefined} onClick={() => onAction("highlight")}>
-        {highlightIcon(marked)}
-        {marked ? "取消划线" : "划线"}
-      </button>
       <button id="body-copy" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("copy")}>
         {copyIcon}
         复制
       </button>
-    </>
+      <button id={marked ? "body-unhighlight" : "body-highlight"} type="button" aria-disabled={disabled || undefined} onClick={toggleHighlight}>
+        {marked ? eraseIcon : highlightIcon}
+        {marked ? "取消划线" : "划线"}
+      </button>
+    </div>
   );
 }
 
@@ -76,50 +105,22 @@ type HighlightToolsProps = {
 };
 
 export function HighlightTools({ anchor, pending, act, dismiss }: HighlightToolsProps) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useTextPopover(anchor, dismiss);
   useLayoutEffect(() => {
     const toolbar = ref.current;
-    const surface = toolbar?.closest(".reader-article");
-    if (!toolbar || !surface || !anchor.element.isConnected) {
-      dismiss();
-      return;
-    }
-    const viewport = window.visualViewport;
-    const top = viewport?.offsetTop ?? 0;
-    const bottom = top + (viewport?.height ?? window.innerHeight);
-    const min = Math.max(top, surface.querySelector(".reader-scroll")?.getBoundingClientRect().top ?? 0) + 8;
-    const max = Math.min(bottom, surface.querySelector(".article-dock-wrap")?.getBoundingClientRect().top ?? bottom) - toolbar.offsetHeight - 8;
-    const rect = anchor.element.getBoundingClientRect();
-    const below = rect.bottom + 10;
-    const above = rect.top - toolbar.offsetHeight - 10;
-    const line = Array.from(anchor.element.getClientRects()).find(bounds => bounds.top <= anchor.y && anchor.y <= bounds.bottom);
-    const belowLine = (line?.bottom ?? anchor.y) + 10;
-    const aboveLine = (line?.top ?? anchor.y) - toolbar.offsetHeight - 10;
-    const position = below <= max ? below : above >= min ? above : belowLine <= max ? belowLine : aboveLine;
-    toolbar.style.top = Math.max(min, Math.min(position, max)) + "px";
-    toolbar.style.left = (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth) / 2 + "px";
-
+    if (!toolbar) return;
     const outside = (event: Event) => {
       const target = event.target;
       if (target instanceof Element && !toolbar.contains(target) && (!target.closest("mark[data-hl]") || target.closest("a"))) dismiss();
     };
     document.addEventListener("click", outside, true);
-    window.addEventListener("scroll", dismiss, true);
-    window.addEventListener("resize", dismiss);
-    viewport?.addEventListener("resize", dismiss);
-    viewport?.addEventListener("scroll", dismiss);
-    return () => {
-      document.removeEventListener("click", outside, true);
-      window.removeEventListener("scroll", dismiss, true);
-      window.removeEventListener("resize", dismiss);
-      viewport?.removeEventListener("resize", dismiss);
-      viewport?.removeEventListener("scroll", dismiss);
-    };
-  }, [anchor, dismiss]);
+    return () => document.removeEventListener("click", outside, true);
+  }, [dismiss, ref]);
 
   return (
     <div ref={ref} id="body-actions-buttons" className="highlight-tools" role="toolbar" aria-label="划线操作">
       <TextActions
+        key={anchor.element.dataset.hl}
         marked
         disabled={pending}
         onAction={type => {
@@ -136,7 +137,40 @@ function previewLabel(kind: ChooserState["kind"]) {
   return "选择文字";
 }
 
-export function ParagraphChooser({ selected, highlights, relocating, pending, dismiss, act, toast }: { selected: ParagraphSelection; highlights: ResolvedHighlight[]; relocating: boolean; pending: boolean; dismiss: () => void; act: (action: ParagraphAction) => void; toast?: string }) {
+type SelectionProps = {
+  highlights: ResolvedHighlight[];
+  relocating: boolean;
+  pending: boolean;
+  act: (action: ParagraphAction) => void;
+};
+
+export function SelectionTools({ selected, submit, highlights, relocating, pending, act, label, dismiss }: SelectionProps & { selected: ParagraphSelection | NativeSelection; submit: ChooserSubmit | null; label?: string; dismiss?: () => void }) {
+  const native = "range" in selected;
+  const mark = submit && !relocating ? matchingHighlight(selected, submit, highlights) : undefined;
+  const disabled = pending || !submit || (relocating && submit.kind === "ranges" && submit.ranges.length > 1);
+  const ref = useTextPopover(native ? selected.anchor : null, dismiss);
+
+  function runSubmit(type: SubmitAction) {
+    if (disabled) return;
+    if (type === "highlight" && mark) act({ type: "delete", id: mark.id });
+    else act({ type, submit });
+  }
+
+  return (
+    <div ref={ref} id="body-actions-buttons" className={native ? "highlight-tools" : undefined} role="toolbar" aria-label={label ?? "选中文字操作"} onMouseDown={native ? event => event.preventDefault() : undefined}>
+      {relocating ? (
+        <button id="body-highlight" type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("relocate")}>
+          {highlightIcon}
+          更新划线
+        </button>
+      ) : (
+        <TextActions key={mark?.id} marked={Boolean(mark)} disabled={disabled} onAction={runSubmit} />
+      )}
+    </div>
+  );
+}
+
+export function ParagraphChooser({ selected, highlights, relocating, pending, dismiss, act, toast }: SelectionProps & { selected: ParagraphSelection; dismiss: () => void; toast?: string }) {
   const lines = useMemo(() => resolveParagraphLines(selected.paragraph), [selected.paragraph]);
   const lineSentenceCounts = useMemo(() => lines.map(line => resolveLineSentences(line).length), [lines]);
   const [chooser, setChooser] = useState<ChooserState>(() => createChooserState(lines));
@@ -153,8 +187,6 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
   const selectableCharCount = useMemo(() => charTokens.reduce((count, token) => count + (token.kind === "token" ? 1 : 0), 0), [charTokens]);
   const submit = chooserSubmit(chooser, selected.paragraph, lines, charTokens);
   const multiRange = relocating && submit?.kind === "ranges" && submit.ranges.length > 1;
-  const disabled = pending || multiRange || !submit;
-  const mark = submit && !relocating ? matchingHighlight(selected, submit, highlights) : undefined;
   const parent = chooser.kind === "lines" ? null : chooser.parent;
   const defaultScope = submit?.kind === "paragraph" ? "整段" : submit?.kind === "focus" ? (parent?.kind === "lines" ? "整行" : "整句") : null;
   const hint = multiRange ? "请选择连续内容" : parent && defaultScope ? `未选择时默认${defaultScope}` : null;
@@ -296,12 +328,6 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
     }
   }
 
-  function runSubmit(type: SubmitAction) {
-    if (disabled) return;
-    if (type === "highlight" && mark) act({ type: "delete", id: mark.id });
-    else act({ type, submit });
-  }
-
   function choiceRows(items: readonly TokenRange[], selected: ReadonlySet<number>, mode: ChoiceMode, sentenceSource = "") {
     let cursor = 0;
     return items.map((item, index) => {
@@ -419,16 +445,7 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
           </div>
         )}
         <div id="zen-tools">
-          <div id="body-actions-buttons" role="toolbar" aria-label={defaultScope ? `${defaultScope}操作` : "选中文字操作"}>
-            {relocating ? (
-              <button id="body-highlight" type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("relocate")}>
-                {highlightIcon()}
-                更新划线
-              </button>
-            ) : (
-              <TextActions marked={Boolean(mark)} disabled={disabled} onAction={runSubmit} />
-            )}
-          </div>
+          <SelectionTools selected={selected} submit={submit} highlights={highlights} relocating={relocating} pending={pending} act={act} label={defaultScope ? `${defaultScope}操作` : undefined} />
           {parent && (
             <button
               id="body-back"

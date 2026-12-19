@@ -6,10 +6,14 @@ import { logger } from "@sentry/core";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import worker, { shareCode } from "../src/index.ts";
+import worker from "../src/index.ts";
+import { shareCode } from "../src/server/share-code.ts";
 import type { ReaderArticle, ReaderList, ResolvedHighlight } from "../src/reader/data.ts";
 import { renderMarkdown } from "../src/reader/markdown-elements.ts";
-import { articleQuery, listKey, performAction, ReaderError, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader, updateArticleCache, validateArticleSearch } from "../src/reader/queries.ts";
+import { articleQuery, validateArticleSearch } from "../src/reader/queries.ts";
+import { listKey, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader, applyArticleResult } from "../src/reader/reader-cache.ts";
+import { submitReaderAction } from "../src/reader/submit-action.ts";
+import { ReaderError } from "../src/reader/request.ts";
 
 const origin = "https://example.com",
   code = shareCode(42),
@@ -263,7 +267,7 @@ test("explanations require authentication, verify the selection, and send the se
   const requests: Array<{ headers: Headers; body: Record<string, unknown> }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
-    if (String(input) === "https://api.302.ai/v1/responses") {
+    if (String(input) === "https://api.302ai.cn/v1/responses") {
       requests.push({ headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
       return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "这段话的意思。" }] }] });
     }
@@ -440,7 +444,7 @@ test("proxy errors expose safe reasons without logging or returning upstream pro
   let failure: readonly [number, string | null, string] = failures[0];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
-    assert.equal(input, "https://api.302.ai/v1/responses");
+    assert.equal(input, "https://api.302ai.cn/v1/responses");
     return Response.json({ error: { type: key, code: failure[1], err_code: prompt, message: key + prompt } }, { status: failure[0], headers: { "Request-Id": prompt } });
   });
   const consoleLog = t.mock.method(console, "error", () => {});
@@ -541,7 +545,7 @@ test("saving an explanation writes one highlight per range before calling the mo
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
-    if (String(input) === "https://api.302.ai/v1/responses") {
+    if (String(input) === "https://api.302ai.cn/v1/responses") {
       requests.push(String(JSON.parse(String(init?.body)).input));
       if (fail) return new Response("no", { status: 500 });
       return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "这段话的意思。" }] }] });
@@ -617,7 +621,7 @@ test("aborting the client stops an explanation before the 60s upstream timeout",
   });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
-    if (String(input) === "https://api.302.ai/v1/responses") {
+    if (String(input) === "https://api.302ai.cn/v1/responses") {
       upstream = init?.signal ?? undefined;
       started();
       const signal = init?.signal;
@@ -674,7 +678,7 @@ test("explanation context is the current paragraph with its neighbors, or only t
   const requests: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [article] });
-    if (String(input) === "https://api.302.ai/v1/responses") {
+    if (String(input) === "https://api.302ai.cn/v1/responses") {
       requests.push(String(JSON.parse(String(init?.body)).input));
       return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "意思。" }] }] });
     }
@@ -763,7 +767,7 @@ test("explanation upstream timeouts return retryable 504 JSON errors", async t =
   let stage: "fetch" | "body" | "error body" = "fetch";
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
-    if (String(input) === "https://api.302.ai/v1/responses") {
+    if (String(input) === "https://api.302ai.cn/v1/responses") {
       if (stage === "fetch") throw new DOMException("The operation timed out.", "TimeoutError");
       return {
         ok: stage !== "error body",
@@ -827,7 +831,7 @@ test("throwing sessionStorage getter falls back to in-memory revalidation withou
   assert.equal(calls[1]?.cache, "no-store");
 });
 
-test("updateArticleCache cancels in-flight inactive prefetches and refetches active queries without blocking", async t => {
+test("applyArticleResult cancels in-flight inactive prefetches and refetches active queries without blocking", async t => {
   const targetCode = shareCode(79);
   const mark: ResolvedHighlight = { id: "11111111-1111-4111-8111-111111111111", field: "translation", start: 0, end: 2 };
   const articleSnapshot = (highlights: ResolvedHighlight[]): ReaderArticle => ({
@@ -879,7 +883,7 @@ test("updateArticleCache cancels in-flight inactive prefetches and refetches act
   assert.equal(pendingResponses.length, 1);
 
   serverHighlights = [mark];
-  await updateArticleCache(queryClient, targetCode, "highlights", current => (current.actions ? { ...current, actions: { ...current.actions, highlights: [mark] } } : current));
+  await applyArticleResult(queryClient, targetCode, { type: "highlight", data: {} }, { highlights: [mark] });
   assert.equal(pendingResponses[0]?.signal?.aborted, true);
   pendingResponses[0]?.resolve();
   await addPrefetch;
@@ -903,7 +907,7 @@ test("updateArticleCache cancels in-flight inactive prefetches and refetches act
   assert.equal(pendingResponses.length, 2);
 
   serverHighlights = [];
-  await updateArticleCache(queryClient, targetCode, "highlights", current => (current.actions ? { ...current, actions: { ...current.actions, highlights: current.actions.highlights.filter(item => item.id !== mark.id) } } : current));
+  await applyArticleResult(queryClient, targetCode, { type: "delete", data: { id: mark.id } }, {});
   assert.equal(pendingResponses[1]?.signal?.aborted, true);
   pendingResponses[1]?.resolve();
   await deletePrefetch.catch(() => {});
@@ -1205,72 +1209,85 @@ test("validateArticleSearch, removeHighlightFromListCaches, and relocate error r
   assert.equal(calls.at(-1)?.cache, "no-store");
 });
 
-test("OpenAI credentials require an explicit authenticated JSON POST and save only valid selections", async t => {
+test("OpenAI explanations validate signed selections, ignore direct=1 and save only once across fallback", async t => {
   const { db, sql } = database();
   t.after(() => sql.close());
+  // INSERT OR IGNORE can hide a second save when counting the final rows.
+  sql.exec("CREATE TEMP TABLE attempts (id TEXT); CREATE TEMP TRIGGER record_attempt BEFORE INSERT ON highlights BEGIN INSERT INTO attempts VALUES (NEW.id); END;");
   const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "proxy-key", OPENAI_API_KEY: " official-key " };
   const { csrf, cookie } = await highlightSession(env);
-  let notionCalls = 0;
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-    assert.match(String(input), /api.notion.com/);
-    notionCalls++;
-    return Response.json({ results: [page] });
+  const upstream: Array<{ url: string; auth: string | null }> = [];
+  let blocked = false;
+  t.mock.method(console, "error", () => {});
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
+    assert.equal(init?.redirect, "manual");
+    assert.match(JSON.parse(String(init?.body)).input, /解释一下：重复$/);
+    upstream.push({ url: String(input), auth: new Headers(init?.headers).get("Authorization") });
+    if (blocked && input === "https://api.openai.com/v1/responses") return Response.json({ error: { code: "unsupported_country_region_territory", message: "official-key" } }, { status: 403 });
+    return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "解释" }] }] });
   });
   const post = (data: Record<string, string> = {}, headers: Record<string, string> = {}) =>
     worker.fetch(
       new Request(url, {
         method: "POST",
         headers: { Origin: origin, Cookie: cookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", ...headers },
-        body: new URLSearchParams({ csrf, action: "explain", field: "translation", start: "5", end: "7", quote: "重复", provider: "openai", direct: "1", ...data }),
+        body: new URLSearchParams({ csrf, action: "explain", field: "translation", start: "5", end: "7", quote: "重复", ...data }),
       }),
       env,
     );
   const get = await worker.fetch(new Request(url, { headers: { Cookie: cookie, Accept: "application/json" } }), env);
-  assert.ok(!(await get.text()).includes("official-key"));
-  const response = await post({ origin: "https://outside.example" });
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.deepEqual(await response.json(), { ok: true, favorite: true, direct: { kind: "openai", apiKey: "official-key" } });
-  assert.equal(notionCalls, 0, "read-only calls use the already loaded article");
+  assert.doesNotMatch(await get.text(), /official-key|proxy-key/);
   const sessionless = cookie.split("; ")[0]!;
   for (const [rejected, status] of [
     [await post({}, { Origin: "https://evil.example" }), 403],
     [await post({ csrf: "0".repeat(64) }), 403],
     [await post({}, { Cookie: sessionless }), 401],
-    [await post({ pin: sessionEnv.FAVORITE_PIN }, { Cookie: sessionless }), 401],
-    [await post({}, { Accept: "text/html" }), 401],
+    [await post({ pin: "999999" }, { Cookie: sessionless }), 401],
+    [await post({ direct: "1", quote: "不符" }), 409],
+    [await post({ save: "1", quote: "不符" }), 409],
   ] as const) {
     assert.equal(rejected.status, status);
-    assert.ok(!(await rejected.text()).includes("official-key"));
+    assert.doesNotMatch(await rejected.text(), /official-key|proxy-key/);
   }
-  const saved = await post({ save: "1" });
+  assert.equal(upstream.length, 0);
+  const openai = { url: "https://api.openai.com/v1/responses", auth: "Bearer official-key" };
+  const result = { ok: true, favorite: true, explanation: "解释", markdown: [{ type: "element", tag: "p", children: [{ type: "text", text: "解释" }] }] };
+  const response = await post({ provider: "ai302", direct: "1", origin: "https://outside.example" });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), result);
+  assert.deepEqual(await (await post({ pin: sessionEnv.FAVORITE_PIN }, { Cookie: sessionless })).json(), result);
+  assert.deepEqual(await (await post({ direct: "1" }, { Accept: "text/html" })).json(), result);
+  assert.deepEqual(upstream, [openai, openai, openai]);
+  upstream.length = 0;
+
+  blocked = true;
+  const saved = await post({ save: "1", provider: "ai302", fallback: "0", direct: "1" });
   assert.equal(saved.status, 200);
-  const payload = (await saved.json()) as { direct: unknown; highlights: unknown[] };
-  assert.deepEqual(payload.direct, { kind: "openai", apiKey: "official-key" });
-  assert.equal(payload.highlights.length, 1);
-  const stale = await post({ save: "1", quote: "不符" });
-  assert.equal(stale.status, 409);
-  assert.ok(!(await stale.text()).includes("official-key"));
-  assert.equal(notionCalls, 2);
-  assert.equal((sql.prepare("SELECT count(*) AS n FROM highlights").get() as { n: number }).n, 1);
+  const rows = sql.prepare("SELECT id FROM highlights").all();
+  assert.equal(rows.length, 1);
+  assert.deepEqual(sql.prepare("SELECT id FROM attempts").all(), rows);
+  assert.deepEqual(await saved.json(), { ...result, highlights: [{ id: rows[0]!.id, field: "translation", start: 5, end: 7 }] });
+  assert.deepEqual(upstream, [openai, { url: "https://api.302ai.cn/v1/responses", auth: "Bearer proxy-key" }]);
 });
 
-test("302.AI keeps its proxy defaults and never returns credentials or follows redirects", async t => {
+test("302.AI handles missing OpenAI keys and ignores legacy routing settings without following redirects", async t => {
   const { db, sql } = database();
   t.after(() => sql.close());
-  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "proxy-key", OPENAI_API_KEY: "official-key" };
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "proxy-key", OPENAI_API_KEY: " " };
   const { csrf, cookie } = await highlightSession(env);
   const upstream: string[] = [];
   let redirect = false;
   let unavailable = false;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
+    upstream.push(String(input));
     assert.equal(init?.redirect, "manual");
     const headers = new Headers(init?.headers);
     assert.equal(headers.get("User-Agent"), "Reader/1.0");
     assert.equal(headers.get("Authorization"), "Bearer proxy-key");
     assert.equal(headers.get("Accept"), "application/json");
-    upstream.push(String(input));
     const body = JSON.parse(String(init?.body));
     assert.equal(body.model, "gpt-6-luna");
     assert.equal(body.store, false);
@@ -1280,11 +1297,12 @@ test("302.AI keeps its proxy defaults and never returns credentials or follows r
     return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "解释" }] }] });
   });
   t.mock.method(console, "error", () => {});
-  const post = (values: Record<string, string>, bindings = env) => {
-    const body = new URLSearchParams({ csrf, action: "explain", field: "translation", start: "5", end: "7", quote: "重复", ...values });
+  const post = (values: string = "", bindings = env) => {
+    const body = new URLSearchParams({ csrf, action: "explain", field: "translation", start: "5", end: "7", quote: "重复" });
+    for (const [key, value] of new URLSearchParams(values)) body.append(key, value);
     return worker.fetch(new Request(url, { method: "POST", headers: { Origin: origin, Cookie: cookie, Accept: "application/json" }, body }), bindings);
   };
-  const inputs: Record<string, string>[] = [{}, { direct: "1" }, { provider: "ai302", direct: "1", origin: "https://outside.example" }];
+  const inputs = ["", "provider=openai&direct=1&fallback=0", "provider=https://outside.example&provider=ai302&fallback=0&fallback=1&origin=https://outside.example"];
   for (const input of inputs) {
     const response = await post(input);
     assert.equal(response.status, 200);
@@ -1293,39 +1311,36 @@ test("302.AI keeps its proxy defaults and never returns credentials or follows r
     assert.equal(result.direct, undefined);
     assert.ok(!JSON.stringify(result).includes("-key"));
   }
-  assert.deepEqual(upstream, ["https://api.302.ai/v1/responses", "https://api.302.ai/v1/responses", "https://api.302ai.cn/v1/responses"]);
+  assert.deepEqual(
+    upstream,
+    inputs.map(() => "https://api.302ai.cn/v1/responses"),
+  );
 
-  const oldClient = await post({ provider: "openai" });
-  assert.equal(oldClient.status, 409);
-  assert.match(await oldClient.text(), /刷新页面/);
-  for (const [provider, bindings] of [
-    ["openai", { ...env, OPENAI_API_KEY: " " }],
-    ["openai", { ...env, OPENAI_API_KEY: " proxy-key " }],
-    ["ai302", { ...env, AI302_API_KEY: " " }],
-    ["ai302", { ...env, AI302_API_KEY: " official-key " }],
-  ] as const) {
-    const response = await post({ provider, direct: "1" }, bindings);
+  for (const bindings of [
+    { ...env, OPENAI_API_KEY: " proxy-key " },
+    { ...env, AI302_API_KEY: "" },
+  ]) {
+    const response = await post("", bindings);
     assert.equal(response.status, 503);
     assert.ok(!(await response.text()).includes("-key"));
   }
-  for (const provider of ["", "other", "https://outside.example"]) assert.equal((await post({ provider, direct: "1" })).status, 400);
-  assert.equal(upstream.length, 3);
+  assert.equal(upstream.length, inputs.length);
 
   redirect = true;
-  const redirected = await post({ provider: "ai302" });
+  const redirected = await post();
   assert.equal(redirected.status, 502);
   assert.ok(!(await redirected.text()).includes("outside.example"));
   assert.equal(upstream.length, 4);
   redirect = false;
   unavailable = true;
-  const networkError = await post({ provider: "ai302" });
+  const networkError = await post();
   assert.equal(networkError.status, 502);
   assert.deepEqual(await networkError.json(), { error: "无法连接 302.AI，请稍后重试。" });
   assert.equal(upstream.length, 5);
   assert.equal(upstream[4], "https://api.302ai.cn/v1/responses");
 });
 
-test("study reuses authenticated selection and streaming without saving a highlight even when save=1", async t => {
+test("study streams only the fallback answer after a regional block and ignores save=1", async t => {
   const { db, sql } = database();
   t.after(() => sql.close());
   const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "private-key", OPENAI_API_KEY: "official-key" };
@@ -1334,6 +1349,7 @@ test("study reuses authenticated selection and streaming without saving a highli
   const entry = '[1,"Original","/əˈrɪdʒənəl/","形容词","最初的。","The original text.","原文。","该词修饰什么？","它修饰 text。","original",0,null]';
   const frame = (type: string, fields: object) => `data: ${JSON.stringify({ type, ...fields })}\n\n`;
   const upstream: Array<{ url: string; auth: string | null }> = [];
+  t.mock.method(console, "error", () => {});
   t.mock.method(AbortSignal, "timeout", (milliseconds: number) => {
     assert.equal(milliseconds, 150_000);
     return new AbortController().signal;
@@ -1348,6 +1364,7 @@ test("study reuses authenticated selection and streaming without saving a highli
     assert.equal(headers.get("User-Agent"), "Reader/1.0");
     assert.equal(headers.get("Accept"), "text/event-stream");
     upstream.push({ url: String(input), auth: headers.get("Authorization") });
+    if (input === "https://api.openai.com/v1/responses") return Response.json({ error: { code: "unsupported_country_region_territory", message: "official-key" } }, { status: 403 });
     return new Response(frame("response.output_text.delta", { delta: header }) + frame("response.output_text.delta", { delta: entry }) + frame("response.completed", { response: { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: header + entry }] }] } }), {
       headers: { "content-type": "text/event-stream" },
     });
@@ -1366,32 +1383,87 @@ test("study reuses authenticated selection and streaming without saving a highli
   assert.equal((await post({ csrf: "0".repeat(64) })).status, 403);
   assert.equal((await post({}, { Cookie: cookie.split("; ")[0]! })).status, 401);
   assert.equal((await post({ quote: "Unedited" })).status, 409);
-
-  const direct = await post({ provider: "openai", direct: "1" });
-  assert.equal(direct.status, 200);
-  assert.deepEqual(await direct.json(), { ok: true, favorite: true, direct: { kind: "openai", apiKey: "official-key" } });
+  assert.equal((await post({ provider: "openai", direct: "1", quote: "Unedited" })).status, 409);
   assert.equal(upstream.length, 0);
-  const inputs: Record<string, string>[] = [{}, { provider: "ai302", direct: "1" }];
-  for (const values of inputs) {
-    const response = await post(values);
-    assert.equal(response.status, 200);
-    assert.match(response.headers.get("content-type") ?? "", /^application\/x-ndjson/);
-    assert.deepEqual(
-      (await response.text())
-        .trim()
-        .split("\n")
-        .map(line => JSON.parse(line)),
-      [
-        { type: "delta", delta: header },
-        { type: "delta", delta: entry },
-        { type: "result", result: { ok: true, favorite: true, explanation: header + entry } },
-      ],
-    );
-  }
+  const response = await post();
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /^application\/x-ndjson/);
+  assert.deepEqual(
+    (await response.text())
+      .trim()
+      .split("\n")
+      .map(line => JSON.parse(line)),
+    [
+      { type: "delta", delta: header },
+      { type: "delta", delta: entry },
+      { type: "result", result: { ok: true, favorite: true, explanation: header + entry } },
+    ],
+  );
   assert.deepEqual(upstream, [
-    { url: "https://api.302.ai/v1/responses", auth: "Bearer private-key" },
+    { url: "https://api.openai.com/v1/responses", auth: "Bearer official-key" },
     { url: "https://api.302ai.cn/v1/responses", auth: "Bearer private-key" },
   ]);
+  assert.equal((sql.prepare("SELECT count(*) AS n FROM highlights").get() as { n: number }).n, 0);
+});
+
+test("study detail in HKG sends only the focused sentence and word to both providers during fallback", async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "proxy-key", OPENAI_API_KEY: "official-key" };
+  const { csrf, cookie } = await highlightSession(env);
+  const excerpt = structuredClone(page);
+  excerpt.properties.正文.rich_text[0]!.plain_text = "First sentence. Skip. Second sentence.";
+  const ranges = [
+    { start: 0, end: 14, quote: "First sentence." },
+    { start: 19, end: 34, quote: "Second sentence." },
+  ];
+  const detail = '["My second try was better.","我第二次做得更好。","Second 指哪个顺序？","它指第一个之后的位置。"]';
+  const upstream: Array<{ url: string; auth: string | null }> = [];
+  t.mock.method(console, "error", () => {});
+  let malformed = false;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [excerpt] });
+    assert.equal(init?.redirect, "manual");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("Accept"), "application/json");
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, "gpt-5.4");
+    assert.equal(body.store, false);
+    assert.equal(body.stream, undefined);
+    assert.deepEqual(JSON.parse(body.input.split("\n").at(-1).slice("数据：".length)), { 原句: "Second sentence.", 目标: "Second" });
+    assert.doesNotMatch(body.input, /First sentence|Skip\.|测试/);
+    upstream.push({ url: String(input), auth: headers.get("Authorization") });
+    if (!malformed && input === "https://api.302ai.cn/v1/responses") return Response.json({ error: { err_code: -10014, message: "proxy-key" } }, { status: 403 });
+    return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: malformed ? '["one field"]' : detail }] }] });
+  });
+  const post = (changes: Record<string, string> = {}, append?: [string, string]) => {
+    const body = new URLSearchParams({ csrf, action: "study", field: "original", ranges: JSON.stringify(ranges), focus: "Second", sentence: "1", save: "1", stream: "1", context: "paragraph", ...changes });
+    if (append) body.append(...append);
+    const request = new Request(url, { method: "POST", headers: { Origin: origin, Cookie: cookie, Accept: "application/json" }, body });
+    Object.defineProperty(request, "cf", { value: { colo: "HKG" } });
+    return worker.fetch(request, env);
+  };
+
+  const invalidTargets: Record<string, string>[] = [{ focus: "First" }, { focus: "" }, { sentence: "" }, { sentence: "2" }];
+  for (const changes of invalidTargets) assert.equal((await post(changes)).status, 400);
+  assert.equal((await post({}, ["focus", "First"])).status, 400);
+  assert.equal((await post({}, ["sentence", "0"])).status, 400);
+  assert.equal((await post({ ranges: JSON.stringify([ranges[0], { start: 19, end: 34, quote: "Second fragment." }]) })).status, 409);
+  assert.equal((await post({ provider: "openai", direct: "1", focus: "First" })).status, 400);
+  assert.equal(upstream.length, 0);
+
+  const response = await post({ provider: "openai", fallback: "0", direct: "1" });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, favorite: true, explanation: detail });
+  assert.deepEqual(upstream, [
+    { url: "https://api.302ai.cn/v1/responses", auth: "Bearer proxy-key" },
+    { url: "https://api.openai.com/v1/responses", auth: "Bearer official-key" },
+  ]);
+  malformed = true;
+  const invalidResponse = await post();
+  assert.equal(invalidResponse.status, 502);
+  assert.deepEqual(await invalidResponse.json(), { error: "未能生成完整单词详解，请稍后再试。" });
+  assert.equal(upstream.length, 3);
   assert.equal((sql.prepare("SELECT count(*) AS n FROM highlights").get() as { n: number }).n, 0);
 });
 
@@ -1419,7 +1491,7 @@ test("proxy explanation delivers text before completion and returns saved highli
       return response;
     }
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
-    assert.equal(input, "https://api.302.ai/v1/responses");
+    assert.equal(input, "https://api.302ai.cn/v1/responses");
     assert.equal(JSON.parse(String(init?.body)).stream, true);
     if (++calls === 2) return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "最终说明" }] }] });
     const stream = new ReadableStream<Uint8Array>({
@@ -1437,9 +1509,11 @@ test("proxy explanation delivers text before completion and returns saved highli
     report = resolve;
   });
   const action = { type: "explain", data: { action: "explain", field: "translation", start: "5", end: "7", quote: "重复", save: "1" } } as const;
-  const pending = performAction(code, action, undefined, undefined, undefined, text => {
-    chunks.push(text);
-    report();
+  const pending = submitReaderAction(code, action, {
+    onText: text => {
+      chunks.push(text);
+      report();
+    },
   });
   await first;
   assert.deepEqual(chunks, ["说明"]);
@@ -1456,7 +1530,7 @@ test("proxy explanation delivers text before completion and returns saved highli
   assert.equal((sql.prepare("SELECT id FROM highlights").get() as { id: string }).id, result.highlights?.[0]?.id);
   assert.ok(!JSON.stringify(result).includes("private"));
   const fallback: string[] = [];
-  const fallbackResult = await performAction(code, { ...action, data: { ...action.data, save: "0" } }, undefined, undefined, undefined, text => fallback.push(text));
+  const fallbackResult = await submitReaderAction(code, { ...action, data: { ...action.data, save: "0" } }, { onText: text => fallback.push(text) });
   assert.deepEqual(fallback, ["最终说明"]);
   assert.equal(fallbackResult.explanation, "最终说明");
   assert.equal(calls, 2);
@@ -1466,7 +1540,7 @@ test("proxy explanation delivers text before completion and returns saved highli
 test("proxy explanation authorizes streaming and safely handles upstream failure, timeout and downstream cancellation", { timeout: 3000 }, async t => {
   const { db, sql } = database();
   t.after(() => sql.close());
-  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "private-key" };
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "private-key", OPENAI_API_KEY: "official-key" };
   const { csrf, cookie } = await highlightSession(env);
   const encoder = new TextEncoder();
   let upstream!: ReadableStreamDefaultController<Uint8Array>;
@@ -1482,8 +1556,8 @@ test("proxy explanation authorizes streaming and safely handles upstream failure
   });
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [page] });
-    assert.equal(input, "https://api.302.ai/v1/responses");
     calls++;
+    assert.equal(input, "https://api.openai.com/v1/responses");
     upstreamSignal = init?.signal;
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -1510,7 +1584,7 @@ test("proxy explanation authorizes streaming and safely handles upstream failure
   assert.equal((await post({}, { Cookie: cookie.split("; ")[0]! })).status, 401);
   assert.equal(calls, 0);
   const decoder = new TextDecoder();
-  for (const failure of ["malformed", "incomplete", "timeout", "cancel"] as const) {
+  for (const failure of ["malformed", "incomplete", "regional", "timeout", "cancel"] as const) {
     const response = await post();
     const body = response.body!.getReader();
     const first = await body.read();
@@ -1522,11 +1596,13 @@ test("proxy explanation authorizes streaming and safely handles upstream failure
     }
     if (failure === "timeout") timer.abort();
     else if (failure === "incomplete") send('{"type":"response.incomplete","error":{"message":"private-key"}}');
+    else if (failure === "regional") send('{"type":"response.failed","response":{"error":{"code":"unsupported_country_region_territory","message":"private-key"}}}');
     else send("malformed private-key");
     const next = await body.read();
-    assert.deepEqual(JSON.parse(decoder.decode(next.value)), failure === "timeout" ? { type: "error", error: "解释超时，请重试。", status: 504 } : { type: "error", error: "未能生成完整解释，请稍后再试。", status: 502 });
+    const error = failure === "timeout" ? "解释超时，请重试。" : failure === "regional" ? "AI 服务不支持当前地区。" : "未能生成完整解释，请稍后再试。";
+    assert.deepEqual(JSON.parse(decoder.decode(next.value)), { type: "error", error, status: failure === "timeout" ? 504 : 502 });
     assert.equal((await body.read()).done, true);
   }
-  assert.equal(cancelled, 4);
-  assert.equal(calls, 4);
+  assert.equal(cancelled, 5);
+  assert.equal(calls, 5, "a partial answer or cancellation must never start another provider");
 });

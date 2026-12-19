@@ -76,27 +76,45 @@ test("polyfilled APIs stay allowed until the matching client-polyfills import is
   assert.deepEqual(check({ "src/routes/app.tsx": usePolyfills }, withoutPolyfill(POLYFILL_MODULES[4])), ["src/routes/app.tsx:7 URLSearchParams.size"]);
 });
 
-test("server files and string-only client imports are outside the runtime denylist", () => {
+test("client imports cannot reach server modules through direct imports, re-exports or lazy routes", () => {
   assert.deepEqual(
     check({
       "src/routes/app.tsx": 'import { load } from "../index.ts";\nexport function App() { return load(); }',
       "src/index.ts": "export function load() { AbortSignal.timeout(1); crypto.randomUUID(); }",
     }),
-    [],
+    ["src/index.ts:1 server module reachable from client"],
   );
   assert.deepEqual(
     check({
-      "src/routes/app.tsx": 'import { LABEL } from "../reader/favorite.ts";\nexport function App() { return LABEL; }',
-      "src/reader/favorite.ts": 'export const LABEL = "ok";\nexport function serverOnly() { crypto.randomUUID(); }',
+      "src/routes/app.tsx": 'export const open = () => import("../reader/panel.ts");',
+      "src/reader/panel.ts": 'export { login } from "../server/auth.ts";',
+      "src/server/auth.ts": "export function login() {}",
+    }),
+    ["src/server/auth.ts:1 server module reachable from client"],
+  );
+  assert.deepEqual(
+    check({
+      "src/routes/app.tsx": 'export const open = () => import("../reader/panel.ts");',
+      "src/reader/panel.ts": "export const copy = () => structuredClone({});",
+    }),
+    ["src/reader/panel.ts:1 structuredClone"],
+  );
+});
+
+test("string-only client imports are outside the runtime denylist", () => {
+  assert.deepEqual(
+    check({
+      "src/routes/app.tsx": 'import { LABEL } from "../reader/labels.ts";\nexport function App() { return LABEL; }',
+      "src/reader/labels.ts": 'export const LABEL = "ok";\nexport function serverOnly() { crypto.randomUUID(); }',
     }),
     [],
   );
   assert.deepEqual(
     check({
-      "src/routes/app.tsx": 'import { serverOnly } from "../reader/favorite.ts";\nexport function App() { return serverOnly(); }',
-      "src/reader/favorite.ts": 'export const LABEL = "ok";\nexport function serverOnly() { crypto.randomUUID(); }',
+      "src/routes/app.tsx": 'import { serverOnly } from "../reader/labels.ts";\nexport function App() { return serverOnly(); }',
+      "src/reader/labels.ts": 'export const LABEL = "ok";\nexport function serverOnly() { crypto.randomUUID(); }',
     }),
-    ["src/reader/favorite.ts:2 crypto.randomUUID"],
+    ["src/reader/labels.ts:2 crypto.randomUUID"],
   );
   assert.deepEqual(check({ "src/routes/app.tsx": 'export function App() { const label = "structuredClone("; const re = /new ResizeObserver/; return label ?? re; }' }), []);
 });
