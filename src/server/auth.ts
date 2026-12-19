@@ -1,6 +1,6 @@
 import { clearedSessionCookie, readerAccess, type AccessBindings } from "./access.ts";
 import { PIN_FIELD, pinFormScript } from "./pin-form.ts";
-import { isPrivateReaderPath, legacyReaderTarget, loginHref, readerPrefix, readerPath } from "../reader/paths.ts";
+import { isPrivateReaderPath, legacyReaderTarget, loginHref, readerHref, readerPrefix, readerPath } from "../reader/paths.ts";
 import { EINK_STYLE } from "../reader/style.ts";
 
 const AUTH_STYLE = `
@@ -201,7 +201,7 @@ export function readLogout(request: Request): Response {
       return new Response("请求无效，请重试。", { status: 403, headers: { "Cache-Control": "no-store" } });
     }
   }
-  return new Response(null, { status: 303, headers: { Location: readerPrefix(pathname) + "/reader", "Cache-Control": "no-store", "Set-Cookie": clearedSessionCookie(request) } });
+  return new Response(null, { status: 303, headers: { Location: readerHref(readerPrefix(pathname)), "Cache-Control": "no-store", "Set-Cookie": clearedSessionCookie(request) } });
 }
 
 function destination(url: URL): string {
@@ -211,10 +211,10 @@ function destination(url: URL): string {
     const target = new URL(value, url.origin);
     const pathname = legacyReaderTarget(target.pathname) ?? target.pathname;
     if (target.origin === url.origin && isPrivateReaderPath(pathname)) {
-      return (prefix || readerPrefix(pathname)) + readerPath(pathname) + target.search + target.hash;
+      return readerHref(prefix || readerPrefix(pathname), readerPath(pathname)) + target.search + target.hash;
     }
   } catch {}
-  return prefix + "/reader";
+  return readerHref(prefix);
 }
 
 export async function readLogin(request: Request, env: AccessBindings): Promise<Response> {

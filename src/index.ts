@@ -1,5 +1,5 @@
 import { captureException, logger } from "@sentry/core";
-import { legacyReaderTarget, readerPrefix } from "./reader/paths.ts";
+import { legacyReaderTarget, readerHref, readerPrefix } from "./reader/paths.ts";
 import { readLogin, readLogout, readSession } from "./server/auth.ts";
 import { readProgress } from "./server/progress.ts";
 import { articleAction, selectionRequest } from "./server/article-actions.ts";
@@ -48,7 +48,7 @@ const worker = {
         return readerError("未找到文章。", 404);
       case "missing-page": {
         if (request.method !== "GET" && request.method !== "HEAD") return new Response("Not found", { status: 404 });
-        const page = einkDocument("未找到文章", `<h1>未找到文章</h1><p>请检查链接是否完整。</p><a class="btn" href="${readerPrefix(url.pathname)}/reader">返回列表</a>`);
+        const page = einkDocument("未找到文章", `<h1>未找到文章</h1><p>请检查链接是否完整。</p><a class="btn" href="${readerHref(readerPrefix(url.pathname))}">返回列表</a>`);
         return new Response(request.method === "HEAD" ? null : page, { status: 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
       }
       case "missing":

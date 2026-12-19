@@ -3,6 +3,7 @@ import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-r
 import { useEffect, useState, type ReactNode } from "react";
 import { editionPrefix } from "../reader/edition.ts";
 import { KINDLE_BOOT_SCRIPT } from "../reader/kindle-boot.ts";
+import { readerHref } from "../reader/paths.ts";
 import { publicWordbookPath } from "../reader/wordbook.ts";
 import { EINK_STYLE } from "../reader/style.ts";
 
@@ -31,7 +32,7 @@ export const Route = createRootRoute({
       <button type="button" className="btn" onClick={reset}>
         重试
       </button>
-      <a className="btn" href={editionPrefix() + "/reader"}>
+      <a className="btn" href={readerHref(editionPrefix())}>
         返回列表
       </a>
     </main>
@@ -39,7 +40,7 @@ export const Route = createRootRoute({
   notFoundComponent: () => (
     <main className="reader-error">
       <p>未找到页面。</p>
-      <a className="btn" href={editionPrefix() + "/reader"}>
+      <a className="btn" href={readerHref(editionPrefix())}>
         返回列表
       </a>
     </main>

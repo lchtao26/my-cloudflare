@@ -2,7 +2,7 @@ import * as Sentry from "@sentry/tanstackstart-react";
 import { sentryDataCollection, tracesSampleRate } from "./sentry-options.ts";
 import { createRouter } from "@tanstack/react-router";
 import { editionPrefix } from "./reader/edition.ts";
-import { readerPath } from "./reader/paths.ts";
+import { readerHref, readerPath } from "./reader/paths.ts";
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter() {
@@ -17,7 +17,7 @@ export function getRouter() {
             return url;
           },
           output: ({ url }) => {
-            url.pathname = prefix + url.pathname;
+            url.pathname = readerHref(prefix, url.pathname);
             return url;
           },
         }

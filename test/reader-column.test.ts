@@ -41,7 +41,7 @@ async function openReader(t: TestContext, article: ReaderArticle, study?: string
     const request = route.request();
     const { origin, pathname } = new URL(request.url());
     if (origin !== "https://reader.test") return route.abort();
-    if (/^\/(?:e-reader\/)?(?:r\/abc123|reader|settings)$/.test(pathname)) return route.fulfill({ path: "dist/client/_shell.html" });
+    if (/^\/(?:reader|e-reader|(?:e-reader\/)?(?:r\/abc123|settings))$/.test(pathname)) return route.fulfill({ path: "dist/client/_shell.html" });
     if (pathname.startsWith("/assets/")) return route.fulfill({ path: join("dist/client", pathname) });
     if (pathname === "/api/r/abc123") return route.fulfill({ json: article });
     if (pathname === "/api/read") return route.fulfill({ json: { kind: "articles", items: [article.item], hasMore: false } });
@@ -118,9 +118,16 @@ test("Kindle path survives SPA links, reload, login targets and Back until expli
   await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: false } }));
   await page.goto("https://reader.test/settings");
   await page.getByRole("link", { name: /切换到 Kindle 版/ }).click();
-  await page.waitForURL("https://reader.test/e-reader/reader");
+  await page.waitForURL("https://reader.test/e-reader");
   const login = page.getByRole("link", { name: "登录" });
-  assert.equal(await login.getAttribute("href"), "/e-reader/auth?next=%2Fe-reader%2Freader");
+  assert.equal(await login.getAttribute("href"), "/e-reader/auth?next=%2Fe-reader");
+  assert.equal(await page.locator("html.kindle-scribe").count(), 1);
+  await page.getByRole("link", { name: "阅读", exact: true }).click();
+  await page.waitForURL("https://reader.test/e-reader?tab=reading");
+  await page.reload();
+  assert.equal(await login.getAttribute("href"), "/e-reader/auth?next=%2Fe-reader%3Ftab%3Dreading");
+  await page.getByRole("link", { name: "全部", exact: true }).click();
+  await page.waitForURL("https://reader.test/e-reader");
   const item = page.locator("a.item-link").first();
   assert.equal(await item.getAttribute("href"), "/e-reader/r/abc123");
   await item.click();
@@ -128,7 +135,7 @@ test("Kindle path survives SPA links, reload, login targets and Back until expli
   await page.reload();
   await page.locator("#body-body").waitFor();
   await page.goBack();
-  await page.waitForURL("https://reader.test/e-reader/reader");
+  await page.waitForURL("https://reader.test/e-reader");
   await page.getByRole("link", { name: "账户", exact: true }).click();
   await page.waitForURL("https://reader.test/e-reader/settings");
   assert.equal(await login.getAttribute("href"), "/e-reader/auth?next=%2Fe-reader%2Fsettings");

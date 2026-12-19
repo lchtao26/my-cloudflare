@@ -303,12 +303,17 @@ test("Kindle login and logout retain the edition, limit return paths and share t
   assert.deepEqual(await (await worker.fetch(new Request(origin + "/api/session", { headers }), env)).json(), { authenticated: true });
   const legacyNext = await worker.fetch(new Request(origin + "/e-reader/auth?next=" + encodeURIComponent(next.replace("/e-reader/", "/kindle/")), { headers }), env);
   assert.equal(legacyNext.headers.get("Location"), origin + next);
-  for (const target of ["//evil.example/reader", "/e-reader//reader", "/e-reader/api/session", "/e-reader/e-reader/reader"]) {
+  for (const home of ["/e-reader", "/kindle/reader", "/reader"]) {
+    const target = encodeURIComponent(home + "?tab=reading&page=2#list");
+    const result = await worker.fetch(new Request(origin + "/e-reader/auth?next=" + target, { headers }), env);
+    assert.equal(result.headers.get("Location"), origin + "/e-reader?tab=reading&page=2#list");
+  }
+  for (const target of ["//evil.example/reader", "/e-reader/reader?tab=reading", "/e-reader//reader", "/e-reader/api/session", "/e-reader/e-reader/reader"]) {
     const result = await worker.fetch(new Request(origin + "/e-reader/auth?next=" + encodeURIComponent(target), { headers }), env);
-    assert.equal(result.headers.get("Location"), origin + "/e-reader/reader");
+    assert.equal(result.headers.get("Location"), origin + "/e-reader");
   }
   const logout = await worker.fetch(new Request(origin + "/e-reader/logout", { method: "POST", headers: { ...headers, Origin: origin } }), env);
-  assert.equal(logout.headers.get("Location"), "/e-reader/reader");
+  assert.equal(logout.headers.get("Location"), "/e-reader");
   assert.match(logout.headers.get("Set-Cookie")!, /Max-Age=0/);
   assert.equal((await worker.fetch(new Request(origin + "/e-reader/api/session"), env)).status, 404);
   const standard = await worker.fetch(new Request(origin + "/auth", { headers: { "User-Agent": "Kindle Silk/80.0" } }), env);
@@ -320,7 +325,7 @@ test("old Kindle links redirect to the equivalent e-reader page and preserve the
   for (const suffix of ["", "/", "/reader?tab=reading&page=2", "/settings?view=highlights", "/r/abc123", "/s/abc123", "/auth?next=%2Fkindle%2Freader"]) {
     const response = await worker.fetch(new Request(origin + "/kindle" + suffix), env);
     assert.equal(response.status, 307);
-    assert.equal(response.headers.get("Location"), "/e-reader" + (suffix.length <= 1 ? "/reader" : suffix));
+    assert.equal(response.headers.get("Location"), "/e-reader" + (suffix === "/" ? "" : suffix.replace(/^\/reader/, "")));
   }
   for (const suffix of ["r/abc123", "settings"]) {
     const response = await worker.fetch(new Request(origin + "/kindle/" + suffix, { method: "POST" }), env);

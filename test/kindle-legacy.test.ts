@@ -9,14 +9,18 @@ import { openClientDist } from "./client-runtime-guard.ts";
 
 test("only a complete Kindle path segment selects the reader edition", () => {
   assert.equal(readerPrefix("/e-reader"), "/e-reader");
-  assert.equal(readerPrefix("/e-reader/reader"), "/e-reader");
+  assert.equal(readerPrefix("/e-reader/settings"), "/e-reader");
   assert.equal(readerPrefix("/e-readers/reader"), "");
+  assert.equal(readerPath("/e-reader"), "/reader");
+  assert.ok(isPrivateReaderPath("/e-reader"));
+  assert.equal(isPrivateReaderPath("/"), false);
   assert.equal(readerPath("/e-reader/r/abc123"), "/r/abc123");
-  for (const path of ["/reader", "/settings/", "/r/abc123"]) {
+  assert.ok(isPrivateReaderPath("/reader"));
+  for (const path of ["/settings/", "/r/abc123"]) {
     assert.ok(isPrivateReaderPath(path));
     assert.ok(isPrivateReaderPath("/e-reader" + path));
   }
-  for (const path of ["/e-reader/other", "/e-reader//reader", "/e-reader/../reader", "/e-reader/e-reader/reader", "/e-reader/api/read", "/e-reader/s/abc123"]) {
+  for (const path of ["/e-reader/reader", "/e-reader/reader/", "/e-reader/other", "/e-reader//reader", "/e-reader/../reader", "/e-reader/e-reader/reader", "/e-reader/api/read", "/e-reader/s/abc123"]) {
     assert.equal(isPrivateReaderPath(path), false);
   }
 });

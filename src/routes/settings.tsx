@@ -101,7 +101,7 @@ function AccountOptions({ openWordbook }: { openWordbook: () => void }) {
         </span>
         <ReaderIcon name="next" size={16} />
       </button>
-      <a className="settings-row settings-section" href={kindle ? "/reader" : E_READER_PREFIX + "/reader"}>
+      <a className="settings-row settings-section" href={kindle ? "/reader" : E_READER_PREFIX}>
         <span className="settings-label">
           {kindle ? "切换到标准版" : "切换到 Kindle 版"}
           <span className="settings-detail">{kindle ? "使用系统选字，外观跟随系统" : "长按段落摘录，固定白底黑字"}</span>
