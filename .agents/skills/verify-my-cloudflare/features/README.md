@@ -16,13 +16,13 @@ Start with [launch and doctor](../SKILL.md). The feature ID is the filename with
 | [选字与摘录](selection.md)      | Native selection, Enter or long press            | Exact excerpt, order and scope survive changes to the selection                 |
 | [划线](highlights.md)           | 选择文字, saved mark, 账户 → 划线                | Correct saved range, article anchor, relocation and deletion after reload       |
 | [解释](explanation.md)          | 解释 from Zen or a saved mark                    | Stream matches the excerpt. Retry cannot duplicate a saved range                |
-| [生词本](wordbook.md)           | 选文 → 生词 or 账户 → 生词本                     | Signed-in readers can save, search and remove contexts. Guest reads are denied. |
+| [生词本](wordbook.md)           | 选文 → 生词 or 账户 → 生词本                     | Save and find contexts. Remove a word with all its contexts. Deny guest reads.  |
 | [订阅与图片](feeds.md)          | Book, excerpt and later RSS links                | Parse items, open the linked article and decode proxied images                  |
-| [只读链接](public-api.md)       | Favorites, highlights and wordbook endpoints     | Key scope, cursor order, private no-store responses and denial paths            |
+| [只读链接](collection-links.md) | Favorites, highlights and wordbook endpoints     | Key scope, cursor order, private no-store responses and denial paths            |
 
 ## Run order
 
 1. If testing missing configuration, start the default instance, check disabled login and 403 for the three bare collection paths, retain proof and clean up. Configuration is fixed at launch.
 2. For full authenticated coverage launch once with temporary local auth. Stay signed out first. Cover home, search, reading, related, sharing, local progress, account and favorite cancellation. Check the action routes before entering credentials.
 3. Sign in. Revisit account and guarded routes. Select text, try explanation and vocabulary capture, save a highlight, follow it from settings and expand **只读链接** to issue links while rows exist. Check progress in independent sessions. Check the three links without cookies. Check guest settings hide personal records and unauthenticated reader APIs deny access. Remove only test words and test marks, verify the fresh state and sign out. Exercise the feeds before teardown.
-4. Apply the [interaction checks](../references/interaction-states.md) and [device matrix](../references/device-matrix.md) across these journeys. Record [results and evidence](../references/evidence.md). Keep production builds, isolated Workers and simulated responses distinguishable.
+4. Apply the [interaction checks](../references/interaction-states.md) and [compare reader editions](../references/device-matrix.md#compare-reader-editions) across these journeys. Record [results and evidence](../references/evidence.md). Keep production builds, isolated Workers and simulated responses distinguishable.

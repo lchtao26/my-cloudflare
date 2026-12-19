@@ -18,5 +18,5 @@ For each applicable asynchronous action, capture the starting screen, the input 
 
 - On a normal article record favorite state before selection. Save, reopen and remove a local highlight. Require no favorite POST and no change to that state. Repeat the no-POST check for both HTML action addresses and for later reading. Count the intentional favorite request separately with a safe seed or a boundary test.
 - Opening a confirmation, entering a PIN in a standalone favorite form, cancelling verification or abandoning login must not commit the pending change. The login keypad and dock prompt have different submit behavior.
-- Record the original highlight IDs and ranges before an explanation. Explicit selections can save before streaming finishes. Retry must not duplicate a mark. Study alone creates none.
+- Record the original highlight IDs and ranges before an explanation. Explicit selections can save before streaming finishes. Retry must not duplicate a mark. Choosing **生词** alone must leave highlights unchanged.
 - Compare the first visible paragraph when switching modes or toggling controls. In a fresh public share context, check for absence of progress requests, new local progress entries and private controls.
