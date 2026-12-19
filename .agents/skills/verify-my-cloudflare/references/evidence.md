@@ -24,7 +24,7 @@ Save a JSON array as `claims.json` in the evidence directory. Each object uses a
 ```json
 [
   { "id": "list-categories", "status": "live", "detail": "Opened the default category and checked its active tab.", "proof": "before.json", "frames": [{ "path": "home.png", "title": "全部", "action": "Open /reader" }] },
-  { "id": "study-speech", "status": "unverified", "detail": "The local Worker supplied no lesson. Device speech could not be tested." }
+  { "id": "wordbook-speech", "status": "unverified", "detail": "No local voice was available on the device." }
 ]
 ```
 

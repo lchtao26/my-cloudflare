@@ -11,7 +11,7 @@ Readers can view saved highlights publicly and signed-in readers can save, remov
 
 ## How to get to it (user POV)
 
-Open `/settings?view=highlights` through 账户 → 划线, or open a normal `/r/{code}` article. Signed in, select text and choose 划线; tap a saved mark for 解释, 学习, 复制 and 取消划线. Expand 待定位 in the list to manage unmatched quotes.
+Open `/settings?view=highlights` through 账户 → 划线, or open a normal `/r/{code}` article. Signed in, select text and choose 划线; tap a saved mark for 解释, 生词, 复制 and 取消划线. Expand 待定位 in the list to manage unmatched quotes.
 
 ## Driving it with Orca
 

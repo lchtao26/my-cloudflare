@@ -6,7 +6,7 @@ Public clients can page through favorite articles, highlights and saved words wi
 
 - `public-api-favorites` The favorites endpoint returns public article summaries with cursor pagination.
 - `public-api-highlights` The highlights endpoint returns public quotes and article summaries with cursor pagination.
-- `public-api-wordbook` The reader HTML advertises the wordbook JSON link. Each item contains the saved word, sentence, translation and public source.
+- `public-api-wordbook` The reader HTML advertises the wordbook JSON link. Check descending updatedAt and id, first sentence and source, and contexts with public share links. Check the selected substring at each known offset. A legacy position can be null. New words have no generated gloss or translation.
 - `public-api-errors` Missing configuration and invalid requests return explicit uncached errors.
 
 ## How to get to it (user POV)

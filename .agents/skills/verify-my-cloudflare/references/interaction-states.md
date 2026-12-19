@@ -11,7 +11,7 @@ For each applicable asynchronous action, capture the starting screen, the input 
 | Favorite, later, highlight, relocation or delete | Count outgoing mutations. Check repeated taps and cancellation                   | Compare identities before, after and on fresh read. Retry once. Check unrelated state is unchanged       |
 | Local and remote progress                        | Keep the text readable during sync and errors                                    | Check the stored position after reconnect and in another context. Backward reading cannot reduce it      |
 | Wordbook save, search, more and removal          | Capture pending lookup, save and removal. Check for the disclosure before saving | Compare a fresh anonymous search, public JSON and D1 after each change. Check cancellation keeps the row |
-| Explanation, study, speech                       | Capture first partial response, later content, interruption and close            | Retry, switch service where available, compare the excerpt and saved marks, check playback stops         |
+| Explanation and speech                           | Capture first partial response, later content, interruption and close            | Retry, compare the excerpt and saved marks, check playback stops                                         |
 
 ## Cross-feature checks
 

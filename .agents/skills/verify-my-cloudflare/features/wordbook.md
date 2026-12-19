@@ -1,25 +1,29 @@
 # Public wordbook
 
-Anyone can browse saved words. Publishing a word requires a signed-in reader and an explicit action.
+Anyone can read the public wordbook. Signed-in readers publish selected text and nearby sentences by choosing 生词.
 
 ## Sub-features
 
-- `wordbook-save` publishes a word with its original sentence and translation once per language and headword.
-- `wordbook-browse` lets a guest search by headword, reading, gloss or sentence and open a public source.
-- `wordbook-remove` requires a signed-in user and confirmation. Cancelling preserves the word.
+- `wordbook-save` saves verified text, its sentence and source without an AI request or a new highlight.
+- `wordbook-contexts` keeps distinct positions together and deduplicates retries.
+- `wordbook-browse` lets visitors search, expand a word, hide previews and follow public sources.
+- `wordbook-speech` uses local speech only and stops on dismissal.
+- `wordbook-remove` requires authentication and confirmation before deleting a word and all its contexts.
 
 ## How to get to it (user POV)
 
-Open 账户 → 单词本. To add a word, sign in and choose 学习 on a selection or a saved mark. Open the entry and choose 加入单词本. The lesson also links to 单词本.
+Choose 账户 → 生词本 in either edition. To save, sign in and select text, tap a saved mark, or long-press a paragraph under `/e-reader` to open 专注摘录. Check the public disclosure before choosing 生词.
 
 ## Driving it with Orca
 
-Use an isolated local D1. Record the initial list, highlights and favorite state. Use an authorized short lesson or label the model response as simulated. Check the public disclosure beside the save action. Capture saving, completion and a fresh read. Repeat with the same headword in a different sentence. Check D1 and the [public API](public-api.md) retain one row and its first sentence.
+Use local auth and isolated D1. Record the initial list, highlights and favorite state. Capture the selection, 正在收录, success and a fresh read. Check the only write is save-word. Interrupt a save, retry, then close during a pending save and check that completion does not reopen the dialog. Closing the book should restore the prior selection in 专注摘录.
 
-In a separate anonymous profile, open 单词本. Try a matching reading, a translation and an absent word. Clear the search. With more than 20 entries choose 加载更多 and check earlier entries remain. Verify 查看出处 points to the public article and no removal control appears.
+Repeat the same selection. Check 该语境已收录. Select another occurrence and check one word with both contexts in the [public API](public-api.md). Verify same-paragraph neighbors, source links, the selected substring and independent noncontiguous ranges. Confirm favorites and highlights are unchanged.
 
-Signed in, cancel removal and refresh. Then remove only the test word and check the refreshed guest view, API and local D1. Confirm that neither highlights nor favorites changed.
+In an anonymous profile search by word, neighboring sentence, source and an absent term. Try 仅看生词, 显示原句 and the source link. With more than 20 entries search for an unloaded word and test 加载更多. Check the absence of removal controls. Test playback with a local voice and close during playback.
+
+Signed in, cancel removal and refresh. Then remove only the test word and check the guest view, API and D1 for orphaned contexts.
 
 ## Gotchas
 
-The helper omits AI credentials. A successful list read alone cannot prove saving works. Check session state in each profile. Keep private excerpts and credentials out of shared evidence.
+The helper omits AI credentials. Word capture must still work. Record missing local voices separately. Use only disposable text for shared screenshots. Keep live articles, credentials and cookies out of shared evidence.

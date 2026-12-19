@@ -5,7 +5,7 @@ Readers can request an AI explanation for a paragraph, selected text or a saved 
 ## Sub-features
 
 - `paragraph-explain` shows the exact excerpt and streams the explanation as Markdown when AI is configured.
-- `ai-routing` routes explanations, lessons and word details automatically in the Worker.
+- `ai-routing` routes explanations automatically in the Worker.
 - `explanation-retry` distinguishes unavailable configuration from interrupted generation and permits retry where offered.
 - `explanation-save` saves an explicit selection when generation starts, without duplicating it on retry; default scopes and saved marks do not create new highlights.
 
