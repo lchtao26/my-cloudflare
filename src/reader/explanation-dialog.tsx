@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Spinner } from "./loading.tsx";
 import { ReaderDialog } from "./dialog.tsx";
 import type { explanationMarkdown } from "./explanation-markdown.ts";
 import { ReaderIcon } from "./icons.tsx";
@@ -60,7 +61,7 @@ export function ExplanationDialog({ session, lang, result, pending, error, unava
           <div className="explanation-heading">
             <ReaderIcon name="explain" size={18} />
             解释
-            <span role="status">{pending ? (partial ? "生成中…" : "正在生成…") : ""}</span>
+            <span role="status">{pending && <Spinner label={partial ? "生成中…" : "正在生成…"} />}</span>
           </div>
           <div id="explanation-text" aria-busy={pending}>
             {nodes ? renderMarkdown(nodes) : text}

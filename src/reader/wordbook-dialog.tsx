@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Spinner } from "./loading.tsx";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ReaderDialog } from "./dialog.tsx";
 import { ReaderIcon } from "./icons.tsx";
@@ -147,7 +148,7 @@ export function WordbookDialog({ dismiss, saving = false, saved }: { dismiss: ()
         <header className="wordbook-header">
           <div className="wordbook-title">
             <h1>生词本</h1>
-            <span role="status">{saving ? "正在收录…" : !lookingUp && list.data ? count : ""}</span>
+            <span role="status">{saving ? <Spinner label="正在收录…" /> : !lookingUp && list.data ? count : ""}</span>
             <button type="button" onClick={event => event.currentTarget.closest("dialog")?.close()} aria-label="关闭生词本">
               <ReaderIcon name="close" />
             </button>
@@ -203,7 +204,7 @@ export function WordbookDialog({ dismiss, saving = false, saved }: { dismiss: ()
           <p className="wordbook-empty">关闭后仍会继续收录。</p>
         ) : lookingUp ? (
           <p className="wordbook-empty" role="status">
-            正在查找…
+            <Spinner label="正在查找…" />
           </p>
         ) : words.length ? (
           <ul className="wordbook-list">
@@ -228,12 +229,14 @@ export function WordbookDialog({ dismiss, saving = false, saved }: { dismiss: ()
                         <span>
                           移除「{item.head}」的全部 {item.contexts.length} 处语境？
                         </span>
-                        <button type="button" disabled={remove.isPending} onClick={() => setDeleting("")}>
-                          取消
-                        </button>
-                        <button type="button" disabled={remove.isPending} onClick={() => remove.mutate(item)}>
-                          {remove.isPending ? "移除中…" : "确认移除"}
-                        </button>
+                        <div>
+                          <button type="button" disabled={remove.isPending} onClick={() => setDeleting("")}>
+                            取消
+                          </button>
+                          <button type="button" disabled={remove.isPending} aria-busy={remove.isPending} onClick={() => remove.mutate(item)}>
+                            {remove.isPending ? <Spinner label="移除中…" /> : "确认移除"}
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       <button className="wordbook-remove" type="button" disabled={remove.isPending} aria-label={`从生词本移除 ${item.head}`} onClick={() => setDeleting(item.id)}>
@@ -251,8 +254,8 @@ export function WordbookDialog({ dismiss, saving = false, saved }: { dismiss: ()
           {speech.notice && <span>{speech.notice}</span>}
         </div>
         {!saving && !waiting && list.hasNextPage && (
-          <button className="wordbook-more btn" type="button" disabled={list.isFetching || list.isPaused} onClick={() => void list.fetchNextPage()}>
-            {list.isFetchingNextPage ? "加载中…" : list.isFetchNextPageError ? "加载失败，重试" : "加载更多"}
+          <button className="wordbook-more btn" aria-busy={list.isFetchingNextPage} type="button" disabled={list.isFetching || list.isPaused} onClick={() => void list.fetchNextPage()}>
+            {list.isFetchingNextPage ? <Spinner label="加载中…" /> : list.isFetchNextPageError ? "加载失败，重试" : "加载更多"}
           </button>
         )}
       </div>

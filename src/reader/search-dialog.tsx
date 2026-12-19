@@ -1,4 +1,5 @@
 import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
+import { Spinner } from "./loading.tsx";
 import { Link } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type FormEvent, type KeyboardEvent } from "react";
 import { readerByline, type ReadCategory, type ReaderItem, type ReaderSearchResult } from "./data.ts";
@@ -240,7 +241,7 @@ export function SearchResults({ search: { input, query, resultsRef, submitted },
       {!submitted && <p className="search-state">{currentCode || input.value.trim() ? "按回车或点「搜索」" : "可搜标题、作者或正文"}</p>}
       {submitted && query.isLoading && (
         <p className="search-state" role="status">
-          正在搜索…
+          <Spinner label="正在搜索…" />
         </p>
       )}
       {submitted && query.isSuccess && !query.isPaused && !items.size && !query.hasNextPage && (
@@ -290,7 +291,9 @@ export function SearchResults({ search: { input, query, resultsRef, submitted },
         query.hasNextPage && (
           <div className="search-more" aria-live="polite" aria-busy={query.isFetchingNextPage}>
             {query.isFetchingNextPage ? (
-              <p className="search-state">加载中…</p>
+              <p className="search-state">
+                <Spinner label="加载中…" />
+              </p>
             ) : (
               <button type="button" className="btn" onClick={() => void query.fetchNextPage()}>
                 {query.isFetchNextPageError ? "加载失败，重试" : "加载更多"}

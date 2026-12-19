@@ -160,7 +160,7 @@ const KEYPAD_SCRIPT = `(function(){
     if (e.isComposing) return;
     if (/[^0-9]/.test(pin.value)) pin.value = pin.value.replace(/[^0-9]/g, "");
     erase.disabled = !pin.value.length;
-    progress.textContent = pin.value.length === 6 ? "正在登录…" : "";
+    progress.hidden = pin.value.length !== 6;
     if (error) {
       error.textContent = "";
       pin.removeAttribute("aria-invalid");
@@ -255,7 +255,7 @@ export async function readLogin(request: Request, env: AccessBindings): Promise<
       `<form id="auth-form" method="post" action="${loginHref(prefix, next)}">`,
       '<svg class="auth-lock" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><rect x="4.5" y="10" width="15" height="11" rx="3"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14.5v2"/></svg>',
       `<input type="hidden" name="csrf" value="${htmlText(csrf)}">${pinField}`,
-      `<div class="auth-feedback">${error ? `<p id="auth-error" role="alert">${htmlText(error)}</p>` : ""}<div id="auth-progress" role="status"></div></div>`,
+      `<div class="auth-feedback">${error ? `<p id="auth-error" role="alert">${htmlText(error)}</p>` : ""}<div role="status"><span id="auth-progress" hidden><span class="reader-spinner" aria-hidden="true"></span><span class="visually-hidden">正在登录…</span></span></div></div>`,
       '<button class="btn" type="submit">进入阅读</button></form>',
       loginKeys(htmlText(next)),
       "</main>",

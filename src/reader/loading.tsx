@@ -1,9 +1,23 @@
+export function Spinner({ label }: { label?: string }) {
+  return (
+    <>
+      <span className="reader-spinner" aria-hidden="true" />
+      {label && <span className="visually-hidden">{label}</span>}
+    </>
+  );
+}
+
 export function LoadingStatus({ offline, pulse = false }: { offline: boolean; pulse?: boolean }) {
-  const showRings = pulse && !offline;
   return (
     <p className="loading" role="status">
-      {showRings && <span className="loader" aria-hidden="true" />}
-      <span className={showRings ? "visually-hidden" : undefined}>{offline ? "当前离线，联网后自动重试。" : "正在加载…"}</span>
+      {offline ? (
+        "当前离线，联网后自动重试。"
+      ) : (
+        <>
+          {pulse ? <span className="loader" aria-hidden="true" /> : <Spinner />}
+          <span className="visually-hidden">正在加载…</span>
+        </>
+      )}
     </p>
   );
 }

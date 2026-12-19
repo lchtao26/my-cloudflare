@@ -76,8 +76,10 @@ html:not([data-reader-pointer]) .wordbook-search input:focus, .kindle-scribe .wo
 .word-context a svg { flex:none; margin-left:12px; }
 #wordbook-dialog button.wordbook-remove { margin-left: 16px; font-weight: 400; color: var(--muted); font-size: 14px; }
 .wordbook-delete { display: flex; width: 100%; align-items: center; flex-wrap: wrap; justify-content: flex-end; font-size: 14px; }
-.wordbook-delete span { max-width: 100%; margin-right: auto; }
+.wordbook-delete > span { max-width: 100%; margin-right: auto; }
+.wordbook-delete > div { display: flex; flex: none; }
 #wordbook-dialog .wordbook-delete button { margin-left: 10px; }
-.wordbook-more { display: flex; margin: 12px auto; }
+#wordbook-dialog .wordbook-delete button:last-child { min-width: 4em; }
+.wordbook-more { display: flex; min-width: calc(4em + 34px); margin: 12px auto; }
 .wordbook-empty { margin: 28px 0; color: var(--muted); text-align: center; }
 `;

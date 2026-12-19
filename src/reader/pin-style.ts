@@ -1,6 +1,8 @@
 export const PIN_STYLE = `
 .pin-wrap { position: relative; }
 label[for="pin"] { font: 15px/1.5 var(--ui); }
+.pin-form > p:first-child { display: flex; align-items: center; justify-content: space-between; }
+.pin-form [role=status] { display: flex; flex: none; width: 18px; margin-left: 8px; }
 .pin-form > p:first-child, #auth-form > p:first-of-type { margin: 0 0 0.75rem; }
 .pin-message, #auth-form #auth-error { margin: 0.75rem 0 0; color: var(--ink); font: 14px/1.5 var(--ui); }
 input#pin{box-sizing:border-box;display:block;width:100%;

@@ -16,7 +16,7 @@ import { PinForm } from "./pin-dialog.tsx";
 import { RelatedDialog } from "./related-dialog.tsx";
 import { ArticleDock } from "./article-menu.tsx";
 import { copyText } from "./clipboard.ts";
-import { LoadingStatus } from "./loading.tsx";
+import { LoadingStatus, Spinner } from "./loading.tsx";
 import { articleQuery, readerSearch, readSessionQuery } from "./queries.ts";
 import { submitReaderAction, type ReaderAction } from "./submit-action.ts";
 import { ReaderError } from "./request.ts";
@@ -390,7 +390,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const original: ParagraphSource = { field: "original", lang: data.originalLang, paragraphs: data.original };
   const showOriginalMetadata = Boolean(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title));
   const pendingAction = mutation.isPending ? mutation.variables.action.type : null;
-  const status = pendingAction === "highlight" ? "划线中" : pendingAction === "delete" ? "移除划线中" : pendingAction === "relocate" ? "更新划线中" : toast?.message;
+  const busyLabel = pendingAction === "highlight" ? "划线中" : pendingAction === "delete" ? "移除划线中" : pendingAction === "relocate" ? "更新划线中" : undefined;
   const percent = Math.floor(progress * 100);
   const syncProgress = chrome.dockVisible && !relocating ? remoteProgress : null;
   return (
@@ -567,8 +567,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           />
         </div>
       )}
-      <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={status && !chooserOpen ? "" : undefined}>
-        {!chooserOpen && status}
+      <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={(busyLabel || toast) && !chooserOpen ? "" : undefined} data-busy={busyLabel && !chooserOpen ? "" : undefined}>
+        {!chooserOpen && (busyLabel ? <Spinner label={busyLabel} /> : toast?.message)}
       </div>
       {relocating && relocateDeleteOpen && (
         <ReaderDialog id="highlight-delete-dialog" label="移除划线" dismiss={() => setRelocateDeleteOpen(false)}>

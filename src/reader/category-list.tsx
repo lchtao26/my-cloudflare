@@ -11,7 +11,7 @@ import { articleQuery, listQuery, readerSearch, readSessionQuery } from "./queri
 import { listKey, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader } from "./reader-cache.ts";
 import { submitReaderAction } from "./submit-action.ts";
 import { ReaderError } from "./request.ts";
-import { LoadingStatus } from "./loading.tsx";
+import { LoadingStatus, Spinner } from "./loading.tsx";
 import { usePullToRefresh } from "./pull-to-refresh.ts";
 import { localReadingProgress, useReaderScroll } from "./reading.ts";
 import { ArticleByline } from "./search-dialog.tsx";
@@ -291,7 +291,7 @@ export function CategoryList({ category, page }: { category: ReadCategory; page:
               {query.isPaused ? (
                 "当前离线，联网后自动重试。"
               ) : query.isFetchingNextPage ? (
-                "正在加载…"
+                <Spinner label="正在加载…" />
               ) : query.isFetchNextPageError ? (
                 <button className="btn" type="button" onClick={() => void query.fetchNextPage()}>
                   加载失败，重试

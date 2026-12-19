@@ -24,6 +24,14 @@ const article: ReaderArticle = {
   actions: { favorite: false, notionUrl: "", highlightsEnabled: true, highlights: [], unlocatedHighlights: [mark] },
 };
 
+function holdResponse() {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  return { pending, release };
+}
+
 async function edges(element: Locator) {
   await element.waitFor();
   return element.evaluate(node => {
@@ -174,14 +182,19 @@ test("a short article leaves its context visible above the text menu", { skip: !
 });
 
 test("a pending highlight leaves the bookmark usable and reports each action separately", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
-  const page = await openReader(t, article);
-  let complete!: () => void;
-  const pending = new Promise<void>(resolve => {
-    complete = resolve;
-  });
+  const actions = { ...article.actions!, favorite: false };
+  const page = await openReader(t, { ...article, actions });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const highlightRequest = holdResponse();
+  const favoriteRequest = holdResponse();
   await page.route(/\/read\/(highlight|favorite)\/abc123$/, async route => {
     if (route.request().method() === "GET") return route.fulfill({ json: { authenticated: true, csrf: "test" } });
-    await pending;
+    if (route.request().url().endsWith("/read/highlight/abc123")) {
+      await highlightRequest.pending;
+      return route.fulfill({ json: { highlights: [] } });
+    }
+    await favoriteRequest.pending;
+    actions.favorite = true;
     return route.fulfill({ json: { favorite: true } });
   });
   await page.goto("https://reader.test/r/abc123");
@@ -191,20 +204,36 @@ test("a pending highlight leaves the bookmark usable and reports each action sep
   await post;
   const bookmark = page.getByRole("button", { name: "收藏", exact: true });
   assert.ok(await bookmark.isEnabled());
-  await page.getByText("划线中", { exact: true }).waitFor();
+  const highlight = page.locator(".reader-toast .reader-spinner");
+  await highlight.waitFor();
+  assert.equal(await page.locator(".reader-toast .visually-hidden").textContent(), "划线中");
   await bookmark.click();
-  await page.getByText("收藏中", { exact: true }).waitFor();
-  await page.getByText("划线中", { exact: true }).waitFor();
-  complete();
-  await page.getByText("划线中", { exact: true }).waitFor({ state: "hidden" });
+  const saving = page.getByRole("button", { name: "收藏中" });
+  const spinner = saving.locator(".reader-spinner");
+  await spinner.waitFor();
+  assert.ok(await saving.isDisabled());
+  assert.equal(await saving.innerText(), "");
+  assert.ok(await highlight.isVisible());
+  const animation = () => spinner.evaluate(node => getComputedStyle(node, "::after").animationName);
+  assert.equal(await animation(), "reader-spin");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await animation(), "none");
+  assert.ok(await spinner.isVisible());
+  favoriteRequest.release();
+  await page.getByRole("button", { name: "取消收藏" }).waitFor();
+  assert.ok(await highlight.isVisible());
+  highlightRequest.release();
+  await highlight.waitFor({ state: "hidden" });
 });
 
 test("guest verification explains automatic submission before saving the article", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const page = await openReader(t, article);
   let authenticated = false;
   await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated } }));
-  await page.route("https://reader.test/read/favorite/abc123", route => {
+  const verification = holdResponse();
+  await page.route("https://reader.test/read/favorite/abc123", async route => {
     if (route.request().method() === "GET") return route.fulfill({ json: { authenticated, csrf: "test" } });
+    await verification.pending;
     const form = new URLSearchParams(route.request().postData()!);
     if (form.get("pin") !== "654321") return route.fulfill({ status: 401, json: { error: "密码错误", requiresPin: true } });
     authenticated = true;
@@ -216,7 +245,12 @@ test("guest verification explains automatic submission before saving the article
   await dialog.waitFor();
   assert.match(await dialog.innerText(), /验证后收藏这篇文章/);
   assert.match(await dialog.innerText(), /6 位密码.*自动提交/);
+  const slots = dialog.locator(".pin-slots");
+  const before = await slots.boundingBox();
   await dialog.locator("input").fill("123456");
+  await dialog.locator(".reader-spinner").waitFor();
+  assert.deepEqual(await slots.boundingBox(), before);
+  verification.release();
   await dialog.getByText("密码错误").waitFor();
   assert.match(await dialog.innerText(), /验证后收藏这篇文章/);
   await dialog.locator("input").fill("654321");
@@ -1498,7 +1532,7 @@ test("wordbook searches unloaded words, then filters complete pages and reveals 
     { times: 1 },
   );
   await search.fill("電車");
-  const loading = await book.getByText("正在查找…").boundingBox();
+  const loading = await book.locator(".wordbook-empty .reader-spinner").boundingBox();
   const field = await search.boundingBox();
   finish();
   assert.ok(loading && field && loading.y > field.y + field.height, "Show the lookup status where the results will appear");
@@ -1538,19 +1572,29 @@ test("settings issue scoped URLs on demand and keep credentials out of navigatio
   const page = await openReader(t, article, true);
   await page.setViewportSize({ width: 320, height: 568 });
   const methods: string[] = [];
-  await page.route("**/api/collection-links", route => {
-    methods.push(route.request().method());
-    return route.fulfill({ json: { links: testLinks } });
-  });
   for (const prefix of ["", "/e-reader"]) {
     methods.length = 0;
+    const links = holdResponse();
+    await page.route(
+      "**/api/collection-links",
+      async route => {
+        methods.push(route.request().method());
+        await links.pending;
+        return route.fulfill({ json: { links: testLinks } });
+      },
+      { times: 1 },
+    );
     await page.goto("https://reader.test" + prefix + "/settings");
     const section = page.locator(".settings-api");
     const toggle = section.getByRole("button", { name: "只读链接" });
     await toggle.waitFor();
     assert.deepEqual(methods, []);
     await toggle.tap();
+    const progress = section.locator(".reader-spinner");
+    await progress.waitFor();
+    links.release();
     await section.getByText("复制链接").first().waitFor();
+    assert.equal(await progress.count(), 0);
     assert.deepEqual(methods, ["POST"]);
     await page.evaluate(() =>
       Object.defineProperty(navigator, "clipboard", {
@@ -1618,7 +1662,7 @@ test("closing the wordbook while saving keeps a late failure out of the next sel
   const posted = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/read/highlight/abc123"));
   await button("生词").tap();
   const request = await posted;
-  await page.getByText("正在收录…").waitFor();
+  await page.locator(".wordbook-title .reader-spinner").waitFor();
   assert.ok(await page.getByText("关闭后仍会继续收录。").isVisible());
   await button("关闭生词本").tap();
   const zen = page.getByRole("dialog", { name: "专注摘录" });

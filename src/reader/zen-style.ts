@@ -101,7 +101,7 @@ export const ZEN_STYLE = `
   margin-bottom: 14px;
 }
 .explanation-heading svg { margin-right: 6px; color: var(--accent); }
-.explanation-heading span {
+.explanation-heading > span {
   margin-left: auto;
   font: 14px/1.5 var(--ui);
 }

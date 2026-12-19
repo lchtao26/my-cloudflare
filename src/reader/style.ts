@@ -349,7 +349,7 @@ html:not([data-reader-pointer]) .search-bar button:focus::after {
   outline-offset: 2px;
 }
 .article-dock svg { flex: none; pointer-events: none; }
-.article-dock > button[aria-busy=true] { font-size: 13px; opacity: 1; }
+.article-dock > button[aria-busy=true] { opacity: 1; }
 .article-dock-favorite[aria-pressed=true] path { fill: currentColor; }
 .read-list-content > ul:not(.highlight-list) > li + li, .search-results li + li { border-top: 1px solid var(--rule); }
 .item-link {
@@ -806,6 +806,30 @@ html:not(.kindle-scribe) #share-dialog .article-sheet-scroll {
   "@keyframes refresh-dot{0%,60%,100%{transform:translateY(0);opacity:0.35}30%{transform:translateY(-4px);opacity:1}}",
   ".loading{position:fixed;padding:0 16px;text-align:center;top:0;right:0;bottom:0;left:0;z-index:1;display:flex;justify-content:center;align-items:center;margin:0;color:var(--muted);font:15px/1.5 var(--ui);pointer-events:none}",
   `
+.reader-spinner {
+  display: inline-block;
+  position: relative;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  vertical-align: middle;
+}
+.reader-spinner::before, .reader-spinner::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+.reader-spinner::before { opacity: .2; }
+.reader-spinner::after { border-right-color: transparent; border-bottom-color: transparent; }
+.loading .reader-spinner { width: 26px; height: 26px; }
+.article-dock .reader-spinner { width: 20px; height: 20px; }
+.reader-toast[data-busy] { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; }
+@keyframes reader-spin { to { transform: rotate(360deg); } }
 .loader { position: relative; width: 48px; height: 48px; color: var(--ink); }
 .loader::before, .loader::after {
   content: "";
@@ -820,6 +844,7 @@ html:not(.kindle-scribe) #share-dialog .article-sheet-scroll {
 }
 .loader::after { transform: scale(.5); }
 @media (prefers-reduced-motion: no-preference) {
+  .reader-spinner::after { animation: reader-spin .8s linear infinite!important; }
   .loader::before, .loader::after { animation: reader-pulse 2s linear infinite!important; }
   .loader::after { animation-delay: -1s!important; }
 }

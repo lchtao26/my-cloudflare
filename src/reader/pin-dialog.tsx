@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Spinner } from "./loading.tsx";
 
 export function PinForm({ pending, error, submit, cancel }: { pending: boolean; error?: string; submit: (pin: string) => void; cancel: () => void }) {
   // Remount when the error text changes so the field clears and autoFocus runs again.
@@ -18,6 +19,7 @@ function PinFields({ pending, error, submit, cancel }: { pending: boolean; error
       >
         <p>
           <label htmlFor="pin">输满 6 位密码后自动提交</label>
+          <span role="status">{pending && <Spinner label="正在验证…" />}</span>
         </p>
         <div className="pin-wrap pin-enhanced">
           <input
@@ -47,11 +49,6 @@ function PinFields({ pending, error, submit, cancel }: { pending: boolean; error
         <p id="favorite-error" className="pin-message" role="alert">
           {error}
         </p>
-        {pending && (
-          <p className="pin-message" role="status">
-            正在验证…
-          </p>
-        )}
       </form>
       <button type="button" className="favorite-close" onClick={cancel}>
         取消

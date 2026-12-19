@@ -3,7 +3,7 @@ import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { editionPrefix } from "../reader/edition.ts";
 import { loginHref } from "../reader/paths.ts";
-import { LoadingStatus } from "../reader/loading.tsx";
+import { LoadingStatus, Spinner } from "../reader/loading.tsx";
 import { CategoryList } from "../reader/category-list.tsx";
 import { readPage } from "../reader/data.ts";
 import { ReaderIcon } from "../reader/icons.tsx";
@@ -156,7 +156,12 @@ function CollectionLinks() {
     const timer = window.setTimeout(() => setStatus(undefined), 2200);
     return () => window.clearTimeout(timer);
   }, [status]);
-  if (state.kind === "loading") return <p role="status">正在获取链接…</p>;
+  if (state.kind === "loading")
+    return (
+      <p className="loading" role="status">
+        <Spinner label="正在获取链接…" />
+      </p>
+    );
   if (state.kind === "error")
     return state.expired ? (
       <a className="settings-button" href={loginHref(editionPrefix(), editionPrefix() + "/settings")}>

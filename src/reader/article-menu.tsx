@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Spinner } from "./loading.tsx";
 import { ReaderIcon } from "./icons.tsx";
 import { copyText } from "./clipboard.ts";
 import type { ReaderArticle } from "./data.ts";
@@ -84,8 +85,8 @@ export function ArticleDock({ favorite, favoritePending, hasOriginal, item, mode
             <ReaderIcon name="languages" />
           </button>
         )}
-        <button className="article-dock-favorite" type="button" aria-label={favoriteLabel} title={favoriteLabel} aria-pressed={favorite} aria-busy={favoritePending} disabled={favoritePending} onClick={toggleFavorite}>
-          {favoritePending ? favoriteLabel : <ReaderIcon name="favorites" />}
+        <button className="article-dock-favorite" type="button" aria-label={favoriteLabel} title={favoritePending ? undefined : favoriteLabel} aria-pressed={favorite} aria-busy={favoritePending} disabled={favoritePending} onClick={toggleFavorite}>
+          {favoritePending ? <Spinner /> : <ReaderIcon name="favorites" />}
         </button>
         <button type="button" aria-label="分享" title="分享" aria-haspopup="dialog" aria-expanded={panel === "share"} aria-controls="share-dialog" onClick={() => setPanel("share")}>
           <ReaderIcon name="share" />
