@@ -30,10 +30,10 @@ async function edges(element: Locator) {
   });
 }
 
-async function openReader(t: TestContext, article: ReaderArticle, study?: string) {
+async function openReader(t: TestContext, article: ReaderArticle, study?: string, hasTouch = false, userAgent?: string) {
   const browser = await chromium.launch({ channel: "chrome" });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ hasTouch, userAgent, isMobile: Boolean(userAgent) });
   page.setDefaultTimeout(5000);
   await page.route("**/*", route => {
     const request = route.request();
@@ -55,6 +55,75 @@ async function openReader(t: TestContext, article: ReaderArticle, study?: string
 
   return page;
 }
+
+for (const device of ["iPhone", "Kindle Silk/80.0"]) {
+  test(`${device} long press uses the expected selection tools`, { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+    const text = "One small step.";
+    const page = await openReader(t, { ...article, body: [{ parts: [{ text }], quote: text, start: 0, end: 13 }] }, undefined, true, device);
+    await page.setViewportSize({ width: 393, height: 844 });
+    await page.goto("https://reader.test/r/abc123");
+    const paragraph = page.locator("#body-body [data-paragraph][tabindex]");
+    const point = await paragraph.evaluate(node => {
+      const word = document.createRange();
+      word.setStart(node.firstChild!, 4);
+      word.setEnd(node.firstChild!, 9);
+      const bounds = word.getBoundingClientRect();
+      return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
+    });
+    const input = await page.context().newCDPSession(page);
+    await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await page.waitForTimeout(750);
+    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const zen = page.getByRole("dialog", { name: "专注摘录" });
+    if (device !== "iPhone") {
+      await zen.waitFor();
+      assert.equal(await page.evaluate(() => String(window.getSelection())), "");
+      return;
+    }
+    assert.equal(await zen.isVisible(), false);
+    assert.notEqual(await paragraph.evaluate(node => getComputedStyle(node).userSelect), "none");
+    await page.mouse.dblclick(point.x, point.y);
+    assert.equal(await page.evaluate(() => String(window.getSelection()).trim()), "small");
+    const post = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/read/highlight/abc123"));
+    await page.getByRole("button", { name: "划线", exact: true }).tap();
+    const body = new URLSearchParams((await post).postData()!);
+    assert.equal(body.get("field"), "translation");
+    assert.deepEqual(JSON.parse(body.get("ranges")!), [{ start: 3, end: 8, quote: "small" }]);
+  });
+}
+
+test("native selection follows adjusted endpoints across marks and paragraphs and rejects mixed languages", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const body = [
+    { quote: "甲 A B", parts: [{ text: "甲 A B" }], start: 0, end: 3 },
+    { quote: "甲 A B", parts: [{ text: "甲 A B" }], start: 3, end: 6 },
+  ];
+  const saved = { ...mark, start: 1, end: 3 };
+  const page = await openReader(t, { ...article, body, original: body, actions: { ...article.actions!, highlights: [saved] } });
+  await page.goto("https://reader.test/r/abc123");
+  const paragraphs = page.locator("#body-body [data-paragraph][tabindex]");
+  const tools = page.getByRole("toolbar", { name: "选中文字操作" });
+  await paragraphs.first().locator("mark").selectText();
+  await tools.getByRole("button", { name: "取消划线" }).waitFor();
+  await paragraphs.evaluateAll(([first, second]) => {
+    window.getSelection()!.setBaseAndExtent(second!.firstChild!, 3, first!.querySelector("mark")!.firstChild!, 2);
+  });
+  const post = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/read/highlight/abc123"));
+  await tools.getByRole("button", { name: "划线", exact: true }).click();
+  const ranges = JSON.parse(new URLSearchParams((await post).postData()!).get("ranges")!);
+  assert.deepEqual(ranges, [{ start: 2, end: 5, quote: "B\n甲 A" }]);
+  await tools.waitFor({ state: "hidden" });
+
+  await page.getByRole("button", { name: "阅读模式" }).click();
+  await page.getByRole("button", { name: "双语对照" }).click();
+  await paragraphs.nth(3).waitFor();
+  await paragraphs.first().selectText();
+  await tools.waitFor();
+  await paragraphs.evaluateAll(([first, , third]) => {
+    window.getSelection()!.setBaseAndExtent(first!.firstChild!, 0, third!.firstChild!, 1);
+  });
+  await tools.waitFor({ state: "hidden" });
+  assert.ok(await page.evaluate(() => window.getSelection()!.toString().includes("甲 A B")));
+});
 
 test("article, progress, Zen and explanation keep the same reading column", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const page = await openReader(t, article);

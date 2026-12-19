@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent } from "react";
 import type { ParagraphSelection } from "./body.tsx";
-import { matchingHighlight, type HighlightToolsAnchor } from "./chrome.ts";
+import { matchingHighlight, type HighlightToolsAnchor, type NativeSelection } from "./chrome.ts";
 import type { ResolvedHighlight } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { SparkIcon } from "./icons.tsx";
@@ -136,7 +136,39 @@ function previewLabel(kind: ChooserState["kind"]) {
   return "选择文字";
 }
 
-export function ParagraphChooser({ selected, highlights, relocating, pending, dismiss, act, toast }: { selected: ParagraphSelection; highlights: ResolvedHighlight[]; relocating: boolean; pending: boolean; dismiss: () => void; act: (action: ParagraphAction) => void; toast?: string }) {
+type SelectionProps = {
+  highlights: ResolvedHighlight[];
+  relocating: boolean;
+  pending: boolean;
+  act: (action: ParagraphAction) => void;
+};
+
+export function SelectionTools({ selected, submit, highlights, relocating, pending, act, label }: SelectionProps & { selected: ParagraphSelection | NativeSelection; submit: ChooserSubmit | null; label?: string }) {
+  const native = "range" in selected;
+  const mark = submit && !relocating ? matchingHighlight(selected, submit, highlights) : undefined;
+  const disabled = pending || !submit || (relocating && submit.kind === "ranges" && submit.ranges.length > 1);
+
+  function runSubmit(type: SubmitAction) {
+    if (disabled) return;
+    if (type === "highlight" && mark) act({ type: "delete", id: mark.id });
+    else act({ type, submit });
+  }
+
+  return (
+    <div id="body-actions-buttons" className={native ? "highlight-tools native-tools" : undefined} role="toolbar" aria-label={label ?? "选中文字操作"} onMouseDown={native ? event => event.preventDefault() : undefined}>
+      {relocating ? (
+        <button id="body-highlight" type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("relocate")}>
+          {highlightIcon()}
+          更新划线
+        </button>
+      ) : (
+        <TextActions marked={Boolean(mark)} disabled={disabled} onAction={runSubmit} />
+      )}
+    </div>
+  );
+}
+
+export function ParagraphChooser({ selected, highlights, relocating, pending, dismiss, act, toast }: SelectionProps & { selected: ParagraphSelection; dismiss: () => void; toast?: string }) {
   const lines = useMemo(() => resolveParagraphLines(selected.paragraph), [selected.paragraph]);
   const lineSentenceCounts = useMemo(() => lines.map(line => resolveLineSentences(line).length), [lines]);
   const [chooser, setChooser] = useState<ChooserState>(() => createChooserState(lines));
@@ -153,8 +185,6 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
   const selectableCharCount = useMemo(() => charTokens.reduce((count, token) => count + (token.kind === "token" ? 1 : 0), 0), [charTokens]);
   const submit = chooserSubmit(chooser, selected.paragraph, lines, charTokens);
   const multiRange = relocating && submit?.kind === "ranges" && submit.ranges.length > 1;
-  const disabled = pending || multiRange || !submit;
-  const mark = submit && !relocating ? matchingHighlight(selected, submit, highlights) : undefined;
   const parent = chooser.kind === "lines" ? null : chooser.parent;
   const defaultScope = submit?.kind === "paragraph" ? "整段" : submit?.kind === "focus" ? (parent?.kind === "lines" ? "整行" : "整句") : null;
   const hint = multiRange ? "请选择连续内容" : parent && defaultScope ? `未选择时默认${defaultScope}` : null;
@@ -296,12 +326,6 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
     }
   }
 
-  function runSubmit(type: SubmitAction) {
-    if (disabled) return;
-    if (type === "highlight" && mark) act({ type: "delete", id: mark.id });
-    else act({ type, submit });
-  }
-
   function choiceRows(items: readonly TokenRange[], selected: ReadonlySet<number>, mode: ChoiceMode, sentenceSource = "") {
     let cursor = 0;
     return items.map((item, index) => {
@@ -419,16 +443,7 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
           </div>
         )}
         <div id="zen-tools">
-          <div id="body-actions-buttons" role="toolbar" aria-label={defaultScope ? `${defaultScope}操作` : "选中文字操作"}>
-            {relocating ? (
-              <button id="body-highlight" type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("relocate")}>
-                {highlightIcon()}
-                更新划线
-              </button>
-            ) : (
-              <TextActions marked={Boolean(mark)} disabled={disabled} onAction={runSubmit} />
-            )}
-          </div>
+          <SelectionTools selected={selected} submit={submit} highlights={highlights} relocating={relocating} pending={pending} act={act} label={defaultScope ? `${defaultScope}操作` : undefined} />
           {parent && (
             <button
               id="body-back"

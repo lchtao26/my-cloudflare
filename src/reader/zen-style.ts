@@ -278,6 +278,13 @@ export const ZEN_STYLE = `
   max-width: calc(100% - 24px);
   box-shadow: 0 0 0 2px var(--article-paper);
 }
+.native-tools {
+  left: 50%;
+  bottom: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom,0px));
+  -webkit-user-select: none;
+  user-select: none;
+}
 #body-actions-buttons {
   display: flex;
   align-items: center;

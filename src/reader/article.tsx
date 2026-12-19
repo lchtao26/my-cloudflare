@@ -6,8 +6,8 @@ import { createExcerptSession, ExplanationDialog, type ExcerptAiAction } from ".
 import { StudyDialog } from "./study-dialog.tsx";
 import { readerByline, type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
-import { HighlightTools, ParagraphChooser, type ParagraphAction } from "./body-actions.tsx";
-import { clearSelection, clickHighlightChrome, clickSurfaceChrome, closeChrome, escapeChrome, highlightTarget, holdParagraphChrome, type ReadingChrome } from "./chrome.ts";
+import { HighlightTools, ParagraphChooser, SelectionTools, type ParagraphAction } from "./body-actions.tsx";
+import { clearSelection, clickHighlightChrome, clickSurfaceChrome, closeChrome, escapeChrome, highlightTarget, holdParagraphChrome, nativeSelection, type ReadingChrome } from "./chrome.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { PinForm } from "./pin-dialog.tsx";
 import { RelatedDialog } from "./related-dialog.tsx";
@@ -57,6 +57,7 @@ function isAbortError(error: unknown) {
 
 function Article({ data, category, page, listPage, relocateId }: { data: ReaderArticle; category: ReadCategory; page: number; listPage: number; relocateId?: string }) {
   const { item, actions } = data;
+  const kindle = typeof document !== "undefined" && document.documentElement.classList.contains("kindle-scribe");
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const login = useQuery({ ...readSessionQuery(), enabled: Boolean(actions) });
@@ -261,14 +262,15 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
 
   function paragraphAction(action: ParagraphAction) {
     if (!selected || mutation.isPending) return;
+    if (selected.kind === "native") window.getSelection()?.removeAllRanges();
     const { type } = action;
     if (type === "delete") {
       dismissSelection();
       deleteHighlight(action.id);
       return;
     }
-    const { field, paragraph } = selected;
-    const { start, end, quote } = paragraph;
+    const { field } = selected;
+    const { start, end, quote } = selected.kind === "paragraph" ? selected.paragraph : selected.range;
     const { submit } = action;
     const ranges = submit.kind === "paragraph" ? [{ start, end, quote }] : submit.ranges;
     const text = ranges.map(range => range.quote).join("\n");
@@ -300,16 +302,35 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     }
   }
 
+  const canSelect = Boolean(actions?.highlightsEnabled && login.isSuccess);
+  useEffect(() => {
+    const main = scroller.current;
+    if (!main || !canSelect || kindle) return;
+    const syncSelection = () => {
+      const selection = nativeSelection(main, data);
+      setChrome(current => {
+        if (selection) return { ...current, selection };
+        return current.selection?.kind === "native" ? clearSelection(current) : current;
+      });
+    };
+    syncSelection();
+    document.addEventListener("selectionchange", syncSelection);
+    return () => document.removeEventListener("selectionchange", syncSelection);
+  }, [canSelect, kindle, data, mode]);
+
   useEffect(() => {
     if (!actions) return;
     function keys(event: KeyboardEvent) {
       if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
-      if (event.key === "Escape") setChrome(escapeChrome);
+      if (event.key === "Escape") {
+        if (chrome.selection?.kind === "native") window.getSelection()?.removeAllRanges();
+        setChrome(escapeChrome);
+      }
       if (["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(event.key)) scrollIntent.current = true;
     }
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
-  }, [actions]);
+  }, [actions, chrome.selection?.kind]);
 
   function watchScroll() {
     scrollIntent.current = true;
@@ -319,7 +340,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     if (!scrollIntent.current) return;
     scrollIntent.current = false;
     setArrival(undefined);
-    if (actions && (chrome.dockVisible || chrome.selection)) setChrome(closeChrome());
+    if (actions && chrome.selection?.kind !== "native" && (chrome.dockVisible || chrome.selection)) setChrome(closeChrome());
   }
 
   function chooseMode(next: ReadingMode) {
@@ -364,13 +385,12 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     setChrome(clickSurfaceChrome);
   }
 
-  const canHold = Boolean(actions?.highlightsEnabled && login.isSuccess);
-  const canTapHighlight = canHold && signedIn && !relocating;
-  const selected = canHold && chrome.selection?.kind === "paragraph" ? chrome.selection : null;
+  const canTapHighlight = canSelect && signedIn && !relocating;
+  const selected = canSelect && chrome.selection?.kind !== "highlight" ? chrome.selection : null;
   const tapped = canTapHighlight && chrome.selection?.kind === "highlight" ? chrome.selection : null;
   const highlight = tapped && highlightTarget(data, tapped.id);
-  const chooserOpen = Boolean(selected && signedIn);
-  const bodyProps = { highlights, arrival, holdParagraph: canHold ? holdParagraph : undefined };
+  const chooserOpen = selected?.kind === "paragraph" && signedIn;
+  const bodyProps = { kindle, highlights, arrival, holdParagraph: canSelect ? holdParagraph : undefined };
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const unavailable = mutation.error instanceof ReaderError && mutation.error.status === 503;
   const alternative = excerptSession?.action.data.provider === "openai" ? "ai302" : login.data?.openaiAvailable ? "openai" : undefined;
@@ -427,7 +447,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           <div className="relocate-bar-row">
             <div className="relocate-bar-copy">
               <p className="relocate-bar-quote">重新定位：{relocating.quote}</p>
-              <p className="relocate-bar-note">{signedIn ? "长按段落，按需选字后点击「更新划线」" : login.isSuccess ? "请先登录后再重新定位" : "正在确认登录状态…"}</p>
+              <p className="relocate-bar-note">{signedIn ? (kindle ? "长按段落，按需选字后点击「更新划线」" : "选中文字后点击「更新划线」") : login.isSuccess ? "请先登录后再重新定位" : "正在确认登录状态…"}</p>
             </div>
             <div className="relocate-bar-actions">
               {!signedIn && login.isSuccess && <a href={`/auth?next=${encodeURIComponent(pathname + searchStr + hash)}`}>登录</a>}
@@ -505,7 +525,16 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       </main>
       {tapped && highlight && <HighlightTools anchor={tapped.anchor} pending={mutation.isPending} act={highlightAction} dismiss={dismissSelection} />}
       {selected &&
-        (signedIn ? (
+        (!signedIn ? (
+          <div className="reading-actions login-actions" role="region" aria-label="登录" onMouseDown={event => event.preventDefault()}>
+            <div className="reading-actions-row">
+              <span>请登录</span>
+              <a href={`/auth?next=${encodeURIComponent(pathname + searchStr + hash)}`}>登录</a>
+            </div>
+          </div>
+        ) : selected.kind === "native" ? (
+          <SelectionTools selected={selected} submit={{ kind: "ranges", ranges: [selected.range] }} highlights={highlights} relocating={Boolean(relocating)} pending={mutation.isPending} act={paragraphAction} />
+        ) : (
           <ParagraphChooser
             selected={selected}
             highlights={highlights}
@@ -518,15 +547,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
             }}
             act={paragraphAction}
           />
-        ) : (
-          <div className="reading-actions login-actions" role="region" aria-label="登录">
-            <div className="reading-actions-row">
-              <span>请登录</span>
-              <a href={`/auth?next=${encodeURIComponent(pathname + searchStr + hash)}`}>登录</a>
-            </div>
-          </div>
         ))}
-      {actions && chrome.dockVisible && !(relocating && selected && !signedIn) && (
+      {actions && chrome.dockVisible && !(selected?.kind === "native" && signedIn) && !(relocating && selected && !signedIn) && (
         <div className="article-dock-wrap">
           <ArticleDock
             back={() => {
