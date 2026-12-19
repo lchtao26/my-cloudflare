@@ -127,6 +127,76 @@ test("native selection follows adjusted endpoints across marks and paragraphs an
   assert.ok(await page.evaluate(() => window.getSelection()!.toString().includes("甲 A B")));
 });
 
+test("native reverse drag leaves the text clear until release and closes on collapse", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("https://reader.test/r/abc123");
+  await page.getByRole("region", { name: "阅读进度同步" }).waitFor();
+  const paragraph = page.locator("#body-body [data-paragraph][tabindex]");
+  const tools = page.getByRole("toolbar", { name: "选中文字操作" });
+  const { left, right, y } = await paragraph.evaluate(node => {
+    const range = document.createRange();
+    range.setStart(node.firstChild!, 0);
+    range.setEnd(node.firstChild!, 7);
+    const rect = range.getBoundingClientRect();
+    return { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
+  });
+  await page.mouse.move(right - 1, y);
+  await page.mouse.down();
+  await page.mouse.move(left + 1, y, { steps: 8 });
+  await page.waitForFunction(text => String(window.getSelection()) === text, quote.slice(0, 7));
+  assert.equal(await tools.isVisible(), false);
+  await page.mouse.up();
+  await tools.waitFor();
+  await page.evaluate(() => window.getSelection()!.collapseToStart());
+  await tools.waitFor({ state: "hidden" });
+});
+
+test("native paragraph boundary selection submits the chosen repeated paragraph", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const text = "甲 A B";
+  const body = [0, 3].map(start => ({ quote: text, parts: [{ text }], start, end: start + 3 }));
+  const page = await openReader(t, { ...article, body });
+  await page.goto("https://reader.test/r/abc123");
+  const paragraph = page.locator("#body-body [data-paragraph][tabindex]").last();
+  await paragraph.evaluate(node => window.getSelection()!.setBaseAndExtent(node.parentNode!, 2, node.parentNode!, 1));
+  assert.equal(await page.evaluate(() => String(window.getSelection()).trim()), text);
+  const highlight = page.getByRole("toolbar", { name: "选中文字操作" }).getByRole("button", { name: "划线", exact: true });
+  await highlight.waitFor();
+  const post = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/read/highlight/abc123"));
+  await highlight.click();
+  assert.deepEqual(JSON.parse(new URLSearchParams((await post).postData()!).get("ranges")!), [{ start: 3, end: 6, quote: text }]);
+});
+
+test("native toolbar uses available space below a short selection in a shallow viewport", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.setViewportSize({ width: 320, height: 220 });
+  await page.goto("https://reader.test/r/abc123");
+  await page.getByRole("region", { name: "阅读进度同步" }).waitFor();
+  await page.locator("#body-body [data-paragraph][tabindex]").evaluate(node => {
+    document.querySelector("main")!.scrollTop = 15;
+    window.getSelection()!.setBaseAndExtent(node.firstChild!, 0, node.firstChild!, 4);
+  });
+  const tools = page.getByRole("toolbar", { name: "选中文字操作" });
+  const menu = await tools.boundingBox();
+  const text = await page.evaluate(() => window.getSelection()!.getRangeAt(0).getBoundingClientRect().bottom);
+  assert.ok(menu && menu.y > text && menu.y + menu.height <= 220);
+});
+
+test("scrolling past a native selection dismisses its toolbar without clearing browser text", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("https://reader.test/r/abc123");
+  await page.locator("#body-body [data-paragraph][tabindex]").evaluate(node => window.getSelection()!.setBaseAndExtent(node.firstChild!, 0, node.firstChild!, 4));
+  const tools = page.getByRole("toolbar", { name: "选中文字操作" });
+  await tools.waitFor();
+  await page.locator("main").evaluate(main => (main.scrollTop = 400));
+  await tools.waitFor({ state: "hidden" });
+  await page.locator("main").evaluate(main => (main.scrollTop = 0));
+  await page.locator(".article-dock").waitFor();
+  assert.equal(await tools.isVisible(), false);
+  assert.equal(await page.evaluate(() => String(window.getSelection())), quote.slice(0, 4));
+});
+
 test("reader navigation restores keyboard focus without a ring around the control", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const page = await openReader(t, { ...article, original: article.body, originalTitle: "Original", originalLang: "en" });
   await page.goto("https://reader.test/r/abc123");
