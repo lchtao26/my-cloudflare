@@ -17,6 +17,10 @@ Open a normal `/r/{code}` article. Tap plain text to toggle the dock. Focus a no
 
 Use local auth for Zen. As a guest drag across text and check native selection without reader tools or a login prompt. Sign in and repeat; check the anchored menu, selection across paragraphs in one field, and translation and original separately in 双语对照. A mixed-field selection must not offer a save. Copy and check the clipboard and dismissal.
 
+Drag backward with the mouse. Pause before release and check the selection is visible without a menu. Release and check the menu appears clear of the text. Use a 320 × 220 viewport to check placement near the top edge. Scroll the selection out of view and back. The browser keeps the text selected and the menu stays closed.
+
+For repeated text, select the second paragraph using parent element offsets. Check the submitted range points to the second occurrence even when both quotes are identical. The built-client cases in `test/reader-column.test.ts` cover this DOM boundary and the drag and scroll checks above.
+
 Tap unmarked text twice and check only the dock toggles, without changing paragraph positions or scroll offset. Press Enter on a focused paragraph. Check no text is selected on release, 复制 copies the whole paragraph, and the toolbar and separate close button remain in place after selecting and clearing text. Repeat the long press on Kindle or Silk; guest long press stays native.
 
 Use content with multiple logical lines and sentences. Check 选择行, 选择句子 and 选择文字, skipped single-item layers, full wrapped text and independent line and sentence scroll positions. Long-press a line or sentence to drill down. In a multi-sentence paragraph enter one sentence and copy with no characters selected; select and clear a character and repeat. Both copies contain only that sentence and its punctuation. Return and check selection and scroll position; close and check article position and dock state.

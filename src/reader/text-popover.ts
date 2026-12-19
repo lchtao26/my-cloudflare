@@ -5,8 +5,6 @@ function placeBesideText(bounds: DOMRect, rows: DOMRectList, index: number, min:
   const gap = native ? 18 : 12;
   const above = bounds.top - min;
   const below = max - bounds.bottom;
-  // Leave the lower selection handle free when both sides fit. In a short
-  // viewport, shrink the gap on the roomier side before covering any text.
   if (above >= height + gap && (native || below < height + gap)) {
     return { below: false, edge: rows[0] ?? bounds, y: bounds.top - height - gap };
   }

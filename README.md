@@ -169,3 +169,14 @@ npm run dev -- --host 0.0.0.0
 - **最小暴露与域名无关输出**：除主动保存的划线片段和单词本词条外，只输出基于 `PUBLIC_ORIGIN` 构造的公开分享页 `/s/{code}` 链接和公开元信息（避免无域名隔离的 Workers Cache 跨主机投毒），不暴露 Notion 页面 ID、Notion 内部链接、私有阅读页 `/r/` 路径、文章正文、术语或 D1 锚点字段。
 - **防伪造与防缓存穿透**：`cursor` 使用基于 `FAVORITE_SESSION_SECRET` 派生的确定性 HMAC-SHA256 + AES-CTR（SIV）封装并绑定接口作用域；严格校验原始查询串（拒绝空 `?` / 重复 `&` / 百分号编码变体 / 未知或重复参数 / 非法 `limit` / 篡改或伪造 `cursor`）并拒绝 `Authorization` 及 Cloudflare Workers Cache 默认分键的 10 个代理/覆写请求头，全部在访问 Notion/D1 前直接返回 `400`。
 - **Cloudflare Workers Cache 协同**：响应区分浏览器 `Cache-Control: public, max-age=60` 与边缘 `Cloudflare-CDN-Cache-Control`（收藏 `public, max-age=300, stale-while-revalidate=3600, stale-if-error=86400`，划线和单词本 `max-age=600`，避免 `s-maxage` 禁用 stale 能力），配合 RFC 9110 弱 `ETag`（支持 `If-None-Match` 返回 `304 Not Modified`）与 `Cache-Tag`（`open-api:favorites` / `open-api:highlights` / `open-api:wordbook`）。通过阅读器执行收藏/取消收藏、新增/重新定位/删除划线或增删词条后，Worker 会在 D1/Notion 提交成功后立即通过 `ctx.cache.purge` 主动清理对应标签的边缘缓存。
+
+## 阅读器代码导航
+
+| 要改什么   | 从哪里开始                                                                                                                                                     |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 请求入口   | `src/worker.ts` 处理页面外壳和 Cloudflare 绑定。其余请求由 `src/server/routes.ts` 匹配路径，`src/index.ts` 分派到处理函数。                                    |
+| 登录和写入 | `src/server/access.ts` 校验会话、来源、CSRF 和密码。登录走 `auth.ts`，文章操作走 `article-request.ts`。进度读写在 `progress.ts` 内检查登录状态。               |
+| 选中文字   | `src/reader/native-selection.ts` 从浏览器选区取得字段、偏移和原文。`text-popover.ts` 用同一个范围定位菜单。服务端的 `selection.ts` 用文章内容复核位置。        |
+| 请求和缓存 | `src/reader/queries.ts` 读取数据，`submit-action.ts` 提交操作，`reader-cache.ts` 同步文章和列表。解释和学习通过 `excerpt-session.tsx` 共享流式文本和取消信号。 |
+
+浏览器入口不能通过普通导入、转导出或动态导入加载 `src/server/`。运行 `npm run build && REQUIRE_DIST_CLIENT=1 npm test` 可同时检查模块依赖、旧浏览器兼容性和构建后的交互。
