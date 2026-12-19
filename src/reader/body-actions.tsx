@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent } from "react";
 import type { ParagraphSelection } from "./body.tsx";
 import { matchingHighlight, type HighlightToolsAnchor, type NativeSelection } from "./chrome.ts";
 import type { ResolvedHighlight } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { ReaderIcon } from "./icons.tsx";
 import { chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoice, resolveLineSentences, resolveParagraphLines, returnToParentChoice, selectCharRange, toggleCharChoice, toggleLineChoice, toggleSentenceChoice, type ChooserState, type ChooserSubmit } from "./paragraph-lines.ts";
-import { beginPress, installReleaseGuard, MOVE_SLOP_PX, type PressHandle } from "./press-hold.ts";
+import { MOVE_SLOP_PX, usePressHold, type PressEvent } from "./press-hold.ts";
 import { useTextPopover } from "./text-popover.ts";
 import { tokenizeGraphemes, type TokenRange } from "./tokenize.ts";
 
@@ -177,9 +177,7 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const linesScrollTopRef = useRef(0);
   const sentencesScrollTopRef = useRef(0);
-  const pressRef = useRef<PressHandle | null>(null);
-  const releaseGuardRef = useRef<(() => void) | null>(null);
-  const lastTouchRef = useRef(-Infinity);
+  const { startPress, clearPress, guardRelease, clearGuard } = usePressHold();
   const charDragRef = useRef<CharDrag | null>(null);
 
   const activeTarget = chooser.kind === "chars" ? chooser.target : null;
@@ -191,11 +189,6 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
   const defaultScope = submit?.kind === "paragraph" ? "整段" : submit?.kind === "focus" ? (parent?.kind === "lines" ? "整行" : "整句") : null;
   const hint = multiRange ? "请选择连续内容" : parent && defaultScope ? `未选择时默认${defaultScope}` : null;
 
-  function clearPress() {
-    pressRef.current?.cancel();
-    pressRef.current = null;
-  }
-
   function rememberLayerScroll(mode: ChoiceMode) {
     const scrollTop = previewScrollRef.current?.scrollTop ?? 0;
     if (mode === "lines") {
@@ -206,29 +199,16 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
     sentencesScrollTopRef.current = scrollTop;
   }
 
-  function armHold(mode: ChoiceMode, index: number, x: number, y: number) {
+  function refine(mode: ChoiceMode, index: number) {
+    rememberLayerScroll(mode);
+    if (mode === "lines") setChooser(current => refineLineChoice(current, lines, index));
+    else setChooser(current => refineSentenceChoice(current, index));
+  }
+
+  function onChoicePress(event: PressEvent, mode: ChoiceMode, index: number) {
     if (chooser.kind !== mode) return;
-    clearPress();
-    const previewScroller = previewScrollRef.current;
-    const scrollers: Array<HTMLElement | Window> = [window];
-    if (previewScroller) scrollers.push(previewScroller);
-    pressRef.current = beginPress({
-      x,
-      y,
-      scrollers,
-      onTouchEnd: () => {
-        lastTouchRef.current = performance.now();
-      },
-      onFire: () => {
-        pressRef.current = null;
-        window.getSelection()?.removeAllRanges();
-        releaseGuardRef.current?.();
-        releaseGuardRef.current = installReleaseGuard();
-        rememberLayerScroll(mode);
-        if (mode === "lines") setChooser(current => refineLineChoice(current, lines, index));
-        else setChooser(current => refineSentenceChoice(current, index));
-      },
-    });
+    const preview = previewScrollRef.current;
+    startPress(event, preview ? [window, preview] : [window], () => refine(mode, index));
   }
 
   useLayoutEffect(() => {
@@ -241,45 +221,12 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
     else scroller.scrollTop = 0;
   }, [chooser.kind]);
 
-  useEffect(
-    () => () => {
-      clearPress();
-      releaseGuardRef.current?.();
-      releaseGuardRef.current = null;
-    },
-    [],
-  );
-
-  function onChoicePointerDown(event: ReactPointerEvent<HTMLSpanElement>, mode: ChoiceMode, index: number) {
-    if (!event.isPrimary) {
-      clearPress();
-      return;
-    }
-    if (event.button !== 0) return;
-    armHold(mode, index, event.clientX, event.clientY);
-  }
-
-  function onChoiceTouchStart(event: TouchEvent<HTMLSpanElement>, mode: ChoiceMode, index: number) {
-    if (window.PointerEvent) return;
-    lastTouchRef.current = performance.now();
-    if (event.touches.length !== 1) return clearPress();
-    const touch = event.touches[0]!;
-    armHold(mode, index, touch.clientX, touch.clientY);
-  }
-
-  function onChoiceMouseDown(event: MouseEvent<HTMLSpanElement>, mode: ChoiceMode, index: number) {
-    if (window.PointerEvent || performance.now() - lastTouchRef.current < 1000) return;
-    if (event.button !== 0) return clearPress();
-    armHold(mode, index, event.clientX, event.clientY);
-  }
-
   function onCharTouchStart(event: TouchEvent<HTMLButtonElement>) {
     if (event.touches.length !== 1) return;
     const touch = event.touches[0]!;
     // Chrome can retarget a tap in a space to a nearby character before dispatching click.
     if (!document.elementFromPoint(touch.clientX, touch.clientY)?.classList.contains("token-space")) return;
-    releaseGuardRef.current?.();
-    releaseGuardRef.current = installReleaseGuard();
+    guardRelease();
   }
 
   function onCharPointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -297,8 +244,7 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
     if (endpoint === drag.endpoint) return;
     if (drag.endpoint === null) {
       if (endpoint === drag.anchor && Math.abs(event.clientX - drag.x) <= MOVE_SLOP_PX && Math.abs(event.clientY - drag.y) <= MOVE_SLOP_PX) return;
-      releaseGuardRef.current?.();
-      releaseGuardRef.current = installReleaseGuard();
+      guardRelease();
     }
     drag.endpoint = endpoint;
     setChooser(selectCharRange(drag.base, drag.anchor, endpoint, selectableCharCount));
@@ -313,16 +259,13 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
     if (!drag || drag.pointerId !== event.pointerId) return;
     charDragRef.current = null;
     if (drag.endpoint === null) return;
-    releaseGuardRef.current?.();
-    releaseGuardRef.current = null;
+    clearGuard();
     setChooser(drag.base);
   }
 
   function refineFromKey(event: MouseEvent<HTMLButtonElement>, mode: ChoiceMode, index: number) {
     clearPress();
-    rememberLayerScroll(mode);
-    if (mode === "lines") setChooser(current => refineLineChoice(current, lines, index));
-    else setChooser(current => refineSentenceChoice(current, index));
+    refine(mode, index);
     if (event.detail === 0) {
       requestAnimationFrame(() => document.querySelector<HTMLElement>("#body-preview .line-item, #body-preview .token, #body-back")?.focus({ preventScroll: true }));
     }
@@ -360,9 +303,9 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
               event.preventDefault();
               event.currentTarget.click();
             }}
-            onPointerDown={event => onChoicePointerDown(event, mode, index)}
-            onTouchStart={event => onChoiceTouchStart(event, mode, index)}
-            onMouseDown={event => onChoiceMouseDown(event, mode, index)}
+            onPointerDown={event => onChoicePress(event, mode, index)}
+            onTouchStart={event => onChoicePress(event, mode, index)}
+            onMouseDown={event => onChoicePress(event, mode, index)}
             onContextMenu={event => event.preventDefault()}
           >
             {item.quote}

@@ -1,9 +1,9 @@
-import { Fragment, createElement, useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent } from "react";
+import { Fragment, createElement, useEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { MarkdownNode } from "./explanation-markdown.ts";
 import { VOID_MARKDOWN_TAGS } from "./markdown-elements.ts";
 import type { ReaderField, ReaderParagraph, ResolvedHighlight } from "./data.ts";
 import { readingRows, type ParagraphSource } from "./reading-mode.ts";
-import { beginPress, installReleaseGuard, type PressHandle } from "./press-hold.ts";
+import { usePressHold, type PressEvent } from "./press-hold.ts";
 
 export type ParagraphSelection = {
   field: ReaderField;
@@ -69,16 +69,9 @@ function markedText(text: string, offset: number, highlights: ResolvedHighlight[
 
 export function ReadingBody({ id, body, original, highlights, arrival, holdParagraph, selectMode }: { id?: string; selectMode: "paragraph" | "native"; body: ParagraphSource; original?: ParagraphSource; highlights: ResolvedHighlight[]; arrival?: string; holdParagraph?: (selection: ParagraphSelection) => void }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const pressRef = useRef<PressHandle | null>(null);
-  const releaseGuardRef = useRef<(() => void) | null>(null);
-  const lastTouchRef = useRef(-Infinity);
+  const { startPress, clearPress } = usePressHold();
   const rows = readingRows(body, original);
   const anchors = new Set<string>();
-
-  function clearPress() {
-    pressRef.current?.cancel();
-    pressRef.current = null;
-  }
 
   function gestureSelection(target: EventTarget | null): ParagraphSelection | null {
     if (!holdParagraph) return null;
@@ -88,36 +81,15 @@ export function ReadingBody({ id, body, original, highlights, arrival, holdParag
     return { field: row.field, paragraph: row.paragraph };
   }
 
-  function arm(selection: ParagraphSelection, x: number, y: number) {
+  function onPress(event: PressEvent) {
     if (!holdParagraph) return;
-    clearPress();
-    const scroller: HTMLElement | Window = rootRef.current?.closest<HTMLElement>(".reader-scroll") ?? window;
-    pressRef.current = beginPress({
-      x,
-      y,
-      scrollers: [scroller],
-      onTouchEnd: () => {
-        lastTouchRef.current = performance.now();
-      },
-      onFire: () => {
-        pressRef.current = null;
-        window.getSelection()?.removeAllRanges();
-        releaseGuardRef.current?.();
-        releaseGuardRef.current = installReleaseGuard();
-        holdParagraph(selection);
-      },
-    });
+    const selection = gestureSelection(event.target);
+    if (!selection) return;
+    const scroller = rootRef.current?.closest<HTMLElement>(".reader-scroll") ?? window;
+    startPress(event, [scroller], () => holdParagraph(selection));
   }
 
-  useEffect(() => clearPress, [body.field, original !== undefined, Boolean(holdParagraph)]);
-  useEffect(
-    () => () => {
-      clearPress();
-      releaseGuardRef.current?.();
-      releaseGuardRef.current = null;
-    },
-    [],
-  );
+  useEffect(() => clearPress, [clearPress, body.field, original !== undefined, Boolean(holdParagraph)]);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key !== "Enter" || event.repeat || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || window.getSelection()?.toString()) return;
@@ -128,40 +100,11 @@ export function ReadingBody({ id, body, original, highlights, arrival, holdParag
     holdParagraph?.(selection);
   }
 
-  function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!event.isPrimary) {
-      clearPress();
-      return;
-    }
-    if (event.button !== 0) return;
-    const selection = gestureSelection(event.target);
-    if (!selection) return;
-    arm(selection, event.clientX, event.clientY);
-  }
-
-  function onTouchStart(event: TouchEvent<HTMLDivElement>) {
-    if (window.PointerEvent) return;
-    lastTouchRef.current = performance.now();
-    if (event.touches.length !== 1) return clearPress();
-    const selection = gestureSelection(event.target);
-    if (!selection) return;
-    const touch = event.touches[0]!;
-    arm(selection, touch.clientX, touch.clientY);
-  }
-
-  function onMouseDown(event: MouseEvent<HTMLDivElement>) {
-    if (window.PointerEvent || performance.now() - lastTouchRef.current < 1000) return;
-    if (event.button !== 0) return clearPress();
-    const selection = gestureSelection(event.target);
-    if (!selection) return;
-    arm(selection, event.clientX, event.clientY);
-  }
-
   function onContextMenu(event: MouseEvent<HTMLDivElement>) {
     if (gestureSelection(event.target)) event.preventDefault();
   }
 
-  const pressHandlers = selectMode === "paragraph" && holdParagraph ? { onPointerDown, onTouchStart, onMouseDown, onContextMenu } : {};
+  const pressHandlers = selectMode === "paragraph" && holdParagraph ? { onPointerDown: onPress, onTouchStart: onPress, onMouseDown: onPress, onContextMenu } : {};
   return (
     <div ref={rootRef} id={id} className="excerpt-body" data-field={original ? "bilingual" : body.field} data-hold={holdParagraph ? selectMode : undefined} lang={body.lang} onKeyDown={onKeyDown} {...pressHandlers}>
       {rows.map(({ field, lang, paragraph, parts, index }, position) => {

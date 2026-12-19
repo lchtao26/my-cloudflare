@@ -110,6 +110,56 @@ for (const [device, userAgent, zenHold] of [
   });
 }
 
+test("Kindle touch events alone can refine and save a highlight without a native selection", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const text = "潮水缓慢地推着岸边的木桩。雾还没散。\n渡口亮着一盏灯。";
+  const page = await openReader(t, { ...article, body: [{ parts: [{ text }], quote: text, start: 0, end: text.length - 1 }] }, undefined, true, "Mozilla/5.0 (Linux; Android 9; Kindle Build/1.0) AppleWebKit/537.36 (KHTML, like Gecko) Silk/80.4.14 like Chrome/80.0.3987.119 Safari/537.36");
+  await page.addInitScript(() => {
+    window.getSelection = () => null;
+    // PointerEvent exists, but the reader receives only the touch stream.
+    for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+      window.addEventListener(type, event => event.stopImmediatePropagation(), true);
+    }
+  });
+  await page.setViewportSize({ width: 540, height: 664 });
+  await page.goto("https://reader.test/r/abc123");
+  const input = await page.context().newCDPSession(page);
+  const zen = page.getByRole("dialog", { name: "专注摘录" });
+  async function start(target: Locator) {
+    const point = await target.evaluate(node => {
+      const bounds = node.getBoundingClientRect();
+      return { x: bounds.left + 15, y: bounds.top + bounds.height / 2 };
+    });
+    await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    return point;
+  }
+  async function hold(target: Locator) {
+    await start(target);
+    await page.waitForTimeout(700);
+    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  const paragraph = page.locator("#body-body [data-paragraph][tabindex]");
+  await start(paragraph);
+  await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.waitForTimeout(600);
+  assert.equal(await zen.isVisible(), false);
+  const point = await start(paragraph);
+  await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...point, x: point.x + 50 }] });
+  await page.waitForTimeout(600);
+  await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  assert.equal(await zen.isVisible(), false);
+  await hold(paragraph);
+  await zen.waitFor({ timeout: 1500 });
+  await hold(zen.locator('[data-line="0"]'));
+  await hold(zen.locator('[data-sentence="0"]'));
+  await zen.locator('[data-char="0"]').tap();
+  await zen.locator('[data-char="1"]').tap();
+  const post = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/read/highlight/abc123"));
+  await zen.getByRole("button", { name: "划线", exact: true }).tap();
+  const saved = new URLSearchParams((await post).postData()!);
+  assert.equal(saved.get("action"), "highlight");
+  assert.deepEqual(JSON.parse(saved.get("ranges")!), [{ start: 0, end: 2, quote: "潮水" }]);
+});
+
 test("native selection follows adjusted endpoints across marks and paragraphs and rejects mixed languages", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const body = [
     { quote: "甲 A B", parts: [{ text: "甲 A B" }], start: 0, end: 3 },

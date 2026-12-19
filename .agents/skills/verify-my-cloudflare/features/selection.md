@@ -21,7 +21,9 @@ Drag backward with the mouse. Pause before release and check the selection is vi
 
 For repeated text, select the second paragraph using parent element offsets. Check the submitted range points to the second occurrence even when both quotes are identical. The built-client cases in `test/reader-column.test.ts` cover this DOM boundary and the drag and scroll checks above.
 
-Tap unmarked text twice and check only the dock toggles, without changing paragraph positions or scroll offset. Press Enter on a focused paragraph. Check no text is selected on release, 复制 copies the whole paragraph, and the toolbar and separate close button remain in place after selecting and clearing text. Repeat the long press on Kindle or Silk; guest long press stays native.
+Tap unmarked text twice and check only the dock toggles, without changing paragraph positions or scroll offset. Press Enter on a focused paragraph. Check no text is selected on release, 复制 copies the whole paragraph, and the toolbar and separate close button remain in place after selecting and clearing text. Repeat the long press on Kindle or Silk. Guest long press stays native.
+
+On a signed-in Kindle, start with a stable paragraph after images load. Without a system text selection, hold the paragraph to open Zen. Check that a short tap or scroll does not open it. Hold a line, then a sentence, tap individual characters, save and reload. Verify the exact marked text and a single local D1 row. The built-client tests cover an unbranded browser and a touch-only event stream even when PointerEvent exists. Record hardware checks separately from emulation.
 
 Use content with multiple logical lines and sentences. Check 选择行, 选择句子 and 选择文字, skipped single-item layers, full wrapped text and independent line and sentence scroll positions. Long-press a line or sentence to drill down. In a multi-sentence paragraph enter one sentence and copy with no characters selected; select and clear a character and repeat. Both copies contain only that sentence and its punctuation. Return and check selection and scroll position; close and check article position and dock state.
 
