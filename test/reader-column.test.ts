@@ -667,6 +667,23 @@ test("global search scrolls freely and keeps visible bylines interactive", { ski
   await byline.click({ trial: true });
 });
 
+test("only the standard reader shows scroll shadows in share and delete dialogs", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  const items = [{ ...mark, quote, article: article.item, code: article.item.code, located: false }];
+  await page.route("https://reader.test/api/read?tab=highlights**", route => route.fulfill({ json: { kind: "highlights", items, hasMore: false, available: true } }));
+  for (const prefix of ["", "/e-reader"]) {
+    await page.goto(`https://reader.test${prefix}/r/abc123`);
+    await page.getByRole("button", { name: "分享", exact: true }).click();
+    const share = await page.locator("#share-dialog .article-sheet-scroll").evaluate(node => getComputedStyle(node).backgroundImage.includes("gradient("));
+
+    await page.goto(`https://reader.test${prefix}/settings?view=highlights`);
+    await page.locator(".quote-row").click();
+    await page.getByRole("button", { name: "删除", exact: true }).click();
+    const excerpt = await page.locator(".highlight-delete-quote").evaluate(node => getComputedStyle(node).backgroundImage.includes("gradient("));
+    assert.deepEqual({ share, excerpt }, { share: prefix === "", excerpt: prefix === "" });
+  }
+});
+
 test("sharing a long article title shows only the link and actions without scrolling", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const page = await openReader(t, { ...article, item: { ...article.item, title: "一篇很长的文章标题".repeat(40) } });
   await page.emulateMedia({ reducedMotion: "reduce" });
