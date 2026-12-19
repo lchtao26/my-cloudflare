@@ -87,7 +87,7 @@ def doctor(evidence):
     article = json.loads(body)
     if not article.get("body"):
         raise RuntimeError("First article has no usable body")
-    result = {"healthy": True, "base": m["base"], "revision": m["revision"], "source_sha256": m["source_sha256"], "list_cache_control": headers.get("Cache-Control"), "list_items": len(data["items"]), "article_code": first["code"], "authenticated": False, "auth_configured": m.get("auth_configured", False), "mode": "real Notion reads; optional local auth; no Instapaper or AI credentials"}
+    result = {"built": m.get("built", False), "healthy": True, "base": m["base"], "revision": m["revision"], "source_sha256": m["source_sha256"], "list_cache_control": headers.get("Cache-Control"), "list_items": len(data["items"]), "article_code": first["code"], "authenticated": False, "auth_configured": m.get("auth_configured", False), "mode": "real Notion reads; optional local auth; no Instapaper or AI credentials"}
     (evidence / "doctor.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 
@@ -134,7 +134,7 @@ def cleanup(evidence):
     return {"stopped": True, "evidence_retained": str(evidence), "workspace_removed": not root.exists()}
 
 
-def launch(evidence, port, vars_path, with_auth):
+def launch(evidence, port, vars_path, with_auth, built=False):
     if evidence.exists() and any(evidence.iterdir()):
         raise RuntimeError("Use a new empty evidence directory for each launch")
     if port == 8787:
@@ -162,7 +162,7 @@ def launch(evidence, port, vars_path, with_auth):
     vars_file.chmod(0o600)
     vars_file.write_text("".join(name + "=" + json.dumps(value) + "\n" for name, value in selected.items()) + 'SENTRY_DSN=""\n')
     (workspace / "vite.verify.config.ts").write_text('import base from "./vite.config";\nimport { defineConfig, mergeConfig } from "vite";\nexport default defineConfig(async env => mergeConfig(await (typeof base === "function" ? base(env) : base), { cacheDir: ".verify-vite-cache" }));\n')
-    m = {"workspace": str(workspace), "base": f"http://127.0.0.1:{port}", "port": port, "auth_configured": with_auth, "revision": run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True).stdout.strip(), "source_files": names, "source_sha256": digest(workspace, names)}
+    m = {"built": built, "workspace": str(workspace), "base": f"http://127.0.0.1:{port}", "port": port, "auth_configured": with_auth, "revision": run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True).stdout.strip(), "source_files": names, "source_sha256": digest(workspace, names)}
     (evidence / "run.json").write_text(json.dumps(m, indent=2) + "\n")
     env = dict(os.environ)
     # Do not inherit mutation, deployment, telemetry or AI credentials.
@@ -172,8 +172,20 @@ def launch(evidence, port, vars_path, with_auth):
     try:
         with (evidence / "migrations.log").open("w") as output:
             run([str(REPO / "node_modules/.bin/wrangler"), "d1", "migrations", "apply", "HIGHLIGHTS_DB", "--local", "--config", "wrangler.jsonc"], cwd=workspace, env=env, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        command = ["npm", "run", "dev", "--", "--config", "vite.verify.config.ts", "--host", "127.0.0.1", "--port", str(port), "--strictPort"]
+        if built:
+            # Vite injects X-Forwarded-Host, which the public API intentionally rejects.
+            with (evidence / "build.log").open("w") as output:
+                run(["npm", "run", "build", "--", "--config", "vite.verify.config.ts"], cwd=workspace, env=env, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            config = workspace / "dist/server/wrangler.json"
+            settings = json.loads(config.read_text())
+            settings["vars"]["SENTRY_DSN"] = ""
+            config.write_text(json.dumps(settings))
+            shutil.copy2(vars_file, config.parent / ".dev.vars")
+            command = [str(REPO / "node_modules/.bin/wrangler"), "dev", "--local", "--config", str(config),
+                       "--ip", "127.0.0.1", "--port", str(port), "--persist-to", str(workspace / ".wrangler/state")]
         with (evidence / "server.log").open("w") as output:
-            proc = subprocess.Popen(["npm", "run", "dev", "--", "--config", "vite.verify.config.ts", "--host", "127.0.0.1", "--port", str(port), "--strictPort"], cwd=workspace, env=env, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+            proc = subprocess.Popen(command, cwd=workspace, env=env, stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         m.update(pid=proc.pid, started=stamp(proc.pid))
         (evidence / "run.json").write_text(json.dumps(m, indent=2) + "\n")
         for _ in range(60):
@@ -196,13 +208,14 @@ def main():
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8799)
     parser.add_argument("--vars-file", type=Path, default=REPO / ".dev.vars", help="Ignored local credentials file; only allowlisted keys are copied")
+    parser.add_argument("--built", action="store_true", help="Build and serve the local Worker without the Vite request proxy")
     parser.add_argument("--with-auth", action="store_true", help="Opt in to local PIN/session configuration; does not authorize Notion writes")
     args = parser.parse_args()
     evidence = args.evidence.resolve()
     if evidence == REPO or REPO in evidence.parents:
         parser.error("Evidence must be outside the checkout")
     try:
-        result = launch(evidence, args.port, args.vars_file, args.with_auth) if args.command == "launch" else doctor(evidence) if args.command == "doctor" else cleanup(evidence)
+        result = launch(evidence, args.port, args.vars_file, args.with_auth, args.built) if args.command == "launch" else doctor(evidence) if args.command == "doctor" else cleanup(evidence)
         print(json.dumps(result, indent=2))
     except Exception as error:
         print(f"verification failed: {error}", file=sys.stderr)
