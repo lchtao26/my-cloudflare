@@ -112,11 +112,15 @@ for (const [device, userAgent, zenHold] of [
   });
 }
 
-test("Kindle path survives SPA links, reload, login targets and Back until explicitly switched", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+test("Reader editions keep their own home and login paths without a switch in settings", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const page = await openReader(t, article);
   await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: false } }));
   await page.goto("https://reader.test/settings");
-  await page.getByRole("link", { name: /切换到 Kindle 版/ }).click();
+  const editionSwitch = page.getByRole("link", { name: /切换到/ });
+  const home = page.getByRole("link", { name: "首页", exact: true });
+  assert.equal(await home.getAttribute("href"), "/reader");
+  assert.equal(await editionSwitch.count(), 0);
+  await page.goto("https://reader.test/e-reader");
   await page.waitForURL("https://reader.test/e-reader");
   const login = page.getByRole("link", { name: "登录" });
   assert.equal(await login.getAttribute("href"), "/e-reader/auth?next=%2Fe-reader");
@@ -144,7 +148,11 @@ test("Kindle path survives SPA links, reload, login targets and Back until expli
   await page.getByRole("link", { name: "划线", exact: true }).click();
   await page.waitForURL("https://reader.test/e-reader/settings?view=highlights");
   await page.getByRole("link", { name: "返回设置" }).click();
-  await page.getByRole("link", { name: /切换到标准版/ }).click();
+  assert.equal(await home.getAttribute("href"), "/e-reader");
+  assert.equal(await editionSwitch.count(), 0);
+  await home.click();
+  await page.waitForURL("https://reader.test/e-reader");
+  await page.goto("https://reader.test/reader");
   await page.waitForURL("https://reader.test/reader");
   assert.equal(await item.getAttribute("href"), "/r/abc123");
   assert.equal(await page.locator("html.kindle-scribe").count(), 0);
@@ -631,6 +639,8 @@ test("Zen ignores the retired context preference and retries a failed save witho
   });
   await page.goto("https://reader.test/e-reader/r/abc123");
   await page.locator("#body-body[data-hold] [data-paragraph]").first().press("Enter");
+  await button("生词").waitFor();
+  assert.equal(await page.locator("#word-disclosure").isVisible(), false);
   await button("生词").tap();
   await button("重试").tap();
   await page.getByText("该语境已收录").waitFor();
@@ -1037,6 +1047,8 @@ test("mark actions have separate touch targets and require confirmation before d
   const anchor = await page.locator("#body-body mark").first().boundingBox();
   assert.ok(location && anchor && location.y > anchor.y + anchor.height && location.y < anchor.y + anchor.height + 24);
   assert.ok(location.x >= 8 && location.x + location.width <= 312);
+  assert.equal(await tools.locator("#word-disclosure").isVisible(), false);
+  assert.ok(location.height <= 64, "the toolbar should fit a single row of actions");
   await page.locator(".article-dock").waitFor();
   const remove = tools.getByRole("button", { name: "取消划线", exact: true });
   assert.deepEqual(await tools.getByRole("button").allTextContents(), ["解释", "生词", "复制", "取消划线"]);

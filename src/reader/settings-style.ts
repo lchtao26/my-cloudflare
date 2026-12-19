@@ -115,14 +115,6 @@ export const SETTINGS_STYLE = `
 }
 .settings-copy span:not(:empty) { margin: 0 9px 0 5px; }
 .settings-copy span:not(:empty) + svg { color: var(--paper); background: var(--ink); }
-.settings-edition {
-  display: flex;
-  align-items: center;
-  padding: 19px 0;
-  border-top: 1px solid var(--rule);
-}
-.settings-edition .settings-label { flex: 1; min-width: 0; font: 500 16px/1.4 var(--ui); }
-.settings-edition > svg { flex: none; margin-left: 12px; color: var(--muted); }
 @media (max-width: 360px) {
   .settings-tile { padding: 14px; }
   .settings-avatar { width: 44px; height: 44px; }
@@ -141,12 +133,10 @@ html:not([data-reader-pointer]) .settings-page button:focus::after {
   margin-left: -8px;
   border-bottom: 2px solid currentColor;
 }
-html:not([data-reader-pointer]) .settings-page .settings-edition:focus::after,
 html:not([data-reader-pointer]) .settings-page .settings-api a:focus::after { left: 8px; bottom: 6px; }
 html:not([data-reader-pointer]) .settings-page .settings-copy:focus::after { left: auto; right: 14px; bottom: 1px; }
 .kindle-scribe .settings-button, .kindle-scribe .settings-tile { border: 1px solid var(--rule); }
 @media (hover:hover) and (pointer:fine) {
-  .settings-edition:hover { color: var(--muted); }
   .settings-api a:hover code { color: var(--ink); text-decoration: underline; }
   .settings-tile:hover, .settings-button:not(.settings-primary):hover { background: var(--rule); }
   .settings-copy:hover svg { background: var(--rule); }

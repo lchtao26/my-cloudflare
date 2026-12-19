@@ -266,8 +266,8 @@ export const ZEN_STYLE = `
 #zen-dialog #zen-tools {
   position: absolute;
   right: 0;
-  bottom: 30px;
-  bottom: calc(30px + env(safe-area-inset-bottom, 0px));
+  bottom: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
   left: 0;
   display: flex;
   align-items: center;
@@ -353,8 +353,6 @@ html:not([data-reader-pointer]) #body-actions-buttons button:focus::after {
   color: var(--zen-ink);
   background: var(--zen-paper);
 }
-#word-disclosure { position:absolute; bottom:5px; left:0; width:100%; color:var(--muted); font:11px/1.4 var(--ui); text-align:center; }
-#zen-dialog #word-disclosure { bottom: -22px; pointer-events:none; }
 #body-actions-buttons .text-action-group {
   display: flex;
   flex: 1 1 auto;
@@ -378,7 +376,7 @@ html:not([data-reader-pointer]) #body-actions-buttons button:focus::after {
 }
 #body-actions-buttons.highlight-tools .text-action-group {
   position: relative;
-  padding: 5px 5px 22px;
+  padding: 5px;
   background: var(--tool-bg);
   border: 1px solid var(--rule);
   border-radius: 20px;
@@ -482,8 +480,8 @@ html:not([data-reader-pointer]) #body-actions-buttons button:focus::after {
   background: var(--zen-paper);
 }
 #zen-dialog .zen-hint {
-  bottom: 92px;
-  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  bottom: 82px;
+  bottom: calc(82px + env(safe-area-inset-bottom, 0px));
 }
 @media (prefers-color-scheme: dark) {
   html:not(.kindle-scribe) #explanation-dialog,
@@ -493,10 +491,9 @@ html:not([data-reader-pointer]) #body-actions-buttons button:focus::after {
   }
 }
 @media (max-height: 320px) {
-  #body-actions-buttons.highlight-tools .text-action-group { padding: 0 4px 16px; }
+  #body-actions-buttons.highlight-tools .text-action-group { padding: 0 4px; }
   #body-actions-buttons.highlight-tools .text-action-group button { height:44px; font-size:14px; }
   #body-actions-buttons.highlight-tools .text-action-group svg { display:none; }
-  .highlight-tools #word-disclosure { bottom:2px; }
 }
 @media (max-width: 375px), (max-height: 700px) {
   #zen-dialog #body-preview-scroll { padding-top: 16px; }

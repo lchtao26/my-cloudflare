@@ -75,7 +75,7 @@ function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled
         <ReaderIcon name="explain" size={19} />
         解释
       </button>
-      <button id="body-word" title="公开收录选文和上下文" aria-describedby="word-disclosure" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("save-word")}>
+      <button id="body-word" aria-describedby="word-disclosure" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("save-word")}>
         <ReaderIcon name="reading" size={19} />
         生词
       </button>
@@ -87,7 +87,9 @@ function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled
         {marked ? eraseIcon : highlightIcon}
         {marked ? "取消划线" : "划线"}
       </button>
-      <span id="word-disclosure">生词会公开选文及上下文</span>
+      <span id="word-disclosure" hidden>
+        公开收录选文及上下文
+      </span>
     </div>
   );
 }

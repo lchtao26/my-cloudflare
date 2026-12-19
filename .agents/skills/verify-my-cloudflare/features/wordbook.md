@@ -12,7 +12,7 @@ Anyone can read the public wordbook. Signed-in readers publish selected text and
 
 ## How to get to it (user POV)
 
-Choose 账户 → 生词本 in either edition. To save, sign in and select text, tap a saved mark, or long-press a paragraph under `/e-reader` to open 专注摘录. Check the public disclosure before choosing 生词.
+Choose 账户 → 生词本 in either edition. To save, sign in and select text, tap a saved mark, or long-press a paragraph under `/e-reader` to open 专注摘录. Check that the toolbar has one row of actions with no visible notice. The accessible description of 生词 identifies the public save.
 
 ## Driving it with Orca
 
