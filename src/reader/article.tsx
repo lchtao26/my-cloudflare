@@ -68,10 +68,27 @@ function isAbortError(error: unknown) {
   return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
 }
 
+function useArticleMutation(code: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    retry: false,
+    mutationFn: ({ action, pin, session }: { action: ArticleAction; pin?: string; session: ExcerptSession | null }) => {
+      return submitReaderAction(code, action, { pin, signal: session?.controller.signal, onText: session?.onText });
+    },
+    onSuccess: (result, { action, pin }) => {
+      if (pin) void queryClient.invalidateQueries({ queryKey: readSessionQuery().queryKey });
+      if (action.type === "save-word") return queryClient.invalidateQueries({ queryKey: bookKey });
+      return applyArticleResult(queryClient, code, action, result);
+    },
+    onError: (error, { action }) => {
+      reconcileArticleOnError(queryClient, code, action, error);
+    },
+  });
+}
+
 function Article({ data, category, page, listPage, relocateId }: { data: ReaderArticle; category: ReadCategory; page: number; listPage: number; relocateId?: string }) {
   const { item, actions } = data;
   const selectMode = editionPrefix() ? "paragraph" : "native";
-  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const login = useQuery({ ...readSessionQuery(), enabled: Boolean(actions) });
   const signedIn = login.data?.authenticated === true;
@@ -163,43 +180,35 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
 
   useEffect(() => () => excerptSession?.controller.abort(), [item.code, excerptSession]);
 
-  const mutation = useMutation({
-    retry: false,
-    mutationFn: ({ action, pin, session }: { action: ArticleAction; pin?: string; session: ExcerptSession | null }) => {
-      return submitReaderAction(item.code, action, { pin, signal: session?.controller.signal, onText: session?.onText });
-    },
-    onSuccess: (result, { action }) => {
-      if (action.type === "save-word") return queryClient.invalidateQueries({ queryKey: bookKey });
-      return applyArticleResult(queryClient, item.code, action, result);
-    },
-    onError: (error, { action }) => {
-      reconcileArticleOnError(queryClient, item.code, action, error);
-    },
-  });
+  const mutation = useArticleMutation(item.code);
+  const favoriteMutation = useArticleMutation(item.code);
+  const verification = pinPrompt?.type === "favorite" ? favoriteMutation : mutation;
 
   function run(action: ArticleAction, pin?: string) {
-    if (mutation.isPending) return;
+    const request = action.type === "favorite" ? favoriteMutation : mutation;
+    if (request.isPending) return;
+    setToast(null);
     setFailure(null);
     const session = action.type === "explain" ? createExcerptSession(action) : null;
     if ((session || action.type === "save-word") && pin) setPinPrompt(null);
-    setExcerptSession(session);
-    mutation.mutate(
+    if (action.type !== "favorite") setExcerptSession(session);
+    request.mutate(
       { action, pin, session },
       {
         onError(error) {
           if (isAbortError(error)) return;
           if (error instanceof ReaderError && error.requiresPin) {
-            setExcerptSession(null);
+            if (session) setExcerptSession(null);
             setPinPrompt(action);
           } else {
-            setPinPrompt(null);
+            setPinPrompt(current => (current === action ? null : current));
             if (!session) {
               setFailure({ message: error.message || "操作失败，请稍后重试。", retry: action });
             }
           }
         },
         onSuccess(result) {
-          setPinPrompt(null);
+          setPinPrompt(current => (current === action ? null : current));
           if (action.type === "relocate") {
             const targetId = result.highlight?.id ?? action.data.id;
             exitRelocate(targetId ? `hl-${targetId}` : undefined);
@@ -209,7 +218,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           if (action.type === "delete") {
             if (relocateId && action.data.id === relocateId) {
               exitRelocate();
-              setToast({ message: "已删除划线" });
+              setToast({ message: "已移除划线" });
               return;
             }
             if (hash === `hl-${action.data.id}`) {
@@ -291,7 +300,10 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   useEffect(() => {
     const main = scroller.current;
     if (!main || !canSelect || selectMode === "paragraph") return;
-    return watchNativeSelection(main, data, selection => setChrome(current => syncNativeSelection(current, selection)));
+    return watchNativeSelection(main, data, selection => {
+      if (selection) setToast(null);
+      setChrome(current => syncNativeSelection(current, selection));
+    });
   }, [canSelect, selectMode, data, mode]);
 
   useEffect(() => {
@@ -354,6 +366,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     event.stopPropagation();
     const element = canTapHighlight && target.closest<HTMLElement>("mark[data-hl]");
     if (element && element.dataset.hl) {
+      setToast(null);
       const id = element.dataset.hl;
       const anchor = { element, y: event.clientY };
       setChrome(current => clickHighlightChrome(current, id, anchor));
@@ -376,6 +389,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const translated: ParagraphSource = { field: data.field, lang: data.lang, paragraphs: data.body };
   const original: ParagraphSource = { field: "original", lang: data.originalLang, paragraphs: data.original };
   const showOriginalMetadata = Boolean(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title));
+  const pendingAction = mutation.isPending ? mutation.variables.action.type : null;
+  const status = pendingAction === "highlight" ? "划线中" : pendingAction === "delete" ? "移除划线中" : pendingAction === "relocate" ? "更新划线中" : toast?.message;
   const percent = Math.floor(progress * 100);
   const syncProgress = chrome.dockVisible && !relocating ? remoteProgress : null;
   return (
@@ -394,17 +409,17 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
               <span className="progress-bar" style={{ transform: `scaleX(${progress})` }} />
             </span>
           </div>
-          {syncError && <span role="status">阅读进度暂未同步</span>}
+          {syncError && <span role="status">阅读进度暂未同步，重开文章时重试</span>}
         </div>
         {syncProgress !== null && (
           <div className="progress-sync" role="region" aria-label="阅读进度同步">
-            <span>其他设备已读至 {Math.round(syncProgress * 100)}%</span>
+            <span>其他设备的进度</span>
             <div className="progress-sync-actions">
               <button type="button" onClick={syncToRemote}>
-                同步
+                跳到 {Math.round(syncProgress * 100)}%
               </button>
               <button type="button" onClick={dismissRemote}>
-                忽略
+                留在这里
               </button>
             </div>
           </div>
@@ -432,6 +447,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
             </div>
             <div className="relocate-bar-actions">
               <button
+                className="relocate-remove"
                 type="button"
                 disabled={mutation.isPending}
                 onClick={() => {
@@ -439,11 +455,24 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
                   setRelocateDeleteOpen(true);
                 }}
               >
-                删除
+                移除划线
               </button>
               <button type="button" disabled={mutation.isPending} onClick={() => exitRelocate()}>
                 取消
               </button>
+              {selectMode === "native" && (
+                <button
+                  className="relocate-update"
+                  type="button"
+                  disabled={mutation.isPending || selected?.kind !== "native"}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => {
+                    if (selected?.kind === "native") paragraphAction({ type: "relocate", submit: { kind: "ranges", ranges: [selected.range] } });
+                  }}
+                >
+                  更新划线
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -505,7 +534,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       {tapped && highlight && <HighlightTools anchor={tapped.anchor} pending={mutation.isPending} act={highlightAction} dismiss={dismissSelection} />}
       {selected &&
         (selected.kind === "native" ? (
-          <SelectionTools selected={selected} dismiss={dismissSelection} submit={{ kind: "ranges", ranges: [selected.range] }} highlights={highlights} relocating={Boolean(relocating)} pending={mutation.isPending} act={paragraphAction} />
+          !relocating && <SelectionTools selected={selected} dismiss={dismissSelection} submit={{ kind: "ranges", ranges: [selected.range] }} highlights={highlights} relocating={false} pending={mutation.isPending} act={paragraphAction} />
         ) : (
           <ParagraphChooser
             selected={selected}
@@ -529,7 +558,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
             }}
             related={() => setRelatedOpen(true)}
             favorite={Boolean(actions.favorite)}
-            pending={mutation.isPending}
+            favoritePending={favoriteMutation.isPending}
             hasOriginal={hasOriginal}
             item={item}
             mode={mode}
@@ -538,12 +567,12 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           />
         </div>
       )}
-      <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={toast && !chooserOpen ? "" : undefined}>
-        {!chooserOpen && toast?.message}
+      <div className="reader-toast" role="status" aria-live="polite" aria-atomic="true" data-visible={status && !chooserOpen ? "" : undefined}>
+        {!chooserOpen && status}
       </div>
       {relocating && relocateDeleteOpen && (
-        <ReaderDialog id="highlight-delete-dialog" label="删除划线" dismiss={() => setRelocateDeleteOpen(false)}>
-          <p className="highlight-delete-title">删除这条划线？</p>
+        <ReaderDialog id="highlight-delete-dialog" label="移除划线" dismiss={() => setRelocateDeleteOpen(false)}>
+          <p className="highlight-delete-title">移除这条划线？</p>
           <p className="highlight-delete-quote" tabIndex={0}>
             {relocating.quote}
           </p>
@@ -559,14 +588,20 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
                 deleteHighlight(relocating.id);
               }}
             >
-              确认删除
+              确认移除划线
             </button>
           </div>
         </ReaderDialog>
       )}
       {pinPrompt && (
         <ReaderDialog id="favorite-dialog" label={pinPrompt.type === "favorite" ? "收藏验证" : "身份验证"} dismiss={() => setPinPrompt(null)}>
-          <PinForm pending={mutation.isPending} error={mutation.isError && mutation.error instanceof ReaderError && mutation.error.requiresPin ? (mutation.error.message === "请输入 6 位密码。" ? "" : mutation.error.message) : undefined} submit={pin => run(pinPrompt, pin)} cancel={() => setPinPrompt(null)} />
+          {pinPrompt.type === "favorite" && <strong>{pinPrompt.data.favorite === "1" ? "验证后收藏这篇文章" : "验证后取消收藏这篇文章"}</strong>}
+          <PinForm
+            pending={verification.isPending}
+            error={verification.isError && verification.error instanceof ReaderError && verification.error.requiresPin ? (verification.error.message === "请输入 6 位密码。" ? "" : verification.error.message) : undefined}
+            submit={pin => run(pinPrompt, pin)}
+            cancel={() => setPinPrompt(null)}
+          />
         </ReaderDialog>
       )}
       {failure && (

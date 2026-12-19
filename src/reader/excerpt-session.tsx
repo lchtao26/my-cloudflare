@@ -40,12 +40,15 @@ export type ExcerptDialogProps = {
   dismiss: () => void;
 };
 
-export function AiFailure({ error, quote, unavailable }: Pick<ExcerptDialogProps, "error" | "unavailable"> & { quote: string }) {
+export function AiFailure({ error, quote, unavailable, retry }: Pick<ExcerptDialogProps, "error" | "unavailable" | "retry"> & { quote: string }) {
   const [copy, setCopy] = useState("复制摘录");
   if (!error) return null;
   return (
     <div className="ai-failure">
       <p role="alert">{error}</p>
+      <button type="button" className="explanation-retry" onClick={retry}>
+        重试
+      </button>
       {unavailable && (
         <button type="button" aria-live="polite" onClick={async () => setCopy((await copyText(quote)) ? "已复制" : "复制失败，请重试")}>
           {copy}

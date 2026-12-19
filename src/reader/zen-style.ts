@@ -85,6 +85,12 @@ export const ZEN_STYLE = `
   color: inherit;
 }
 .explanation-quote button svg { margin-left: 4px; }
+.explanation-quote button[aria-expanded=true] {
+  position: sticky;
+  bottom: 0;
+  width: 100%;
+  background: var(--zen-paper);
+}
 .explanation-quote button[aria-expanded=true] svg { transform: rotate(180deg); }
 .explanation-heading {
   display: flex;
@@ -120,9 +126,20 @@ export const ZEN_STYLE = `
   vertical-align: top;
   word-break: break-word;
 }
-#explanation-text th:first-child, #explanation-text td:first-child { min-width: 4.5em; }
+#explanation-text th:first-child, #explanation-text td:first-child {
+  position: sticky;
+  left: 0;
+  min-width: 4.5em;
+  max-width: 7em;
+  border-right: 1px solid var(--rule);
+}
+#explanation-text td:first-child { background: var(--zen-paper); }
 #explanation-text th { background: var(--wash); font-weight: 600; }
-.ai-failure p { margin: 12px 0 0; line-height: 1.65; }
+#explanation-text table::-webkit-scrollbar { height: 6px; }
+#explanation-text table::-webkit-scrollbar-thumb { background: var(--muted); border-radius: 3px; }
+#explanation-text table::-webkit-scrollbar-track { background: var(--wash); }
+#explanation-dialog .ai-failure { display: flex; flex-wrap: wrap; align-items: center; }
+.ai-failure p { width: 100%; margin: 12px 0; line-height: 1.65; }
 #explanation-dialog .ai-failure button {
   min-height: 44px;
   padding: 0;
@@ -141,14 +158,13 @@ export const ZEN_STYLE = `
   padding: 12px 0 20px;
   padding-bottom: calc(20px + env(safe-area-inset-bottom,0px));
 }
-.explanation-controls button:not(.zen-exit) {
-  border: 0;
-  border-radius: 26px;
-  padding: 0 28px;
-  height: 52px;
+#explanation-dialog .ai-failure .explanation-retry {
+  border-radius: 22px;
+  padding: 0 24px;
   background: var(--zen-ink);
   color: var(--zen-paper);
-  margin-right: 12px;
+  margin-right: 20px;
+  text-decoration: none;
 }
 @media (max-height: 680px), (max-width: 340px) {
   .explanation-page { padding-top: 28px; padding-bottom: 12px; }
@@ -181,6 +197,7 @@ export const ZEN_STYLE = `
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
+#zen-dialog #body-preview-scroll:focus { outline: none; }
 #zen-dialog #body-preview-scroll::-webkit-scrollbar { display: none; }
 #zen-dialog #body-preview-scroll::before,
 #zen-dialog #body-preview-scroll::after {
@@ -416,7 +433,7 @@ html:not([data-reader-pointer]) #body-actions-buttons button:focus::after {
 }
 #body-actions-buttons.highlight-tools > button {
   flex-direction: row;
-  width: 112px;
+  width: 136px;
   height: 44px;
   font-size: 14px;
   border-radius: 24px;

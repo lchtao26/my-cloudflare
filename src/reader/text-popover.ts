@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
 import type { HighlightToolsAnchor } from "./chrome.ts";
 
-function placeBesideText(bounds: DOMRect, rows: DOMRectList, index: number, min: number, max: number, height: number, native: boolean) {
+function placeBesideText(bounds: DOMRect, rows: DOMRectList, index: number, min: number, max: number, height: number, native: boolean, articleBottom: number) {
   const gap = native ? 18 : 12;
+  if (articleBottom + gap + height <= max) return { below: true, edge: rows[rows.length - 1] ?? bounds, y: articleBottom + gap };
   const above = bounds.top - min;
   const below = max - bounds.bottom;
   if (above >= height + gap && (native || below < height + gap)) {
@@ -24,6 +25,7 @@ export function useTextPopover(anchor: HighlightToolsAnchor | Range | null, dism
     const menu = ref.current;
     const surface = menu?.closest(".reader-article");
     const scroll = surface?.querySelector(".reader-scroll");
+    const article = scroll?.querySelector("article");
     if (!anchor || !menu || !surface || !scroll) return;
     const viewport = window.visualViewport;
     const native = anchor instanceof Range;
@@ -59,7 +61,7 @@ export function useTextPopover(anchor: HighlightToolsAnchor | Range | null, dism
         if (erase) eraseStart = erase.getBoundingClientRect().left - menu.getBoundingClientRect().left;
       }
       const height = menu.offsetHeight;
-      const { below, edge, y } = placeBesideText(bounds, rows, index, min, max, menuHeight, native);
+      const { below, edge, y } = placeBesideText(bounds, rows, index, min, max, menuHeight, native, article?.getBoundingClientRect().bottom ?? max);
       const center = edge.left + edge.width / 2;
       const span = Math.min(menuWidth, width - 16);
       const start = Math.max(viewLeft + 8, Math.min(center - span / 2, viewLeft + width - span - 8));

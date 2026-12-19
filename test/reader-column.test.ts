@@ -115,6 +115,133 @@ for (const [device, userAgent, zenHold] of [
   });
 }
 
+test("a long excerpt allows keyboard selection and indicates unread text until the end", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("https://reader.test/e-reader/r/abc123");
+  await page.locator("#body-body [data-paragraph][tabindex]").press("Enter");
+  const dialog = page.getByRole("dialog", { name: "专注摘录" });
+  await dialog.waitFor();
+  await page.keyboard.press("Space");
+  assert.equal(await dialog.locator('[aria-pressed="true"]').count(), 1);
+  const more = dialog.getByText("下方还有内容");
+  await more.waitFor();
+  const preview = dialog.locator("#body-preview-scroll");
+  await preview.evaluate(node => (node.scrollTop = node.scrollHeight));
+  await more.waitFor({ state: "hidden" });
+  await preview.evaluate(node => (node.scrollTop = 0));
+  await more.waitFor();
+});
+
+test("remote progress choices keep the current position or jump to the displayed percentage", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("https://reader.test/r/abc123");
+  const main = page.getByRole("main");
+  await page.getByRole("button", { name: "留在这里" }).click();
+  assert.equal(await main.evaluate(node => node.scrollTop), 0);
+  await page.reload();
+  await page.getByRole("button", { name: "跳到 60%" }).click();
+  await page.waitForFunction(() => {
+    const node = document.querySelector("main")!;
+    return Math.abs(node.scrollTop - 0.6 * (node.scrollHeight - node.clientHeight)) < 1;
+  });
+});
+
+test("bilingual illustrations keep the full width of the scrolling column", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const image = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'/>";
+  const page = await openReader(t, { ...article, body: [{ ...article.body[0], parts: [{ image }, { text: quote }] }], original: article.body });
+  await page.goto("https://reader.test/r/abc123");
+  for (const mode of ["译文", "双语对照"]) {
+    await page.getByRole("button", { name: "阅读模式" }).click();
+    await page.getByRole("button", { name: mode, exact: true }).click();
+    for (const width of [320, 393]) {
+      await page.setViewportSize({ width, height: 568 });
+      assert.deepEqual(await edges(page.locator("#body-body img")), [0, width]);
+    }
+  }
+});
+
+test("a short article leaves its context visible above the text menu", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const text = quote.slice(0, 50);
+  const page = await openReader(t, { ...article, body: [{ parts: [{ text }], quote: text, start: 0, end: text.length }] });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("https://reader.test/r/abc123");
+  const paragraph = page.locator("#body-body [data-paragraph][tabindex]");
+  await paragraph.evaluate(node => window.getSelection()!.setBaseAndExtent(node.firstChild!, 0, node.firstChild!, 2));
+  const menu = await page.getByRole("toolbar").boundingBox();
+  assert.ok(menu && menu.y >= (await paragraph.evaluate(node => node.getBoundingClientRect().bottom)));
+});
+
+test("a pending highlight leaves the bookmark usable and reports each action separately", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  let complete!: () => void;
+  const pending = new Promise<void>(resolve => {
+    complete = resolve;
+  });
+  await page.route(/\/read\/(highlight|favorite)\/abc123$/, async route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { authenticated: true, csrf: "test" } });
+    await pending;
+    return route.fulfill({ json: { favorite: true } });
+  });
+  await page.goto("https://reader.test/r/abc123");
+  await page.locator("#body-body [data-paragraph][tabindex]").evaluate(node => window.getSelection()!.setBaseAndExtent(node.firstChild!, 0, node.firstChild!, 2));
+  const post = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/read/highlight/abc123"));
+  await page.getByRole("button", { name: "划线", exact: true }).click();
+  await post;
+  const bookmark = page.getByRole("button", { name: "收藏", exact: true });
+  assert.ok(await bookmark.isEnabled());
+  await page.getByText("划线中", { exact: true }).waitFor();
+  await bookmark.click();
+  await page.getByText("收藏中", { exact: true }).waitFor();
+  await page.getByText("划线中", { exact: true }).waitFor();
+  complete();
+  await page.getByText("划线中", { exact: true }).waitFor({ state: "hidden" });
+});
+
+test("guest verification explains automatic submission before saving the article", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  let authenticated = false;
+  await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated } }));
+  await page.route("https://reader.test/read/favorite/abc123", route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { authenticated, csrf: "test" } });
+    const form = new URLSearchParams(route.request().postData()!);
+    if (form.get("pin") !== "654321") return route.fulfill({ status: 401, json: { error: "密码错误", requiresPin: true } });
+    authenticated = true;
+    return route.fulfill({ json: { favorite: true } });
+  });
+  await page.goto("https://reader.test/r/abc123");
+  await page.getByRole("button", { name: "收藏", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "收藏验证" });
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /验证后收藏这篇文章/);
+  assert.match(await dialog.innerText(), /6 位密码.*自动提交/);
+  await dialog.locator("input").fill("123456");
+  await dialog.getByText("密码错误").waitFor();
+  assert.match(await dialog.innerText(), /验证后收藏这篇文章/);
+  await dialog.locator("input").fill("654321");
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator("#body-body [data-paragraph][tabindex]").selectText();
+  await page.getByRole("button", { name: "划线", exact: true }).waitFor();
+});
+
+test("relocation keeps the update action next to the old quote and out of the article", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`https://reader.test/r/abc123?relocate=${mark.id}`);
+  const bar = page.getByRole("region", { name: "重新定位划线" });
+  await bar.waitFor();
+  const update = bar.getByRole("button", { name: "更新划线" });
+  assert.ok(await update.isDisabled());
+  await page.locator("#body-body [data-paragraph][tabindex]").evaluate(node => window.getSelection()!.setBaseAndExtent(node.firstChild!, 0, node.firstChild!, 3));
+  const post = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/read/highlight/abc123"));
+  await update.click();
+  const form = new URLSearchParams((await post).postData()!);
+  assert.equal(form.get("action"), "relocate");
+  assert.equal(form.get("id"), mark.id);
+  assert.deepEqual(JSON.parse(form.get("ranges")!), [{ start: 0, end: 3, quote: quote.slice(0, 3) }]);
+});
+
 test("Reader editions keep their own home and login paths without a switch in settings", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const page = await openReader(t, article);
   await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: false } }));
@@ -226,10 +353,13 @@ test("Kindle touch events alone can refine and save a highlight without a native
   assert.equal(await zen.isVisible(), false);
   await hold(paragraph);
   await zen.waitFor({ timeout: 1500 });
+  assert.match(await zen.innerText(), /整段/);
   await hold(zen.locator('[data-line="0"]'));
   await hold(zen.locator('[data-sentence="0"]'));
   await zen.locator('[data-char="0"]').tap();
+  assert.match(await zen.innerText(), /已选 1 字/);
   await zen.locator('[data-char="1"]').tap();
+  assert.match(await zen.innerText(), /已选 2 字/);
   const post = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/read/highlight/abc123"));
   await zen.getByRole("button", { name: "划线", exact: true }).tap();
   const saved = new URLSearchParams((await post).postData()!);
@@ -248,7 +378,7 @@ test("native selection follows adjusted endpoints across marks and paragraphs an
   const paragraphs = page.locator("#body-body [data-paragraph][tabindex]");
   const tools = page.getByRole("toolbar", { name: "选中文字操作" });
   await paragraphs.first().locator("mark").selectText();
-  await tools.getByRole("button", { name: "取消划线" }).waitFor();
+  await tools.getByRole("button", { name: "移除划线" }).waitFor();
   await paragraphs.evaluateAll(([first, second]) => {
     window.getSelection()!.setBaseAndExtent(second!.firstChild!, 3, first!.querySelector("mark")!.firstChild!, 2);
   });
@@ -1055,11 +1185,16 @@ test("mark actions have separate touch targets and require confirmation before d
   assert.equal(await tools.locator("#word-disclosure").isVisible(), false);
   assert.ok(location.height <= 64, "the toolbar should fit a single row of actions");
   await page.locator(".article-dock").waitFor();
-  const remove = tools.getByRole("button", { name: "取消划线", exact: true });
-  assert.deepEqual(await tools.getByRole("button").allTextContents(), ["解释", "生词", "复制", "取消划线"]);
+  const remove = tools.getByRole("button", { name: "移除划线", exact: true });
+  assert.deepEqual(await tools.getByRole("button").allTextContents(), ["解释", "生词", "复制", "移除划线"]);
   assert.equal(await tools.locator("button svg:visible").count(), 4);
+  await tools.getByRole("button", { name: "复制", exact: true }).tap();
+  const copied = page.getByText("已复制", { exact: true });
+  await copied.waitFor();
+  await page.locator("#body-body mark").first().tap();
   const initial = await remove.boundingBox();
   await remove.tap();
+  assert.equal(await copied.isVisible(), false);
   const confirm = await tools.boundingBox();
   assert.equal(await tools.getByRole("button").count(), 1);
   assert.ok(confirm && initial && confirm.x >= location.x && confirm.y === location.y && confirm.height >= 44 && confirm.x + confirm.width <= initial.x);
@@ -1067,15 +1202,15 @@ test("mark actions have separate touch targets and require confirmation before d
   await tools.waitFor({ state: "hidden" });
   await page.locator("#body-body mark").first().tap();
   await remove.press("Enter");
-  assert.ok(await tools.getByRole("button", { name: "确认移除" }).evaluate(node => node === document.activeElement));
+  assert.ok(await tools.getByRole("button", { name: "确认移除划线", exact: true }).evaluate(node => node === document.activeElement));
   await page.keyboard.press("Escape");
   await tools.waitFor({ state: "hidden" });
   await page.locator("#body-body mark").first().tap();
   await remove.tap();
-  await tools.getByRole("button", { name: "确认移除" }).waitFor();
+  await tools.getByRole("button", { name: "确认移除划线", exact: true }).waitFor();
   assert.equal(writes, 0);
   const post = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/read/highlight/abc123"));
-  await tools.getByRole("button", { name: "确认移除" }).tap();
+  await tools.getByRole("button", { name: "确认移除划线", exact: true }).tap();
   assert.equal(new URLSearchParams((await post).postData()!).get("action"), "delete");
   assert.equal(writes, 1);
 });
@@ -1210,9 +1345,12 @@ test("failed progress sync stays visible without changing the article layout", {
   const main = page.locator(".reader-scroll");
   await main.waitFor();
   const height = await main.evaluate(node => node.scrollHeight);
+  const track = page.getByRole("progressbar");
+  const before = await edges(track);
   await main.evaluate(node => (node.scrollTop = 450));
   const warning = page.getByText("阅读进度暂未同步");
   await warning.waitFor();
+  assert.deepEqual(await edges(track), before);
   assert.ok(await warning.evaluate(node => node.getBoundingClientRect().top >= 0 && node.getBoundingClientRect().bottom < 60));
   assert.equal(await main.evaluate(node => node.scrollHeight), height);
   fail = false;

@@ -57,7 +57,7 @@ function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled
     return (
       <button ref={confirm} type="button" className="confirm-unhighlight" aria-disabled={disabled || undefined} onClick={() => !disabled && onAction("highlight")}>
         {eraseIcon}
-        确认移除
+        确认移除划线
       </button>
     );
   }
@@ -85,10 +85,10 @@ function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled
       </button>
       <button id={marked ? "body-unhighlight" : "body-highlight"} type="button" aria-disabled={disabled || undefined} onClick={toggleHighlight}>
         {marked ? eraseIcon : highlightIcon}
-        {marked ? "取消划线" : "划线"}
+        {marked ? "移除划线" : "划线"}
       </button>
       <span id="word-disclosure" hidden>
-        公开收录选文及上下文
+        收录选文及上下文
       </span>
     </div>
   );
@@ -172,6 +172,7 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
   const lineSentenceCounts = useMemo(() => lines.map(line => resolveLineSentences(line).length), [lines]);
   const [chooser, setChooser] = useState<ChooserState>(() => createChooserState(lines));
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
   const linesScrollTopRef = useRef(0);
   const sentencesScrollTopRef = useRef(0);
   const { startPress, clearPress, guardRelease, clearGuard } = usePressHold();
@@ -184,7 +185,8 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
   const multiRange = relocating && submit?.kind === "ranges" && submit.ranges.length > 1;
   const parent = chooser.kind === "lines" ? null : chooser.parent;
   const defaultScope = submit?.kind === "paragraph" ? "整段" : submit?.kind === "focus" ? (parent?.kind === "lines" ? "整行" : "整句") : null;
-  const hint = multiRange ? "请选择连续内容" : parent && defaultScope ? `未选择时默认${defaultScope}` : null;
+  const scope = defaultScope ? `默认${defaultScope}` : chooser.kind === "lines" ? `已选 ${chooser.selectedLines.size} 行` : chooser.kind === "sentences" ? `已选 ${chooser.selectedSentences.size} 句` : `已选 ${chooser.selectedChars.size} 字`;
+  const hint = multiRange ? "请选择连续内容" : chooser.kind === "chars" ? "逐字点选或拖选" : chooser.kind === "lines" ? "点选，长按细分" : "点选句子，长按选字";
 
   function rememberLayerScroll(mode: ChoiceMode) {
     const scrollTop = previewScrollRef.current?.scrollTop ?? 0;
@@ -213,9 +215,18 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
     else charDragRef.current = null;
     const scroller = previewScrollRef.current;
     if (!scroller) return;
+    if (document.activeElement === scroller) scroller.querySelector<HTMLElement>(".line-item, .token")?.focus({ preventScroll: true });
     if (chooser.kind === "lines") scroller.scrollTop = linesScrollTopRef.current;
     else if (chooser.kind === "sentences") scroller.scrollTop = sentencesScrollTopRef.current;
     else scroller.scrollTop = 0;
+    const update = () => setMoreBelow(scroller.scrollHeight - scroller.scrollTop > scroller.clientHeight + 1);
+    update();
+    scroller.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      scroller.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
   }, [chooser.kind]);
 
   function onCharTouchStart(event: TouchEvent<HTMLButtonElement>) {
@@ -368,7 +379,7 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
   return (
     <ReaderDialog id="zen-dialog" label="专注摘录" dismiss={dismiss} dismissOutside={false}>
       <div id="body-actions" data-mode={chooser.kind}>
-        <div id="body-preview-scroll" ref={previewScrollRef}>
+        <div id="body-preview-scroll" ref={previewScrollRef} tabIndex={-1}>
           <div className="zen-page reader-column">
             <div className="zen-quote-mark" aria-hidden="true" />
             <div id="body-preview" role="group" aria-label={previewLabel(chooser.kind)}>
@@ -377,13 +388,11 @@ export function ParagraphChooser({ selected, highlights, relocating, pending, di
           </div>
         </div>
         <div className="zen-toast" role="status" aria-live="polite" aria-atomic="true">
-          {toast && <span>{toast}</span>}
+          {toast ? <span>{toast}</span> : moreBelow && "下方还有内容"}
         </div>
-        {hint && (
-          <div className="zen-hint" role="status">
-            {hint}
-          </div>
-        )}
+        <div className="zen-hint" role="status">
+          {scope} · {hint}
+        </div>
         <div id="zen-tools">
           <SelectionTools selected={selected} submit={submit} highlights={highlights} relocating={relocating} pending={pending} act={act} label={defaultScope ? `${defaultScope}操作` : undefined} />
           {parent && (

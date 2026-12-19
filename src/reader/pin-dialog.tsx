@@ -17,7 +17,7 @@ function PinFields({ pending, error, submit, cancel }: { pending: boolean; error
         }}
       >
         <p>
-          <label htmlFor="pin">请输入 6 位密码</label>
+          <label htmlFor="pin">输满 6 位密码后自动提交</label>
         </p>
         <div className="pin-wrap pin-enhanced">
           <input

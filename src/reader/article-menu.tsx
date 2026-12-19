@@ -7,7 +7,7 @@ import type { ReadingMode } from "./reading-mode.ts";
 
 type ArticleDockProps = {
   favorite: boolean;
-  pending: boolean;
+  favoritePending: boolean;
   hasOriginal: boolean;
   item: ReaderArticle["item"];
   mode: ReadingMode;
@@ -65,10 +65,10 @@ function ShareDialog({ code, dismiss }: { code: string; dismiss: () => void }) {
   );
 }
 
-export function ArticleDock({ favorite, pending, hasOriginal, item, mode, back, related, chooseMode, toggleFavorite }: ArticleDockProps) {
+export function ArticleDock({ favorite, favoritePending, hasOriginal, item, mode, back, related, chooseMode, toggleFavorite }: ArticleDockProps) {
   const [panel, setPanel] = useState<"mode" | "share" | null>(null);
   const modeLabel = readingModes.find(option => option.mode === mode)?.label;
-  const favoriteLabel = favorite ? "取消收藏" : "收藏";
+  const favoriteLabel = favoritePending ? (favorite ? "取消中" : "收藏中") : favorite ? "取消收藏" : "收藏";
 
   return (
     <>
@@ -84,8 +84,8 @@ export function ArticleDock({ favorite, pending, hasOriginal, item, mode, back, 
             <ReaderIcon name="languages" />
           </button>
         )}
-        <button className="article-dock-favorite" type="button" aria-label={favoriteLabel} title={favoriteLabel} aria-pressed={favorite} aria-busy={pending} disabled={pending} onClick={toggleFavorite}>
-          <ReaderIcon name="favorites" />
+        <button className="article-dock-favorite" type="button" aria-label={favoriteLabel} title={favoriteLabel} aria-pressed={favorite} aria-busy={favoritePending} disabled={favoritePending} onClick={toggleFavorite}>
+          {favoritePending ? favoriteLabel : <ReaderIcon name="favorites" />}
         </button>
         <button type="button" aria-label="分享" title="分享" aria-haspopup="dialog" aria-expanded={panel === "share"} aria-controls="share-dialog" onClick={() => setPanel("share")}>
           <ReaderIcon name="share" />
