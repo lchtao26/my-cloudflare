@@ -6,7 +6,6 @@ import worker from "../src/index.ts";
 import type { NotionPage } from "../src/server/content.ts";
 import { shareCode } from "../src/server/share-code.ts";
 import type { PublicCursorPage } from "../src/reader/data.ts";
-import { protectRead } from "../src/server/auth.ts";
 import { decodeOpenApiCursor, DEFAULT_PUBLIC_ORIGIN, encodeOpenApiCursor, etagMatches, OPEN_API_FAVORITES_PATH, OPEN_API_FAVORITES_TAG, OPEN_API_HIGHLIGHTS_PATH, OPEN_API_HIGHLIGHTS_TAG, type OpenApiCacheContext, type PublicFavoriteItem, type PublicHighlightItem } from "../src/server/open-api.ts";
 
 const origin = "https://example.workers.dev";
@@ -177,8 +176,6 @@ test("public favorites API paginates via opaque cursors, protects private fields
     NOTION_EXCERPTS_FAVORITES_VIEW_ID: "fav-view",
     FAVORITE_SESSION_SECRET: secret,
   };
-
-  assert.equal(await protectRead(new Request(`${origin}${OPEN_API_FAVORITES_PATH}`), env), null);
 
   const first = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}?limit=2`, { headers: { "Cache-Control": "no-cache" } }), env);
   assert.equal(first.status, 200);
@@ -388,8 +385,6 @@ test("public highlights API uses keyset cursor pagination with tie-breaking, saf
     FAVORITE_SESSION_SECRET: secret,
     PUBLIC_ORIGIN: "https://reader.example.com",
   };
-
-  assert.equal(await protectRead(new Request(`${origin}${OPEN_API_HIGHLIGHTS_PATH}`), env), null);
 
   // Page 1 (limit=2): gets #4 (12-03) and #3 (12-02, larger id).
   const res1 = await worker.fetch(new Request(`${origin}${OPEN_API_HIGHLIGHTS_PATH}?limit=2`), env);

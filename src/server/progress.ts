@@ -1,3 +1,5 @@
+import { readerAccess } from "./access.ts";
+import type { WorkerBindings } from "./bindings.ts";
 import { shareCodeId } from "./share-code.ts";
 
 async function readProgressBody(request: Request): Promise<unknown> {
@@ -28,9 +30,11 @@ async function readProgressBody(request: Request): Promise<unknown> {
   }
 }
 
-export async function readProgress(request: Request, db: D1Database | undefined, code: string): Promise<Response> {
-  const id = shareCodeId(code);
+export async function readProgress(request: Request, env: WorkerBindings, code: string): Promise<Response> {
   const headers = { "Cache-Control": "no-store" };
+  if (!(await readerAccess(request, env))?.hasSession) return Response.json({ error: "请先授权。" }, { status: 401, headers });
+  const db = env.HIGHLIGHTS_DB;
+  const id = shareCodeId(code);
   if (id === null) return new Response("Not found", { status: 404, headers });
   if (!db) return Response.json({ error: "阅读进度数据库未配置。" }, { status: 503, headers });
   if (request.method === "GET") {

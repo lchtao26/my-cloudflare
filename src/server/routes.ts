@@ -6,10 +6,17 @@ import type { ReaderRoute } from "./reader.ts";
 import { shareCodeId } from "./share-code.ts";
 
 type ReadRoute = ReaderRoute | AssetRoute | { kind: "feed"; source: "books" | "excerpts" } | { kind: "later" };
-type Route = ReadRoute | { kind: "public"; scope: OpenApiScope } | { kind: "wordbook" } | { kind: "highlight" | "add-later" | "favorite"; code: string } | { kind: "missing" | "missing-article" | "missing-page" };
+type Route = ReadRoute | { kind: "login" | "logout" | "session" } | { kind: "progress"; code: string } | { kind: "public"; scope: OpenApiScope } | { kind: "wordbook" } | { kind: "highlight" | "add-later" | "favorite"; code: string } | { kind: "missing" | "missing-article" | "missing-page" };
 
 export function matchRoute(path: string): Route {
   switch (path) {
+    case "/auth":
+      return { kind: "login" };
+    case "/logout":
+    case "/logout/":
+      return { kind: "logout" };
+    case "/api/session":
+      return { kind: "session" };
     case "/api/wordbook":
       return { kind: "wordbook" };
     case OPEN_API_FAVORITES_PATH:
@@ -29,6 +36,8 @@ export function matchRoute(path: string): Route {
     case "/api/read/search":
       return { kind: "search" };
   }
+  const progress = path.match(/^\/api\/progress\/([A-Za-z0-9]{6})$/);
+  if (progress) return { kind: "progress", code: progress[1]! };
   const detail = path.match(/^\/api\/([rs])\/([0-9A-Za-z]{6})$/);
   if (detail) {
     const id = shareCodeId(detail[2]!);

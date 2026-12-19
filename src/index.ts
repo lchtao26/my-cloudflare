@@ -1,4 +1,6 @@
 import { captureException, logger } from "@sentry/core";
+import { readLogin, readLogout, readSession } from "./server/auth.ts";
+import { readProgress } from "./server/progress.ts";
 import { articleAction, selectionRequest } from "./server/article-actions.ts";
 import { readAsset } from "./server/assets.ts";
 import type { WorkerBindings } from "./server/bindings.ts";
@@ -17,6 +19,14 @@ const worker = {
     const url = new URL(request.url);
     const route = matchRoute(url.pathname);
     switch (route.kind) {
+      case "login":
+        return readLogin(request, env);
+      case "logout":
+        return readLogout(request);
+      case "session":
+        return readSession(request, env);
+      case "progress":
+        return readProgress(request, env, route.code);
       case "wordbook":
         return readWordbook(request, env);
       case "public":

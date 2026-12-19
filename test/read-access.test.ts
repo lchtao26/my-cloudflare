@@ -5,8 +5,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import worker from "../src/index.ts";
 import { shareCode } from "../src/server/share-code.ts";
-import { protectRead, readLogin, readLogout, readSession } from "../src/server/auth.ts";
-import { readProgress } from "../src/server/progress.ts";
+import { readLogin, readLogout, readSession } from "../src/server/auth.ts";
 import { shouldOfferRemoteSync } from "../src/reader/reading.ts";
 
 const origin = "https://example.com";
@@ -33,9 +32,9 @@ function environment() {
 test("reading access requires the existing session and login rejects forged requests", async () => {
   const env = environment();
   for (const path of ["/reader?tab=weekly", "/settings", `/r/${code}`, "/api/read", "/api/read/search?q=test", `/api/r/${code}`, `/s/${code}`, `/api/s/${code}`]) {
-    assert.equal(await protectRead(new Request(origin + path), env), null);
+    assert.notEqual((await worker.fetch(new Request(origin + path), env)).status, 401, path);
   }
-  const progress = await protectRead(new Request(`${origin}/api/progress/${code}`), env);
+  const progress = await worker.fetch(new Request(`${origin}/api/progress/${code}`), env);
   assert.ok(progress);
   assert.equal(progress.status, 401);
   assert.equal(progress.headers.get("Cache-Control"), "no-store");
@@ -60,7 +59,7 @@ test("reading access requires the existing session and login rejects forged requ
   assert.equal(success.headers.get("Location"), `/r/${code}?tab=weekly`);
   const session = success.headers.get("set-cookie")!.split(";")[0]!;
   assert.match(session, /^__Host-read-session=/);
-  assert.equal(await protectRead(new Request(`${origin}/api/progress/${code}`, { headers: { Cookie: session } }), env), null);
+  assert.equal((await worker.fetch(new Request(`${origin}/api/progress/${code}`, { headers: { Cookie: session } }), env)).status, 503);
   assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`, { headers: { Cookie: session } }), env)).json(), { authenticated: true });
   const sessionRequest = new Request(`${origin}/api/session`, { headers: { Cookie: session } });
   const configuredSession = await readSession(sessionRequest, openaiEnv);
@@ -68,7 +67,7 @@ test("reading access requires the existing session and login rejects forged requ
   assert.deepEqual(await configuredSession.json(), { authenticated: true, openaiAvailable: true });
   assert.deepEqual(await (await readSession(sessionRequest, { ...openaiEnv, OPENAI_API_KEY: "  " })).json(), { authenticated: true });
   assert.deepEqual(await (await readSession(sessionRequest, { ...openaiEnv, AI302_API_KEY: " test-official-key " })).json(), { authenticated: true });
-  assert.ok(await protectRead(new Request(`${origin}/api/progress/${code}`, { headers: { Cookie: session } }), { ...env, FAVORITE_PIN: "654321" }));
+  assert.equal((await worker.fetch(new Request(`${origin}/api/progress/${code}`, { headers: { Cookie: session } }), { ...env, FAVORITE_PIN: "654321" })).status, 401);
   assert.deepEqual(await (await readSession(new Request(`${origin}/api/session`, { headers: { Cookie: session } }), { ...env, FAVORITE_PIN: "654321" })).json(), { authenticated: false });
   assert.equal((await readSession(new Request(`${origin}/api/session`, { method: "POST", headers: { Origin: origin, Cookie: session } }), env)).status, 405);
   const logout = readLogout(new Request(`${origin}/logout`, { headers: { Cookie: session, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none" } }));
@@ -244,8 +243,16 @@ test("progress keeps the furthest position and rejects invalid or cross-origin w
     },
   } as unknown as D1Database;
   const url = `${origin}/api/progress/${code}`;
-  const get = () => readProgress(new Request(url), db, code);
-  const post = (body: string, from = origin) => readProgress(new Request(url, { method: "POST", headers: { Origin: from, "Content-Type": "application/json" }, body }), db, code);
+  const env = { ...environment(), HIGHLIGHTS_DB: db };
+  const login = origin + "/auth";
+  const form = await worker.fetch(new Request(login), env);
+  const cookie = form.headers.get("set-cookie")!.split(";")[0]!;
+  const csrf = cookie.split("=")[1]!;
+  const success = await worker.fetch(new Request(login, { method: "POST", headers: { Origin: origin, Cookie: cookie }, body: new URLSearchParams({ csrf, pin: env.FAVORITE_PIN }) }), env);
+  assert.equal(success.status, 303);
+  const session = success.headers.get("set-cookie")!.split(";")[0]!;
+  const get = (id = code) => worker.fetch(new Request(origin + "/api/progress/" + id, { headers: { Cookie: session } }), env);
+  const post = (body: string, from = origin) => worker.fetch(new Request(url, { method: "POST", headers: { Cookie: session, Origin: from, "Content-Type": "application/json" }, body }), env);
   assert.deepEqual(await (await get()).json(), { progress: null });
   assert.equal((await post('{"progress":0.4}', "https://evil.example")).status, 403);
   assert.equal((await post('{"progress":2}')).status, 400);
@@ -256,7 +263,7 @@ test("progress keeps the furthest position and rejects invalid or cross-origin w
   assert.deepEqual(await (await get()).json(), { progress: 0.4 });
   assert.equal((await post('{"progress":0.75}')).status, 204);
   assert.deepEqual(await (await get()).json(), { progress: 0.75 });
-  assert.deepEqual(await (await readProgress(new Request(url), db, shareCode(43))).json(), { progress: null });
+  assert.deepEqual(await (await get(shareCode(43))).json(), { progress: null });
 });
 
 test("remote sync is offered only for a lead of at least 2% and 40px", () => {

@@ -169,13 +169,6 @@ const KEYPAD_SCRIPT = `(function(){
   keys.parentElement.classList.add("has-keypad");
 })();`;
 
-export async function protectRead(request: Request, env: AccessBindings): Promise<Response | null> {
-  const url = new URL(request.url);
-  if (!/^\/api\/progress\/[A-Za-z0-9]{6}$/.test(url.pathname)) return null;
-  if ((await readerAccess(request, env))?.hasSession) return null;
-  return Response.json({ error: "请先授权。" }, { status: 401, headers: { "Cache-Control": "no-store" } });
-}
-
 export async function readSession(request: Request, env: AccessBindings & { OPENAI_API_KEY?: string; AI302_API_KEY?: string }): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD", "Cache-Control": "no-store" } });
   const authenticated = (await readerAccess(request, env))?.hasSession ?? false;
