@@ -5,7 +5,7 @@ description: Verify my-cloudflare's reader web UI, RSS, image proxies and public
 
 # Verify my-cloudflare
 
-Primary surface is the `/reader` web reader. Secondary surfaces are RSS, image proxies, public favorites and highlights APIs, and authenticated reader actions. Read [features/README.md](features/README.md) and the relevant feature recipe before driving.
+Primary surface is the `/reader` web reader. Secondary surfaces are RSS, image proxies, public favorites, highlights and wordbook APIs, and authenticated reader actions. Read [features/README.md](features/README.md) and the relevant feature recipe before driving.
 
 ## Launch
 
@@ -24,7 +24,7 @@ npx wrangler d1 migrations apply HIGHLIGHTS_DB --local --config wrangler.jsonc
 npm run dev -- --config vite.verify.config.ts --host 127.0.0.1 --port 8799 --strictPort
 ```
 
-Those commands run **inside the temporary workspace**, not the user's checkout. The generated Vite config only sets its own dependency cache. All four D1 migrations run on an empty local database. No remote migration, deployment, secret update, or Notion seed write occurs. The baseline serves real Notion content; it is not an offline fixture.
+Those commands run **inside the temporary workspace**, not the user's checkout. The generated Vite config only sets its own dependency cache. All D1 migrations including `0005_wordbook.sql` run on an empty local database. No remote migration, deployment, secret update, or Notion seed write occurs. The baseline serves real Notion content; it is not an offline fixture.
 
 Readiness is the helper's `healthy: true`, not Vite's log line. It requires the `/reader` HTML shell, usable `/api/read`, a nonempty article body from `/api/r/{code}`, and an anonymous signed-out `/api/session`. `/read` is not the UI route. Record the returned code; do not hardcode a production article ID. Source revision and content digest are in `run.json` and `doctor.json`.
 
@@ -59,7 +59,7 @@ Login does not authorize arbitrary external writes. Highlights and progress use 
 
 ### Built Worker for a complete pass
 
-Use `--built` for public APIs and production shell checks. Vite adds `X-Forwarded-Host` to requests. The public API rejects that header with HTTP 400 before checking configuration. A normal Vite drive cannot establish public API availability. Do not remove the guard. In the temporary index example above, add `--built` to the launch command and add the local auth flags when needed.
+Use `--built` for public APIs and production shell checks. The development adapter strips the matching `X-Forwarded-Host` that Vite adds. Use the built Worker to verify that production rejects this header with HTTP 400. In the temporary index example above, add `--built` to the launch command and add the local auth flags when needed.
 
 ```sh
 VERIFY_EVIDENCE=$(mktemp -d /tmp/my-cloudflare-built.XXXXXX)
@@ -99,7 +99,7 @@ orca eval --page "$VERIFY_PAGE" --expression "fetch('/api/session').then(r => r.
 
 If a previous login is active, leave it intact. Use a fresh browser profile or a unique `<run>.localhost` hostname on the same local port. Check the session again and keep that origin throughout the journey.
 
-Wait for requested content after navigation, then use snapshot refs for actual `click`, `fill`, and `scroll` commands. New snapshots supply new refs after navigation. Useful handles are `nav[aria-label="阅读分类"]`, `a.item-link[data-code]`, `.read-list`, `.reader-scroll`, `nav[aria-label="文章导航"]`, `#pin`, `[data-paragraph]`, and the bottom 搜索文章 button. Open 账户 → 划线 for public highlights. On a normal article a guest uses native selection. With local auth and highlights enabled, keyboard focus on a nonempty `[data-paragraph][tabindex="0"]` followed by Enter opens 专注摘录. Test Kindle long press independently. Tap unmarked article text to show the bottom dock. It offers 返回, 相关文章, 收藏 or 取消收藏, and 分享. Articles with both versions also offer 阅读模式.
+Wait for requested content after navigation, then use snapshot refs for actual `click`, `fill`, and `scroll` commands. New snapshots supply new refs after navigation. Useful handles are `nav[aria-label="阅读分类"]`, `a.item-link[data-code]`, `.read-list`, `.reader-scroll`, `nav[aria-label="文章导航"]`, `#pin`, `[data-paragraph]`, and the bottom 搜索文章 button. Open 账户 → 划线 for public highlights or 账户 → 单词本 for public vocabulary. On a normal article a guest uses native selection. With local auth and highlights enabled, keyboard focus on a nonempty `[data-paragraph][tabindex="0"]` followed by Enter opens 专注摘录. Test Kindle long press independently. Tap unmarked article text to show the bottom dock. It offers 返回, 相关文章, 收藏 or 取消收藏, and 分享. Articles with both versions also offer 阅读模式.
 
 List window scrolling and article scrolling differ. Inspect `.reader-scroll` client/scroll height: ordinarily it is the detail scrollport, with a window fallback when actual layout does not constrain it. For a nested detail use `orca exec --page "$VERIFY_PAGE" --command "scroll down 500 --selector .reader-scroll" --json`. Inspect the correct offset after the action. Use `orca eval` for read-only geometry/visible-state assertions, not to set query caches, manufacture articles, authenticate, or dispatch synthetic app events as proof.
 

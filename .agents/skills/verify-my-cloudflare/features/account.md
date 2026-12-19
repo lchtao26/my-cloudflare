@@ -1,6 +1,6 @@
 # Account settings
 
-Readers can inspect their session, reach public highlights and choose the AI service on this device.
+Readers can inspect their session, reach public highlights and the wordbook and choose the AI service on this device.
 
 ## Sub-features
 
@@ -10,7 +10,7 @@ Readers can inspect their session, reach public highlights and choose the AI ser
 
 ## How to get to it (user POV)
 
-From the reader list choose 账户 to open `/settings`. 划线 opens the public highlights list. 首页 or browser Back returns to the list.
+From the reader list choose 账户 to open `/settings`. 划线 opens the public highlights list. 单词本 opens the [public wordbook](wordbook.md). 首页 or browser Back returns to the list.
 
 ## Driving it with Orca
 
