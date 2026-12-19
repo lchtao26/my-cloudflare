@@ -502,17 +502,19 @@ dialog::backdrop { background: rgba(0,0,0,.32); }
   flex: 0 1 auto;
   min-height: 2em;
   max-height: 12em;
-  background:
-    linear-gradient(to bottom, var(--paper) 25%, transparent) top / 100% 22px no-repeat local,
-    linear-gradient(to top, var(--paper) 25%, transparent) bottom / 100% 22px no-repeat local,
-    linear-gradient(to bottom, var(--rule), transparent) top / 100% 6px no-repeat scroll,
-    linear-gradient(to top, var(--rule), transparent) bottom / 100% 6px no-repeat scroll;
   overflow-y: auto;
   overscroll-behavior: contain;
   border-left: 2px solid var(--rule);
   padding-left: 12px;
   white-space: pre-wrap;
   overflow-wrap: break-word;
+}
+html:not(.kindle-scribe) .highlight-delete-quote {
+  background:
+    linear-gradient(to bottom, var(--paper) 25%, transparent) top / 100% 22px no-repeat local,
+    linear-gradient(to top, var(--paper) 25%, transparent) bottom / 100% 22px no-repeat local,
+    linear-gradient(to bottom, var(--rule), transparent) top / 100% 6px no-repeat scroll,
+    linear-gradient(to top, var(--rule), transparent) bottom / 100% 6px no-repeat scroll;
 }
 .highlight-delete-quote:focus { outline: none; }
 html:not([data-reader-pointer]) .highlight-delete-quote:focus { border-color: var(--ink); }
@@ -678,7 +680,7 @@ html:not(.kindle-scribe) .article-sheet[open][data-sheet-dragging] { animation: 
 .article-sheet-header h2 { margin: 0; font: 600 16px/1.35 var(--ui); }
 .article-sheet-scroll, .article-sheet .search-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior-y: none; }
 /* The paper layer moves with the content and covers the shadow at the end. */
-#share-dialog .article-sheet-scroll {
+html:not(.kindle-scribe) #share-dialog .article-sheet-scroll {
   background:
     linear-gradient(transparent, var(--paper) 55%) center bottom / 100% 36px no-repeat local,
     radial-gradient(ellipse farthest-side at bottom, var(--rule), transparent) center bottom / 100% 16px no-repeat scroll;
