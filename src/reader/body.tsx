@@ -67,7 +67,7 @@ function markedText(text: string, offset: number, highlights: ResolvedHighlight[
   });
 }
 
-export function ReadingBody({ id, body, original, highlights, arrival, holdParagraph, kindle }: { id?: string; kindle: boolean; body: ParagraphSource; original?: ParagraphSource; highlights: ResolvedHighlight[]; arrival?: string; holdParagraph?: (selection: ParagraphSelection) => void }) {
+export function ReadingBody({ id, body, original, highlights, arrival, holdParagraph, selectMode }: { id?: string; selectMode: "paragraph" | "native"; body: ParagraphSource; original?: ParagraphSource; highlights: ResolvedHighlight[]; arrival?: string; holdParagraph?: (selection: ParagraphSelection) => void }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const pressRef = useRef<PressHandle | null>(null);
   const releaseGuardRef = useRef<(() => void) | null>(null);
@@ -161,9 +161,9 @@ export function ReadingBody({ id, body, original, highlights, arrival, holdParag
     if (gestureSelection(event.target)) event.preventDefault();
   }
 
-  const pressHandlers = kindle && holdParagraph ? { onPointerDown, onTouchStart, onMouseDown, onContextMenu } : {};
+  const pressHandlers = selectMode === "paragraph" && holdParagraph ? { onPointerDown, onTouchStart, onMouseDown, onContextMenu } : {};
   return (
-    <div ref={rootRef} id={id} className="excerpt-body" data-field={original ? "bilingual" : body.field} data-hold={holdParagraph ? "" : undefined} lang={body.lang} onKeyDown={onKeyDown} {...pressHandlers}>
+    <div ref={rootRef} id={id} className="excerpt-body" data-field={original ? "bilingual" : body.field} data-hold={holdParagraph ? selectMode : undefined} lang={body.lang} onKeyDown={onKeyDown} {...pressHandlers}>
       {rows.map(({ field, lang, paragraph, parts, index }, position) => {
         let offset = paragraph.start;
         const relevant = highlights.filter(mark => mark.field === field && mark.start < paragraph.end && mark.end > paragraph.start);

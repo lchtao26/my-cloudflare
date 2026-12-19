@@ -58,10 +58,19 @@ async function openReader(t: TestContext, article: ReaderArticle, study?: string
   return page;
 }
 
-for (const device of ["iPhone", "Kindle Silk/80.0"]) {
+for (const [device, userAgent, zenHold] of [
+  ["iPhone", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Version/18.7 Mobile/15E148 Safari/604.1", false],
+  ["Android Chrome", "Mozilla/5.0 (Linux; Android 12; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Mobile Safari/537.36", false],
+  ["Kindle Silk/80.0", "Kindle Silk/80.0", true],
+  ["Unbranded reader", "Mozilla/5.0 (Linux; Android 12; en-us) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0.7559.0 Mobile", true],
+] as const) {
   test(`${device} long press uses the expected selection tools`, { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
     const text = "One small step.";
-    const page = await openReader(t, { ...article, body: [{ parts: [{ text }], quote: text, start: 0, end: 13 }] }, undefined, true, device);
+    const page = await openReader(t, { ...article, body: [{ parts: [{ text }], quote: text, start: 0, end: 13 }] }, undefined, true, userAgent);
+    if (zenHold)
+      await page.addInitScript(() => {
+        window.getSelection = () => null;
+      });
     await page.setViewportSize({ width: 393, height: 844 });
     await page.goto("https://reader.test/r/abc123");
     const paragraph = page.locator("#body-body [data-paragraph][tabindex]");
@@ -77,9 +86,16 @@ for (const device of ["iPhone", "Kindle Silk/80.0"]) {
     await page.waitForTimeout(750);
     await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     const zen = page.getByRole("dialog", { name: "专注摘录" });
-    if (device !== "iPhone") {
-      await zen.waitFor();
-      assert.equal(await page.evaluate(() => String(window.getSelection())), "");
+    if (zenHold) {
+      await zen.waitFor({ timeout: 1500 });
+      assert.equal(await paragraph.evaluate(node => getComputedStyle(node).userSelect), "none");
+      const post = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/read/highlight/abc123"));
+      await zen.getByRole("button", { name: "划线", exact: true }).tap();
+      const saved = new URLSearchParams((await post).postData()!);
+      assert.equal(saved.get("action"), "highlight");
+      assert.equal(saved.get("field"), "translation");
+      assert.equal(saved.get("quote"), text);
+      assert.equal(await page.evaluate(() => window.getSelection()), null);
       return;
     }
     assert.equal(await zen.isVisible(), false);

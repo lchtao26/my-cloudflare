@@ -9,6 +9,7 @@ import { readerByline, type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
 import { HighlightTools, ParagraphChooser, SelectionTools, type ParagraphAction } from "./body-actions.tsx";
 import { clearSelection, clickHighlightChrome, clickSurfaceChrome, closeChrome, escapeChrome, highlightTarget, holdParagraphChrome, syncNativeSelection, type ReadingChrome } from "./chrome.ts";
+import { selectionMode } from "./kindle.ts";
 import { watchNativeSelection } from "./native-selection.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { PinForm } from "./pin-dialog.tsx";
@@ -69,7 +70,7 @@ function isAbortError(error: unknown) {
 
 function Article({ data, category, page, listPage, relocateId }: { data: ReaderArticle; category: ReadCategory; page: number; listPage: number; relocateId?: string }) {
   const { item, actions } = data;
-  const kindle = typeof document !== "undefined" && document.documentElement.classList.contains("kindle-scribe");
+  const selectMode = selectionMode(typeof navigator === "undefined" ? "" : navigator.userAgent);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const login = useQuery({ ...readSessionQuery(), enabled: Boolean(actions) });
@@ -281,9 +282,9 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const canSelect = Boolean(actions?.highlightsEnabled && signedIn);
   useEffect(() => {
     const main = scroller.current;
-    if (!main || !canSelect || kindle) return;
+    if (!main || !canSelect || selectMode === "paragraph") return;
     return watchNativeSelection(main, data, selection => setChrome(current => syncNativeSelection(current, selection)));
-  }, [canSelect, kindle, data, mode]);
+  }, [canSelect, selectMode, data, mode]);
 
   useEffect(() => {
     if (!actions) return;
@@ -358,7 +359,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const tapped = canTapHighlight && chrome.selection?.kind === "highlight" ? chrome.selection : null;
   const highlight = tapped && highlightTarget(data, tapped.id);
   const chooserOpen = selected?.kind === "paragraph";
-  const bodyProps = { kindle, highlights, arrival, holdParagraph: canSelect ? holdParagraph : undefined };
+  const bodyProps = { selectMode, highlights, arrival, holdParagraph: canSelect ? holdParagraph : undefined };
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const unavailable = mutation.error instanceof ReaderError && mutation.error.status === 503;
   const ModelDialog = excerptSession?.action.type === "study" ? StudyDialog : ExplanationDialog;
@@ -420,7 +421,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           <div className="relocate-bar-row">
             <div className="relocate-bar-copy">
               <p className="relocate-bar-quote">重新定位：{relocating.quote}</p>
-              <p className="relocate-bar-note">{kindle ? "长按段落，按需选字后点击「更新划线」" : "选中文字后点击「更新划线」"}</p>
+              <p className="relocate-bar-note">{selectMode === "paragraph" ? "长按段落，按需选字后点击「更新划线」" : "选中文字后点击「更新划线」"}</p>
             </div>
             <div className="relocate-bar-actions">
               <button
