@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { pinFormScript } from "../src/reader/favorite.ts";
+import { pinFormScript } from "../src/server/pin-form.ts";
 import worker from "../src/index.ts";
 import { excerptFromPage } from "../src/server/content.ts";
 import { shareCode } from "../src/server/share-code.ts";

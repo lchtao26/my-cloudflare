@@ -1,4 +1,4 @@
-import { PIN_DARK_STYLE, PIN_STYLE } from "./favorite.ts";
+import { PIN_DARK_STYLE, PIN_STYLE } from "./pin-style.ts";
 import { SETTINGS_STYLE } from "./settings-style.ts";
 import { wordbookStyle } from "./wordbook-style.ts";
 import { studyStyle } from "./study-style.ts";

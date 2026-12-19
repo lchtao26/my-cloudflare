@@ -1,4 +1,5 @@
-import { clearedSessionCookie, favoriteRequest, isReadAuthorized, PIN_FIELD, pinFormScript, type FavoriteBindings } from "./favorite.ts";
+import { clearedSessionCookie, favoriteRequest, isReadAuthorized, type FavoriteBindings } from "./favorite.ts";
+import { PIN_FIELD, pinFormScript } from "../server/pin-form.ts";
 import { isKindleBrowser } from "./kindle.ts";
 import { EINK_STYLE } from "./style.ts";
 
