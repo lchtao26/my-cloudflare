@@ -18,6 +18,12 @@ export function categoryTab(category: ReadCategory): string | undefined {
   return category;
 }
 
+export type PublicCursorPage<T> = {
+  items: T[];
+  hasMore: boolean;
+  nextCursor: string | null;
+};
+
 export type ReaderItem = {
   code: string;
   title: string;

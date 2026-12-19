@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseRssFeed } from "feedsmith";
 import { formatText } from "../src/format-text.ts";
-import worker, { bookFromPage, excerptFromPage, excerptSearchFilter, normalizeSearchQuery, renderExcerptFeed, renderFeed, shareCode, shareCodeId, viewQueryFilter, type NotionPage } from "../src/index.ts";
+import worker, { bookFromPage, excerptFromPage, excerptSearchFilter, normalizeSearchQuery, renderExcerptFeed, renderFeed, viewQueryFilter, type NotionPage } from "../src/index.ts";
+import { shareCode, shareCodeId } from "../src/server/share-code.ts";
 
 const page: NotionPage = {
   id: "book-1",

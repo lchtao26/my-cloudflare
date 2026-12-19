@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
-import worker, { shareCode, type NotionPage } from "../src/index.ts";
+import worker, { type NotionPage } from "../src/index.ts";
+import { shareCode } from "../src/server/share-code.ts";
+import type { PublicCursorPage } from "../src/reader/data.ts";
 import { protectRead } from "../src/reader/auth.ts";
 import {
   decodeOpenApiCursor,
@@ -14,10 +16,9 @@ import {
   OPEN_API_HIGHLIGHTS_PATH,
   OPEN_API_HIGHLIGHTS_TAG,
   type OpenApiCacheContext,
-  type PublicCursorPage,
   type PublicFavoriteItem,
   type PublicHighlightItem,
-} from "../src/reader/open-api.ts";
+} from "../src/server/open-api.ts";
 
 const origin = "https://example.workers.dev";
 const secret = "0123456789abcdef0123456789abcdef";

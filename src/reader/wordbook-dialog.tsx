@@ -2,7 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { ReaderDialog } from "./dialog.tsx";
 import type { StudyEntry, StudyLesson, StudySentence } from "./study.ts";
-import type { PublicCursorPage } from "./open-api.ts";
+import type { PublicCursorPage } from "./data.ts";
 import { publicWordbookPath, wordKey, type SavedWord } from "./wordbook.ts";
 import { submitReaderAction } from "./submit-action.ts";
 import { readSessionQuery, readWordbook } from "./queries.ts";

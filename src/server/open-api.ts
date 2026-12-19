@@ -1,5 +1,5 @@
 import { captureException, logger } from "@sentry/core";
-import type { ReaderField } from "./data.ts";
+import type { PublicCursorPage, ReaderField } from "../reader/data.ts";
 
 export const OPEN_API_FAVORITES_PATH = "/api/public/favorites";
 export const OPEN_API_HIGHLIGHTS_PATH = "/api/public/highlights";
@@ -63,12 +63,6 @@ export type PublicHighlightItem = {
   createdAt: string;
   shareUrl: string;
   article: PublicArticleSummary | null;
-};
-
-export type PublicCursorPage<T> = {
-  items: T[];
-  hasMore: boolean;
-  nextCursor: string | null;
 };
 
 type FavoritesCursorPayload = { c: string };

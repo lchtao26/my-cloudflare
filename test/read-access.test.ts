@@ -4,9 +4,9 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { favoriteRequest } from "../src/reader/favorite.ts";
-import { shareCode } from "../src/index.ts";
+import { shareCode } from "../src/server/share-code.ts";
 import { protectRead, readLogin, readLogout, readSession } from "../src/reader/auth.ts";
-import { readProgress } from "../src/reader/progress.ts";
+import { readProgress } from "../src/server/progress.ts";
 import { shouldOfferRemoteSync } from "../src/reader/reading.ts";
 
 const origin = "https://example.com";
