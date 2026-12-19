@@ -4,7 +4,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import { editionPrefix } from "../reader/edition.ts";
 import { KINDLE_BOOT_SCRIPT } from "../reader/kindle-boot.ts";
 import { readerHref } from "../reader/paths.ts";
-import { publicCollections } from "../reader/public-collections.ts";
 import { EINK_STYLE } from "../reader/style.ts";
 
 export const Route = createRootRoute({
@@ -18,7 +17,6 @@ export const Route = createRootRoute({
       { title: "Reader" },
     ],
     links: [
-      ...publicCollections.map(item => ({ rel: "alternate", type: "application/json", title: "公开" + item.label, href: item.path })),
       { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon.png" },
       { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
       { rel: "manifest", href: "/manifest.webmanifest" },
@@ -51,12 +49,18 @@ function ReaderApp() {
   // Silk 80 lacks :focus-visible. Track input before dialogs move or restore focus.
   useEffect(() => {
     const root = document.documentElement;
+    // A restored document can still hold personal data from before logout.
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener("pageshow", restore);
     const pointer = () => root.setAttribute("data-reader-pointer", "");
     const keyboard = () => root.removeAttribute("data-reader-pointer");
     document.addEventListener("pointerdown", pointer, true);
     document.addEventListener("touchstart", pointer, true);
     document.addEventListener("keydown", keyboard, true);
     return () => {
+      window.removeEventListener("pageshow", restore);
       document.removeEventListener("pointerdown", pointer, true);
       document.removeEventListener("touchstart", pointer, true);
       document.removeEventListener("keydown", keyboard, true);

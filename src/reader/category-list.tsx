@@ -2,6 +2,8 @@ import { useQuery, useInfiniteQuery, useMutation, useQueryClient, type InfiniteD
 import { Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type ReadCategory, type ReaderHighlight, type ReaderList } from "./data.ts";
+import { loginHref } from "./paths.ts";
+import { editionPrefix } from "./edition.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { ReaderIcon } from "./icons.tsx";
 import { PinForm } from "./pin-dialog.tsx";
@@ -16,9 +18,12 @@ import { ArticleByline } from "./search-dialog.tsx";
 
 export function CategoryList({ category, page }: { category: ReadCategory; page: number }) {
   const queryClient = useQueryClient();
-  const session = useQuery({ ...readSessionQuery(), enabled: category === "highlights" });
+  const personal = category === "highlights" || category === "favorites";
+  const session = useQuery({ ...readSessionQuery(), enabled: personal });
+  const canRead = !personal || (session.isSuccess && session.data.authenticated);
   const [expanded, setExpanded] = useState<string | null>(null);
   const query = useInfiniteQuery<ReaderList, Error, InfiniteData<ReaderList, number>, readonly unknown[], number>({
+    enabled: canRead,
     queryKey: ["reader", "infinite", category, page],
     initialPageParam: page,
     queryFn: ({ pageParam }) => queryClient.fetchQuery(listQuery(category, pageParam)),
@@ -27,7 +32,8 @@ export function CategoryList({ category, page }: { category: ReadCategory; page:
     // Keep loaded pages available for synchronous scroll restoration after reading.
     gcTime: Infinity,
   });
-  const pages = query.data?.pages;
+  const expired = query.error instanceof ReaderError && query.error.status === 401;
+  const pages = canRead && !expired ? query.data?.pages : undefined;
   const lastPage = pages?.at(-1);
   const data = lastPage?.kind === "highlights" ? { ...lastPage, items: pages!.flatMap((result, index) => (result.kind === "highlights" ? result.items.map(item => ({ ...item, itemPage: query.data?.pageParams[index] ?? page })) : [])) } : lastPage;
   const currentPage = query.data?.pageParams.at(-1) ?? page;
@@ -154,8 +160,24 @@ export function CategoryList({ category, page }: { category: ReadCategory; page:
             <span />
           </span>
         </div>
-        {query.isPending && <LoadingStatus offline={query.isPaused} />}
+        {((canRead && query.isPending) || (personal && session.isPending)) && <LoadingStatus offline={query.isPaused || session.isPaused} />}
         <div className="read-list-content">
+          {personal && (session.data?.authenticated === false || expired) && (
+            <div className="list-empty">
+              <h2>登录后查看{category === "favorites" ? "收藏" : "划线"}</h2>
+              <a className="btn" href={loginHref(editionPrefix(), window.location.pathname + window.location.search)}>
+                登录
+              </a>
+            </div>
+          )}
+          {personal && session.isError && (
+            <p role="alert">
+              无法确认登录状态。
+              <button type="button" className="other-link" onClick={() => void session.refetch()}>
+                重试
+              </button>
+            </p>
+          )}
           {refreshError && (
             <p role="alert">
               刷新失败。{" "}
@@ -164,7 +186,7 @@ export function CategoryList({ category, page }: { category: ReadCategory; page:
               </button>
             </p>
           )}
-          {!refreshError && query.isError && !data && (
+          {!refreshError && canRead && !expired && query.isError && !data && (
             <p role="alert">
               {query.error.message}{" "}
               <button type="button" className="other-link" disabled={refreshing} onClick={() => void refresh()}>
@@ -174,9 +196,13 @@ export function CategoryList({ category, page }: { category: ReadCategory; page:
           )}
           {data && !data.items.length && (
             <div className="list-empty" role="status">
-              <h2>{data.kind === "highlights" ? (data.available ? "还没有划线" : "划线数据库未配置") : category === "favorites" ? "还没有收藏" : "暂无文章"}</h2>
-              {data.kind === "highlights" && data.available && session.data?.authenticated && <p>选中正文，点「划线」保存摘录。</p>}
-              {category === "favorites" && <p>点文章底部的「收藏」保存文章。</p>}
+              <h2>{data.kind === "highlights" ? (data.available ? "还没有划线" : "划线暂不可用") : category === "favorites" ? "还没有收藏" : "暂无文章"}</h2>
+              {data.kind === "highlights" && data.available && session.data?.authenticated && <p>{editionPrefix() ? "长按正文段落，点「划线」保存摘录。" : "选中正文，点「划线」保存摘录。"}</p>}
+              {category === "favorites" && (
+                <p>
+                  点文章底部的书签图标 <ReaderIcon name="favorites" size={16} /> 收藏文章。
+                </p>
+              )}
               {category !== "all" && (
                 <Link className="btn" to="/reader" search={readerSearch()}>
                   浏览全部文章
@@ -228,7 +254,7 @@ export function CategoryList({ category, page }: { category: ReadCategory; page:
                         {quote}
                         <ReaderIcon name="next" size={15} />
                       </Link>
-                    ) : session.data?.authenticated ? (
+                    ) : (
                       <>
                         <button type="button" className="quote-row" aria-expanded={open} onClick={() => setExpanded(open ? null : item.id)}>
                           {quote}
@@ -249,18 +275,11 @@ export function CategoryList({ category, page }: { category: ReadCategory; page:
                               </>
                             )}
                             <button type="button" onClick={() => openDeleteConfirm(item)}>
-                              删除
+                              移除划线
                             </button>
                           </div>
                         )}
                       </>
-                    ) : article ? (
-                      <Link className="quote-row" to="/r/$code" params={{ code: item.code }} search={itemSearch} state={state}>
-                        {quote}
-                        <span className="quote-state">未定位</span>
-                      </Link>
-                    ) : (
-                      <div className="quote-row">{quote}</div>
                     )}
                   </li>
                 );
@@ -287,8 +306,8 @@ export function CategoryList({ category, page }: { category: ReadCategory; page:
         </div>
       </main>
       {deleteTarget && !pinPrompt && (
-        <ReaderDialog id="highlight-delete-dialog" label="删除划线" dismiss={closeDeleteDialogs}>
-          <p className="highlight-delete-title">删除这条划线？</p>
+        <ReaderDialog id="highlight-delete-dialog" label="移除划线" dismiss={closeDeleteDialogs}>
+          <p className="highlight-delete-title">移除这条划线？</p>
           <p className="highlight-delete-quote" tabIndex={0}>
             {deleteTarget.quote}
           </p>
@@ -298,13 +317,13 @@ export function CategoryList({ category, page }: { category: ReadCategory; page:
               取消
             </button>
             <button type="button" disabled={deleteMutation.isPending} onClick={() => confirmDelete(deleteTarget)}>
-              确认删除
+              确认移除划线
             </button>
           </div>
         </ReaderDialog>
       )}
       {pinPrompt && (
-        <ReaderDialog id="favorite-dialog" label="删除验证" dismiss={closeDeleteDialogs}>
+        <ReaderDialog id="favorite-dialog" label="移除划线验证" dismiss={closeDeleteDialogs}>
           <PinForm pending={deleteMutation.isPending} error={pinError} submit={pin => confirmDelete(pinPrompt, pin)} cancel={closeDeleteDialogs} />
         </ReaderDialog>
       )}

@@ -1,10 +1,10 @@
 import { captureException } from "@sentry/core";
-import { readForm } from "./access.ts";
+import { readerAccess, readForm } from "./access.ts";
 import { wordContexts } from "./word-context.ts";
 import type { ArticleSelection } from "./selection.ts";
 import type { SavedWord, WordContext } from "../reader/wordbook.ts";
 import type { WorkerBindings } from "./bindings.ts";
-import { decodeOpenApiCursor, encodeOpenApiCursor, OPEN_API_WORDBOOK_TAG, purgeOpenApiCache, resolvePublicOrigin, type HighlightsCursorPayload, type OpenApiCacheContext } from "./open-api.ts";
+import { decodeOpenApiCursor, encodeOpenApiCursor, resolvePublicOrigin, type HighlightsCursorPayload } from "./open-api.ts";
 import { readerError } from "./responses.ts";
 import { shareCode, shareUrl } from "./share-code.ts";
 
@@ -69,6 +69,9 @@ export async function wordbookPage(db: D1Database, origin: string, secret: strin
 export async function readWordbook(request: Request, env: WorkerBindings) {
   if (request.method !== "POST") return readerError("请求方式无效。", 405);
   if (request.headers.get("Origin") !== new URL(request.url).origin) return readerError("请求无效。", 403);
+  const access = await readerAccess(request, env);
+  if (!access) return readerError("登录暂不可用。", 503);
+  if (!access.hasSession) return readerError("请登录后查看生词本。", 401);
   const db = env.HIGHLIGHTS_DB;
   const secret = env.FAVORITE_SESSION_SECRET;
   const origin = resolvePublicOrigin(env.PUBLIC_ORIGIN);
@@ -88,7 +91,7 @@ export async function readWordbook(request: Request, env: WorkerBindings) {
   }
 }
 
-export async function saveWord(db: D1Database, selection: ArticleSelection, ctx?: OpenApiCacheContext) {
+export async function saveWord(db: D1Database, selection: ArticleSelection) {
   const { id, field } = selection;
   const payload = JSON.stringify(wordContexts(selection));
   const now = new Date().toISOString();
@@ -109,13 +112,11 @@ export async function saveWord(db: D1Database, selection: ArticleSelection, ctx?
   ]);
   // D1 meta.changes includes the trigger that updates the parent word.
   const added = inserted.results.length;
-  if (added) purgeOpenApiCache(ctx, [OPEN_API_WORDBOOK_TAG]);
   return { saved: true, added, wordIds: words.results.map(row => row.id) };
 }
 
-export async function deleteWord(db: D1Database, id: number, wordId: string, ctx?: OpenApiCacheContext) {
+export async function deleteWord(db: D1Database, id: number, wordId: string) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(wordId)) throw readerError("词条无效。", 400);
   const result = await db.prepare("DELETE FROM wordbook WHERE id=? AND excerpt_number=?").bind(wordId, id).run();
-  if (result.meta.changes) purgeOpenApiCache(ctx, [OPEN_API_WORDBOOK_TAG]);
   return { deleted: !!result.meta.changes };
 }

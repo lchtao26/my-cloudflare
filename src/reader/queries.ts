@@ -41,7 +41,7 @@ export function listQuery(category: ReadCategory, page: number, cache?: RequestC
     queryKey: [...listKey(category), page],
     queryFn: ({ signal }) => {
       const request = cacheRequest(`/api/read${searchParams(category, page)}`, category, cache === "reload");
-      return requestJson<ReaderList>(request.path, { signal, cache: request.cache ?? cache });
+      return requestJson<ReaderList>(request.path, { signal, cache: category === "highlights" || category === "favorites" ? "no-store" : (request.cache ?? cache) });
     },
     staleTime: category === "highlights" || category === "favorites" ? 0 : 60_000,
   });
@@ -73,7 +73,7 @@ export function articleQuery(code: string, shared: boolean, category: ReadCatego
     queryFn: ({ signal }) => {
       const base = articlePath(code, shared, page);
       const request = shared ? { path: base } : cacheRequest(base, code);
-      return requestJson<ReaderArticle>(request.path, { signal, cache: request.cache, priority });
+      return requestJson<ReaderArticle>(request.path, { signal, cache: shared ? request.cache : "no-store", priority });
     },
     staleTime: shared ? 60_000 : 0,
   });

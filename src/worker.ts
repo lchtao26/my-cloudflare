@@ -35,17 +35,12 @@ function noStore(response: Response): Response {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-export default Sentry.withSentry(sentryOptions, {
-  async fetch(request, env, ctx) {
+const instrumented = Sentry.withSentry(sentryOptions, {
+  async fetch(request, env, _ctx) {
     const url = new URL(request.url);
     const isPrivatePage = isPrivateReaderPath(url.pathname);
     if (!isPrivatePage && !/^\/s\/[A-Za-z0-9]{6}\/?$/.test(readerPath(url.pathname))) {
-      if (import.meta.env.DEV && url.pathname.startsWith("/api/public/") && request.headers.get("X-Forwarded-Host") === url.host) {
-        const headers = new Headers(request.headers);
-        headers.delete("X-Forwarded-Host");
-        return worker.fetch(new Request(request, { headers }), env, ctx);
-      }
-      return worker.fetch(request, env, ctx);
+      return worker.fetch(request, env);
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -64,3 +59,19 @@ export default Sentry.withSentry(sentryOptions, {
     return isPrivatePage ? noStore(shell) : shell;
   },
 } satisfies ExportedHandler<Env>);
+
+export default {
+  fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    // Collection URLs contain bearer credentials. Keep them out of request instrumentation.
+    if (url.pathname.startsWith("/api/collections/") || url.pathname.startsWith("/api/public/") || url.pathname === "/api/collection-links" || url.searchParams.has("key")) {
+      if (import.meta.env.DEV && request.headers.get("X-Forwarded-Host") === url.host) {
+        const headers = new Headers(request.headers);
+        headers.delete("X-Forwarded-Host");
+        return worker.fetch(new Request(request, { headers }), env);
+      }
+      return worker.fetch(request, env);
+    }
+    return instrumented.fetch!(request, env, ctx);
+  },
+} satisfies ExportedHandler<Env>;

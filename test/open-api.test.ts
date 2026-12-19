@@ -1,3 +1,4 @@
+import { loginCookie } from "./session-fixture.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -6,13 +7,28 @@ import worker from "../src/index.ts";
 import type { NotionPage } from "../src/server/content.ts";
 import { shareCode } from "../src/server/share-code.ts";
 import type { PublicCursorPage } from "../src/reader/data.ts";
-import { decodeOpenApiCursor, DEFAULT_PUBLIC_ORIGIN, encodeOpenApiCursor, etagMatches, OPEN_API_FAVORITES_TAG, OPEN_API_HIGHLIGHTS_TAG, type OpenApiCacheContext, type PublicFavoriteItem, type PublicHighlightItem } from "../src/server/open-api.ts";
+import { decodeOpenApiCursor, encodeOpenApiCursor, etagMatches, type PublicFavoriteItem, type PublicHighlightItem } from "../src/server/open-api.ts";
 
 const origin = "https://example.workers.dev";
 const secret = "0123456789abcdef0123456789abcdef";
 
-const OPEN_API_FAVORITES_PATH = "/api/public/favorites";
-const OPEN_API_HIGHLIGHTS_PATH = "/api/public/highlights";
+const linkEnv = {
+  FAVORITE_SESSION_SECRET: secret,
+  FAVORITE_PIN: "012345",
+  FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => true }) },
+  COLLECTION_LINK_SECRET: "ab".repeat(32),
+  PUBLIC_ORIGIN: origin,
+};
+
+async function issueLinks(env = linkEnv) {
+  const cookie = await loginCookie(origin, env);
+  const response = await worker.fetch(new Request(origin + "/api/collection-links", { method: "POST", headers: { Origin: origin, Cookie: cookie } }), env);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Access-Control-Allow-Origin"), null);
+  assert.match(response.headers.get("Cache-Control") || "", /no-store/);
+  const { links } = await response.json<{ links: { favorites: string; highlights: string; wordbook: string } }>();
+  return links;
+}
 
 function excerptPage(idNum: number, overrides: Partial<NotionPage> = {}): NotionPage {
   const pageId = `408e75a1-639c-8152-ab6f-${String(idNum).padStart(12, "0")}`;
@@ -81,29 +97,6 @@ function highlightsDatabase() {
   return { db, sql };
 }
 
-function cacheSpy() {
-  const purgedTags: string[][] = [];
-  const tasks: Promise<unknown>[] = [];
-  const ctx: OpenApiCacheContext = {
-    waitUntil(promise) {
-      tasks.push(promise);
-    },
-    cache: {
-      async purge(options) {
-        purgedTags.push(options.tags ?? []);
-        return { success: true, errors: [] };
-      },
-    },
-  };
-  return {
-    ctx,
-    purgedTags,
-    async flush() {
-      await Promise.all(tasks);
-    },
-  };
-}
-
 test("open API cursors are deterministic, opaque, tamper-proof, scope-bound, and round-trip max Notion cursors", async () => {
   const notionCursor = "408e75a1-639c-8152-ab6f-000000000042";
   const fav1 = await encodeOpenApiCursor(secret, "favorites", { c: notionCursor });
@@ -152,7 +145,7 @@ test("etagMatches follows RFC 9110 §8.8.3 weak comparison strictly", () => {
   assert.equal(etagMatches(null, 'W/"abc123"'), false);
 });
 
-test("public favorites API paginates via opaque cursors, protects private fields, and emits Cloudflare CDN cache headers", async t => {
+test("public favorites API paginates via opaque cursors, protects private fields, and forbids shared caching", async t => {
   const originalFetch = globalThis.fetch;
   const viewFilter = { property: "已收藏", checkbox: { equals: true } };
   const pages = [excerptPage(1), { ...excerptPage(2), properties: { ...excerptPage(2).properties, 正文翻译: { type: "rich_text", rich_text: [] } } }, excerptPage(3), excerptPage(4)];
@@ -185,19 +178,20 @@ test("public favorites API paginates via opaque cursors, protects private fields
     globalThis.fetch = originalFetch;
   });
 
+  const { favorites } = await issueLinks();
   const env = {
     NOTION_TOKEN: "secret-notion-token",
     NOTION_EXCERPTS_DATA_SOURCE_ID: "excerpts-source",
     NOTION_EXCERPTS_FAVORITES_VIEW_ID: "fav-view",
-    FAVORITE_SESSION_SECRET: secret,
+    ...linkEnv,
   };
 
-  const first = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}?limit=2`, { headers: { "Cache-Control": "no-cache" } }), env);
+  const first = await worker.fetch(new Request(`${favorites}&limit=2`, { headers: { "Cache-Control": "no-cache" } }), env);
   assert.equal(first.status, 200);
   assert.equal(first.headers.get("Content-Type"), "application/json; charset=utf-8");
-  assert.equal(first.headers.get("Cache-Control"), "public, max-age=60");
-  assert.equal(first.headers.get("Cloudflare-CDN-Cache-Control"), "public, max-age=300, stale-while-revalidate=3600, stale-if-error=86400");
-  assert.equal(first.headers.get("Cache-Tag"), OPEN_API_FAVORITES_TAG);
+  assert.equal(first.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(first.headers.get("Cloudflare-CDN-Cache-Control"), "no-store");
+  assert.equal(first.headers.get("Cache-Tag"), null);
   assert.equal(first.headers.get("Access-Control-Allow-Origin"), "*");
   assert.equal(first.headers.get("Access-Control-Expose-Headers"), "ETag");
   assert.equal(first.headers.get("X-Content-Type-Options"), "nosniff");
@@ -220,7 +214,7 @@ test("public favorites API paginates via opaque cursors, protects private fields
   assert.equal(page1.items.length, 2);
   assert.equal(page1.items[0]?.code, shareCode(1));
   assert.equal(page1.items[0]?.title, "译文标题 1");
-  assert.equal(page1.items[0]?.shareUrl, `${DEFAULT_PUBLIC_ORIGIN}/s/${shareCode(1)}`);
+  assert.equal(page1.items[0]?.shareUrl, `${origin}/s/${shareCode(1)}`);
   assert.equal(page1.items[0]?.originalUrl, "https://source.example/articles/1");
   assert.equal(page1.items[0]?.publishedDate, "2026-09-02");
   assert.equal(page1.items[0]?.updatedAt, "2026-11-02T12:00:00.000Z");
@@ -230,43 +224,32 @@ test("public favorites API paginates via opaque cursors, protects private fields
   assert.deepEqual(queries[0]?.filter, viewFilter);
   assert.deepEqual(queries[0]?.sorts, [{ timestamp: "last_edited_time", direction: "descending" }]);
 
-  // Different request origin/scheme produces the exact same canonical shareUrl and ETag (hostless Workers Cache safe).
-  const altHost = await worker.fetch(new Request(`http://alt-domain.example${OPEN_API_FAVORITES_PATH}?limit=2`), env);
-  assert.equal(altHost.status, 200);
-  assert.equal(altHost.headers.get("ETag"), etag);
-  const altBody = await altHost.json<PublicCursorPage<PublicFavoriteItem>>();
-  assert.equal(altBody.items[0]?.shareUrl, `${DEFAULT_PUBLIC_ORIGIN}/s/${shareCode(1)}`);
+  const altHost = await worker.fetch(new Request(favorites.replace(origin, "https://other.example")), env);
+  assert.equal(altHost.status, 403);
+  assert.equal(altHost.headers.get("Location"), null);
 
-  // Conditional ETag request from another origin returns 304 Not Modified with cache and CORS headers preserved.
-  const notModified = await worker.fetch(new Request(`https://other.example${OPEN_API_FAVORITES_PATH}?limit=2`, { headers: { "If-None-Match": etag! } }), env);
+  const notModified = await worker.fetch(new Request(`${favorites}&limit=2`, { headers: { "If-None-Match": etag! } }), env);
   assert.equal(notModified.status, 304);
   assert.equal(await notModified.text(), "");
   assert.equal(notModified.headers.get("ETag"), etag);
-  assert.equal(notModified.headers.get("Cache-Tag"), OPEN_API_FAVORITES_TAG);
+  assert.equal(notModified.headers.get("Cache-Tag"), null);
   assert.equal(notModified.headers.get("Access-Control-Expose-Headers"), "ETag");
-  assert.equal(notModified.headers.get("Cloudflare-CDN-Cache-Control"), "public, max-age=300, stale-while-revalidate=3600, stale-if-error=86400");
+  assert.equal(notModified.headers.get("Cloudflare-CDN-Cache-Control"), "no-store");
 
   // HEAD request returns headers with empty body.
-  const head = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}?limit=2`, { method: "HEAD" }), env);
+  const head = await worker.fetch(new Request(`${favorites}&limit=2`, { method: "HEAD" }), env);
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");
   assert.equal(head.headers.get("ETag"), etag);
 
-  // Non-canonical query order redirects (308) to canonical cursor-first URL without querying Notion.
-  const queriesBeforeRedirect = queries.length;
-  const reordered = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}?limit=2&cursor=${page1.nextCursor!}`), env);
-  assert.equal(reordered.status, 308);
-  assert.equal(reordered.headers.get("Location"), `${OPEN_API_FAVORITES_PATH}?cursor=${page1.nextCursor!}&limit=2`);
-  assert.equal(queries.length, queriesBeforeRedirect);
+  const reordered = await worker.fetch(new Request(`${favorites}&limit=2&cursor=${page1.nextCursor!}`), env);
+  assert.equal(reordered.status, 200);
+  assert.equal(reordered.headers.get("Location"), null);
+  const defaultLimit = await worker.fetch(new Request(`${favorites}&limit=20`), env);
+  assert.equal(defaultLimit.status, 200);
+  assert.equal(defaultLimit.headers.get("Location"), null);
 
-  // Explicit default limit=20 redirects (308) to bare path without querying Notion.
-  const defaultLimit = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}?limit=20`), env);
-  assert.equal(defaultLimit.status, 308);
-  assert.equal(defaultLimit.headers.get("Location"), OPEN_API_FAVORITES_PATH);
-  assert.equal(queries.length, queriesBeforeRedirect);
-
-  // Second page via canonical signed cursor.
-  const second = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}?cursor=${page1.nextCursor!}&limit=2`), env);
+  const second = await worker.fetch(new Request(`${favorites}&cursor=${page1.nextCursor!}&limit=2`), env);
   assert.equal(second.status, 200);
   const page2 = await second.json<PublicCursorPage<PublicFavoriteItem>>();
   assert.equal(page2.items.length, 1);
@@ -276,16 +259,16 @@ test("public favorites API paginates via opaque cursors, protects private fields
 
   // Validly signed but expired Notion start_cursor yields 400.
   const expiredCursor = await encodeOpenApiCursor(secret, "favorites", { c: "expired-cursor" });
-  const expired = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}?cursor=${expiredCursor}`), env);
+  const expired = await worker.fetch(new Request(`${favorites}&cursor=${expiredCursor}`), env);
   assert.equal(expired.status, 400);
-  assert.equal(expired.headers.get("Cache-Control"), "no-store");
+  assert.equal(expired.headers.get("Cache-Control"), "private, no-store");
 
   // Unrelated Notion 400 validation error returns 502 (never misclassified as expired cursor).
   t.mock.method(console, "error", () => {});
   const filterErrCursor = await encodeOpenApiCursor(secret, "favorites", { c: "filter-error-cursor" });
-  const filterErr = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}?cursor=${filterErrCursor}`), env);
+  const filterErr = await worker.fetch(new Request(`${favorites}&cursor=${filterErrCursor}`), env);
   assert.equal(filterErr.status, 502);
-  assert.equal(filterErr.headers.get("Cache-Control"), "no-store");
+  assert.equal(filterErr.headers.get("Cache-Control"), "private, no-store");
 });
 
 test("public favorites always enforces the favorite checkbox constraint even if Notion view filters are removed", async t => {
@@ -306,19 +289,20 @@ test("public favorites always enforces the favorite checkbox constraint even if 
     globalThis.fetch = originalFetch;
   });
 
+  const { favorites } = await issueLinks();
   const env = {
     NOTION_TOKEN: "token",
     NOTION_EXCERPTS_DATA_SOURCE_ID: "excerpts-source",
     NOTION_EXCERPTS_FAVORITES_VIEW_ID: "fav-view",
-    FAVORITE_SESSION_SECRET: secret,
+    ...linkEnv,
   };
 
-  const res1 = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}`), env);
+  const res1 = await worker.fetch(new Request(favorites), env);
   assert.equal(res1.status, 200);
   assert.deepEqual(observedFilters[0], { property: "已收藏", checkbox: { equals: true } });
 
   currentView = { data_source_id: "excerpts-source", filter: { property: "原文语言", select: { equals: "中文" } } };
-  const res2 = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}`), env);
+  const res2 = await worker.fetch(new Request(favorites), env);
   assert.equal(res2.status, 200);
   assert.deepEqual(observedFilters[1], {
     and: [
@@ -344,29 +328,30 @@ test("public favorites round-trips long upstream Notion cursors and rejects over
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
+  const { favorites } = await issueLinks();
   const env = {
     NOTION_TOKEN: "token",
     NOTION_EXCERPTS_DATA_SOURCE_ID: "source",
     NOTION_EXCERPTS_FAVORITES_VIEW_ID: "fav-view",
-    FAVORITE_SESSION_SECRET: secret,
+    ...linkEnv,
   };
 
-  const first = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}?limit=1`), env);
+  const first = await worker.fetch(new Request(`${favorites}&limit=1`), env);
   assert.equal(first.status, 200);
   const page1 = await first.json<PublicCursorPage<PublicFavoriteItem>>();
   assert.ok(page1.nextCursor);
-  const second = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}?cursor=${page1.nextCursor}&limit=1`), env);
+  const second = await worker.fetch(new Request(`${favorites}&cursor=${page1.nextCursor}&limit=1`), env);
   assert.equal(second.status, 200);
   const page2 = await second.json<PublicCursorPage<PublicFavoriteItem>>();
   assert.equal(page2.items[0]?.code, shareCode(2));
 
   t.mock.method(console, "error", () => {});
   upstreamCursor = "z".repeat(1025);
-  const invalidUpstream = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}?limit=1`), env);
+  const invalidUpstream = await worker.fetch(new Request(`${favorites}&limit=1`), env);
   assert.equal(invalidUpstream.status, 502);
 });
 
-test("public highlights API uses keyset cursor pagination with tie-breaking, safe fields, and edge caching", async t => {
+test("public highlights API uses keyset cursor pagination with tie-breaking, safe fields, and no shared caching", async t => {
   const { db, sql } = highlightsDatabase();
   t.after(() => sql.close());
 
@@ -393,20 +378,20 @@ test("public highlights API uses keyset cursor pagination with tie-breaking, saf
     globalThis.fetch = originalFetch;
   });
 
+  const { highlights } = await issueLinks();
   const env = {
     HIGHLIGHTS_DB: db,
     NOTION_TOKEN: "secret-notion-token",
     NOTION_EXCERPTS_DATA_SOURCE_ID: "excerpts-source",
-    FAVORITE_SESSION_SECRET: secret,
-    PUBLIC_ORIGIN: "https://reader.example.com",
+    ...linkEnv,
   };
 
   // Page 1 (limit=2): gets #4 (12-03) and #3 (12-02, larger id).
-  const res1 = await worker.fetch(new Request(`${origin}${OPEN_API_HIGHLIGHTS_PATH}?limit=2`), env);
+  const res1 = await worker.fetch(new Request(`${highlights}&limit=2`), env);
   assert.equal(res1.status, 200);
-  assert.equal(res1.headers.get("Cache-Control"), "public, max-age=60");
-  assert.equal(res1.headers.get("Cloudflare-CDN-Cache-Control"), "public, max-age=600, stale-while-revalidate=3600, stale-if-error=86400");
-  assert.equal(res1.headers.get("Cache-Tag"), OPEN_API_HIGHLIGHTS_TAG);
+  assert.equal(res1.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(res1.headers.get("Cloudflare-CDN-Cache-Control"), "no-store");
+  assert.equal(res1.headers.get("Cache-Tag"), null);
   assert.equal(res1.headers.get("Access-Control-Allow-Origin"), "*");
   assert.equal(res1.headers.get("Access-Control-Expose-Headers"), "ETag");
   const text1 = await res1.text();
@@ -420,7 +405,7 @@ test("public highlights API uses keyset cursor pagination with tie-breaking, saf
   assert.equal(page1.items.length, 2);
   assert.equal(page1.items[0]?.id, "00000000-0000-4000-8000-000000000004");
   assert.equal(page1.items[0]?.article, null, "deleted article gracefully returns null");
-  assert.equal(page1.items[0]?.shareUrl, `https://reader.example.com/s/${shareCode(99)}`);
+  assert.equal(page1.items[0]?.shareUrl, `${origin}/s/${shareCode(99)}`);
   assert.equal(page1.items[1]?.id, "00000000-0000-4000-8000-000000000003");
   assert.equal(page1.items[1]?.field, "terms");
   assert.equal(page1.items[1]?.article?.title, "译文标题 10");
@@ -428,7 +413,7 @@ test("public highlights API uses keyset cursor pagination with tie-breaking, saf
   assert.ok(page1.nextCursor);
 
   // Page 2 (limit=2): tie-breaks on same created_at and returns #2 then #1.
-  const res2 = await worker.fetch(new Request(`${origin}${OPEN_API_HIGHLIGHTS_PATH}?cursor=${page1.nextCursor!}&limit=2`), env);
+  const res2 = await worker.fetch(new Request(`${highlights}&cursor=${page1.nextCursor!}&limit=2`), env);
   assert.equal(res2.status, 200);
   const page2 = await res2.json<PublicCursorPage<PublicHighlightItem>>();
   assert.deepEqual(
@@ -443,7 +428,7 @@ test("public highlights API uses keyset cursor pagination with tie-breaking, saf
   // Empty table skips Notion fetch completely.
   sql.exec("DELETE FROM highlights");
   const callsBeforeEmpty = notionCalls;
-  const emptyRes = await worker.fetch(new Request(`${origin}${OPEN_API_HIGHLIGHTS_PATH}`), env);
+  const emptyRes = await worker.fetch(new Request(highlights), env);
   assert.equal(emptyRes.status, 200);
   assert.deepEqual(await emptyRes.json(), { items: [], hasMore: false, nextCursor: null });
   assert.equal(notionCalls, callsBeforeEmpty);
@@ -463,12 +448,13 @@ test("open APIs reject raw query cache-busting, cache-key headers, bad methods, 
     globalThis.fetch = originalFetch;
   });
 
+  const { favorites, highlights, wordbook } = await issueLinks();
   const env = {
     HIGHLIGHTS_DB: db,
     NOTION_TOKEN: "token",
     NOTION_EXCERPTS_DATA_SOURCE_ID: "source",
     NOTION_EXCERPTS_FAVORITES_VIEW_ID: "fav-view",
-    FAVORITE_SESSION_SECRET: secret,
+    ...linkEnv,
   };
 
   const forbiddenHeaders: Array<[string, string]> = [
@@ -508,50 +494,50 @@ test("open APIs reject raw query cache-busting, cache-key headers, bad methods, 
     "?limit=20&cursor=forged_invalid_cursor_123456789012345678901234567890",
   ];
 
-  for (const path of [OPEN_API_FAVORITES_PATH, OPEN_API_HIGHLIGHTS_PATH]) {
-    const options = await worker.fetch(new Request(`${origin}${path}`, { method: "OPTIONS" }), env);
+  for (const path of [favorites, highlights, wordbook]) {
+    const options = await worker.fetch(new Request(path, { method: "OPTIONS" }), env);
     assert.equal(options.status, 204);
     assert.equal(options.headers.get("Access-Control-Allow-Origin"), "*");
     assert.equal(options.headers.get("Access-Control-Allow-Methods"), "GET, HEAD, OPTIONS");
     assert.equal(options.headers.get("Access-Control-Allow-Headers"), "If-None-Match");
-    assert.equal(options.headers.get("Cache-Control"), "public, max-age=86400");
+    assert.equal(options.headers.get("Cache-Control"), "private, no-store");
 
-    const post = await worker.fetch(new Request(`${origin}${path}`, { method: "POST" }), env);
+    const post = await worker.fetch(new Request(path, { method: "POST" }), env);
     assert.equal(post.status, 405);
     assert.equal(post.headers.get("Allow"), "GET, HEAD, OPTIONS");
 
     for (const [headerName, headerValue] of forbiddenHeaders) {
-      const rejected = await worker.fetch(new Request(`${origin}${path}`, { headers: { [headerName]: headerValue } }), env);
+      const rejected = await worker.fetch(new Request(path, { headers: { [headerName]: headerValue } }), env);
       assert.equal(rejected.status, 400, `${headerName} must be rejected`);
-      assert.equal(rejected.headers.get("Cache-Control"), "no-store");
+      assert.equal(rejected.headers.get("Cache-Control"), "private, no-store");
     }
 
     for (const badQuery of badQueries) {
-      const bad = await worker.fetch(new Request(`${origin}${path}${badQuery}`), env);
-      assert.equal(bad.status, 400, `${path}${badQuery} should return 400`);
-      assert.equal(bad.headers.get("Cache-Control"), "no-store");
+      const bad = await worker.fetch(new Request(path + "&" + badQuery.slice(1)), env);
+      assert.equal(bad.status, 400, `${badQuery} should return 400`);
+      assert.equal(bad.headers.get("Cache-Control"), "private, no-store");
     }
 
     // HEAD error responses must have an empty body per RFC 9110 §9.3.2.
-    const headBad = await worker.fetch(new Request(`${origin}${path}?foo=bar`, { method: "HEAD" }), env);
+    const headBad = await worker.fetch(new Request(path + "&foo=bar", { method: "HEAD" }), env);
     assert.equal(headBad.status, 400);
     assert.equal(await headBad.text(), "");
 
-    const headMissingConfig = await worker.fetch(new Request(`${origin}${path}`, { method: "HEAD" }), { ...env, FAVORITE_SESSION_SECRET: "short" });
+    const headMissingConfig = await worker.fetch(new Request(path, { method: "HEAD" }), { ...env, FAVORITE_SESSION_SECRET: "short" });
     assert.equal(headMissingConfig.status, 503);
     assert.equal(await headMissingConfig.text(), "");
 
     // Invalid PUBLIC_ORIGIN fails closed with 503.
-    const badOrigin = await worker.fetch(new Request(`${origin}${path}`), { ...env, PUBLIC_ORIGIN: "https://example.com/extra-path" });
-    assert.equal(badOrigin.status, 503);
+    const badOrigin = await worker.fetch(new Request(path), { ...env, PUBLIC_ORIGIN: "https://example.com/extra-path" });
+    assert.equal(badOrigin.status, 403);
   }
 
-  assert.equal((await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}`), { ...env, NOTION_EXCERPTS_FAVORITES_VIEW_ID: undefined })).status, 503);
-  assert.equal((await worker.fetch(new Request(`${origin}${OPEN_API_HIGHLIGHTS_PATH}`), { ...env, HIGHLIGHTS_DB: undefined })).status, 503);
+  assert.equal((await worker.fetch(new Request(favorites), { ...env, NOTION_EXCERPTS_FAVORITES_VIEW_ID: undefined })).status, 503);
+  assert.equal((await worker.fetch(new Request(highlights), { ...env, HIGHLIGHTS_DB: undefined })).status, 503);
   assert.equal(fetchCalls, 0, "no invalid request ever reached Notion");
 });
 
-test("favorite and highlight writes actively purge Cloudflare cache tags, including when post-commit highlight read fails", async t => {
+test("favorite and highlight writes authenticate and report post-commit read failures", async t => {
   const { db, sql } = highlightsDatabase();
   t.after(() => sql.close());
 
@@ -581,8 +567,7 @@ test("favorite and highlight writes actively purge Cloudflare cache tags, includ
     NOTION_TOKEN: "token",
     NOTION_EXCERPTS_DATA_SOURCE_ID: "source",
     NOTION_EXCERPTS_FAVORITES_VIEW_ID: "fav-view",
-    FAVORITE_PIN: "012345",
-    FAVORITE_SESSION_SECRET: secret,
+    ...linkEnv,
     FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => true }) },
   };
 
@@ -591,8 +576,6 @@ test("favorite and highlight writes actively purge Cloudflare cache tags, includ
   const { csrf } = await csrfRes.json<{ csrf: string }>();
   const csrfCookie = csrfRes.headers.get("set-cookie")!.split(";")[0]!;
 
-  // Unauthorized POST does NOT purge cache.
-  const spy = cacheSpy();
   const unauthorized = await worker.fetch(
     new Request(`${origin}/read/favorite/${code}`, {
       method: "POST",
@@ -600,13 +583,9 @@ test("favorite and highlight writes actively purge Cloudflare cache tags, includ
       body: new URLSearchParams({ csrf, favorite: "1", pin: "999999" }),
     }),
     env,
-    spy.ctx,
   );
   assert.equal(unauthorized.status, 401);
-  await spy.flush();
-  assert.deepEqual(spy.purgedTags, []);
 
-  // Authorized favorite toggle purges open-api:favorites.
   const favRes = await worker.fetch(
     new Request(`${origin}/read/favorite/${code}`, {
       method: "POST",
@@ -614,14 +593,10 @@ test("favorite and highlight writes actively purge Cloudflare cache tags, includ
       body: new URLSearchParams({ csrf, favorite: "1", pin: "012345" }),
     }),
     env,
-    spy.ctx,
   );
   assert.equal(favRes.status, 200);
   const sessionCookie = favRes.headers.get("set-cookie")!.split(";")[0]!;
-  await spy.flush();
-  assert.deepEqual(spy.purgedTags, [[OPEN_API_FAVORITES_TAG]]);
 
-  // Authorized highlight create purges open-api:highlights.
   const createHl = await worker.fetch(
     new Request(`${origin}/read/highlight/${code}`, {
       method: "POST",
@@ -629,14 +604,10 @@ test("favorite and highlight writes actively purge Cloudflare cache tags, includ
       body: new URLSearchParams({ csrf, field: "original", start: "0", end: "2", quote: "甲乙" }),
     }),
     env,
-    spy.ctx,
   );
   assert.equal(createHl.status, 200);
   const created = await createHl.json<{ highlight: { id: string } }>();
-  await spy.flush();
-  assert.deepEqual(spy.purgedTags, [[OPEN_API_FAVORITES_TAG], [OPEN_API_HIGHLIGHTS_TAG]]);
 
-  // Authorized highlight relocate purges open-api:highlights.
   const relocateHl = await worker.fetch(
     new Request(`${origin}/read/highlight/${code}`, {
       method: "POST",
@@ -644,13 +615,9 @@ test("favorite and highlight writes actively purge Cloudflare cache tags, includ
       body: new URLSearchParams({ csrf, action: "relocate", id: created.highlight.id, field: "original", start: "2", end: "4", quote: "丙丁" }),
     }),
     env,
-    spy.ctx,
   );
   assert.equal(relocateHl.status, 200);
-  await spy.flush();
-  assert.deepEqual(spy.purgedTags, [[OPEN_API_FAVORITES_TAG], [OPEN_API_HIGHLIGHTS_TAG], [OPEN_API_HIGHLIGHTS_TAG]]);
 
-  // Authorized highlight delete purges open-api:highlights.
   const deleteHl = await worker.fetch(
     new Request(`${origin}/read/highlight/${code}`, {
       method: "POST",
@@ -658,14 +625,9 @@ test("favorite and highlight writes actively purge Cloudflare cache tags, includ
       body: new URLSearchParams({ csrf, action: "delete", id: created.highlight.id }),
     }),
     env,
-    spy.ctx,
   );
   assert.equal(deleteHl.status, 200);
-  await spy.flush();
-  assert.deepEqual(spy.purgedTags, [[OPEN_API_FAVORITES_TAG], [OPEN_API_HIGHLIGHTS_TAG], [OPEN_API_HIGHLIGHTS_TAG], [OPEN_API_HIGHLIGHTS_TAG]]);
 
-  // If the post-insert SELECT fails after INSERT commits, open-api:highlights is still purged.
-  const postCommitSpy = cacheSpy();
   const flakyDb = {
     prepare(query: string) {
       return {
@@ -691,25 +653,9 @@ test("favorite and highlight writes actively purge Cloudflare cache tags, includ
       body: new URLSearchParams({ csrf, field: "original", start: "0", end: "2", quote: "甲乙" }),
     }),
     { ...env, HIGHLIGHTS_DB: flakyDb },
-    postCommitSpy.ctx,
   );
   assert.equal(failedRead.status, 502);
-  await postCommitSpy.flush();
-  assert.deepEqual(postCommitSpy.purgedTags, [[OPEN_API_HIGHLIGHTS_TAG]]);
 
-  // Cache purge failures never break write operations.
-  const consoleMock = t.mock.method(console, "error", () => {});
-  const failingTasks: Promise<unknown>[] = [];
-  const failingCtx: OpenApiCacheContext = {
-    waitUntil(promise) {
-      failingTasks.push(promise);
-    },
-    cache: {
-      async purge() {
-        throw new Error("cache purge failed");
-      },
-    },
-  };
   const unfavorite = await worker.fetch(
     new Request(`${origin}/read/favorite/${code}`, {
       method: "POST",
@@ -717,11 +663,8 @@ test("favorite and highlight writes actively purge Cloudflare cache tags, includ
       body: new URLSearchParams({ csrf, favorite: "0" }),
     }),
     env,
-    failingCtx,
   );
   assert.equal(unfavorite.status, 200);
-  await Promise.all(failingTasks);
-  assert.equal(consoleMock.mock.callCount(), 1);
 });
 
 test("open APIs return uncached 502 when upstream fails and omit body on HEAD", async t => {
@@ -731,23 +674,24 @@ test("open APIs return uncached 502 when upstream fails and omit body on HEAD", 
     globalThis.fetch = originalFetch;
   });
   t.mock.method(console, "error", () => {});
+  const { favorites } = await issueLinks();
   const env = {
     NOTION_TOKEN: "token",
     NOTION_EXCERPTS_DATA_SOURCE_ID: "source",
     NOTION_EXCERPTS_FAVORITES_VIEW_ID: "fav-view",
-    FAVORITE_SESSION_SECRET: secret,
+    ...linkEnv,
   };
-  const response = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}`), env);
+  const response = await worker.fetch(new Request(favorites), env);
   assert.equal(response.status, 502);
-  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.equal(response.headers.get("Cache-Control"), "private, no-store");
   assert.equal(response.headers.get("Access-Control-Allow-Origin"), "*");
 
-  const headFail = await worker.fetch(new Request(`${origin}${OPEN_API_FAVORITES_PATH}`, { method: "HEAD" }), env);
+  const headFail = await worker.fetch(new Request(favorites, { method: "HEAD" }), env);
   assert.equal(headFail.status, 502);
   assert.equal(await headFail.text(), "");
 });
 
-test("public wordbook appends bounded contexts, preserves case and supports anonymous paging, search and removal", async t => {
+test("public wordbook appends bounded contexts, preserves case and supports authenticated paging, search and removal", async t => {
   const { db, sql } = highlightsDatabase();
   t.after(() => sql.close());
   sql.exec(readFileSync("migrations/0005_wordbook.sql", "utf8"));
@@ -760,8 +704,7 @@ test("public wordbook appends bounded contexts, preserves case and supports anon
     assert.match(String(input), /data_sources\/source\/query/);
     return Response.json({ results: [page] });
   });
-  const env = { HIGHLIGHTS_DB: db, NOTION_TOKEN: "token", NOTION_EXCERPTS_DATA_SOURCE_ID: "source", FAVORITE_PIN: "012345", FAVORITE_SESSION_SECRET: secret, FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => true }) }, PUBLIC_ORIGIN: "https://public.example" };
-  const spy = cacheSpy();
+  const env = { HIGHLIGHTS_DB: db, NOTION_TOKEN: "token", NOTION_EXCERPTS_DATA_SOURCE_ID: "source", FAVORITE_PIN: "012345", FAVORITE_SESSION_SECRET: secret, FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => true }) }, PUBLIC_ORIGIN: origin, COLLECTION_LINK_SECRET: linkEnv.COLLECTION_LINK_SECRET };
   const path = origin + "/read/highlight/" + code;
   const get = await worker.fetch(new Request(path, { headers: { Accept: "application/json" } }), env);
   const { csrf } = await get.json<{ csrf: string }>();
@@ -774,7 +717,7 @@ test("public wordbook appends bounded contexts, preserves case and supports anon
       }),
     );
   const save = { csrf, action: "save-word", field: "original", ranges: ranges("Rain") };
-  const post = (changes: Record<string, string> = {}, session = "", site = origin) => worker.fetch(new Request(path, { method: "POST", headers: { Origin: site, Cookie: cookie + "; " + session, Accept: "application/json" }, body: new URLSearchParams({ ...save, ...changes }) }), env, spy.ctx);
+  const post = (changes: Record<string, string> = {}, session = "", site = origin) => worker.fetch(new Request(path, { method: "POST", headers: { Origin: site, Cookie: cookie + "; " + session, Accept: "application/json" }, body: new URLSearchParams({ ...save, ...changes }) }), env);
   assert.equal((await post()).status, 401);
   assert.equal((await post({ pin: "012345", csrf: "bad" })).status, 403);
   assert.equal((await post({ pin: "012345" }, "", "https://other.test")).status, 403);
@@ -793,15 +736,13 @@ test("public wordbook appends bounded contexts, preserves case and supports anon
   ]);
   assert.equal((await post({ ranges: invalid }, session)).status, 400);
   assert.equal((await post({ ranges: save.ranges.replace("Rain", "Snow") }, session)).status, 409);
-  await spy.flush();
-  assert.deepEqual(spy.purgedTags, [["open-api:wordbook"]]);
   assert.equal(sql.prepare("SELECT id FROM highlights").get(), undefined);
-  const base = origin + "/api/public/wordbook";
-  const read = (suffix = "", init?: RequestInit) => worker.fetch(new Request(base + suffix, init), { HIGHLIGHTS_DB: db, FAVORITE_SESSION_SECRET: secret, PUBLIC_ORIGIN: env.PUBLIC_ORIGIN });
+  const { wordbook: base } = await issueLinks();
+  const read = (suffix = "", init?: RequestInit) => worker.fetch(new Request(base + suffix.replace("?", "&"), init), { HIGHLIGHTS_DB: db, ...linkEnv });
   const list = await read();
   assert.equal(list.status, 200);
   assert.equal(list.headers.get("Access-Control-Allow-Origin"), "*");
-  assert.equal(list.headers.get("Cache-Tag"), "open-api:wordbook");
+  assert.equal(list.headers.get("Cache-Tag"), null);
   const result = await list.json<PublicCursorPage<import("../src/reader/wordbook.ts").SavedWord>>();
   assert.equal(result.items.length, 1);
   const item = result.items[0];
@@ -810,7 +751,7 @@ test("public wordbook appends bounded contexts, preserves case and supports anon
   assert.equal(item.lang, "en");
   assert.equal(item.text, "Rain fell.");
   assert.equal(item.gloss, "");
-  assert.equal(item.shareUrl, "https://public.example/s/" + code);
+  assert.equal(item.shareUrl, origin + "/s/" + code);
   assert.equal(item.contexts.length, 1);
   const context = item.contexts[0];
   assert.deepEqual(context, {
@@ -835,7 +776,7 @@ test("public wordbook appends bounded contexts, preserves case and supports anon
   assert.equal((await read("", { method: "HEAD" })).body, null);
   assert.equal((await read("", { method: "OPTIONS" })).status, 204);
   assert.equal((await read("", { method: "POST" })).status, 405);
-  assert.equal((await read("?limit=20")).status, 308);
+  assert.equal((await read("?limit=20")).status, 200);
   assert.equal((await read("?q=rain")).status, 400);
   const both = { ranges: ranges("Rain", "rain") };
   assert.deepEqual(await (await post(both, session)).json(), { ...saved, added: 1 });
@@ -859,7 +800,7 @@ test("public wordbook appends bounded contexts, preserves case and supports anon
   assert.equal(next.nextCursor, null);
   const cursor = await encodeOpenApiCursor(secret, "highlights", { t: item.createdAt, i: item.id });
   assert.equal((await read("?cursor=" + cursor)).status, 400);
-  const lookup = (data: Record<string, string>) => worker.fetch(new Request(origin + "/api/wordbook", { method: "POST", headers: { Origin: origin }, body: new URLSearchParams(data) }), env);
+  const lookup = (data: Record<string, string>) => worker.fetch(new Request(origin + "/api/wordbook", { method: "POST", headers: { Origin: origin, Cookie: session }, body: new URLSearchParams(data) }), env);
   assert.equal((await lookup({ q: "x".repeat(201) })).status, 400);
   assert.equal((await lookup({ cursor })).status, 400);
   const search = await lookup({ q: "FeLL" });
@@ -888,8 +829,6 @@ test("public wordbook appends bounded contexts, preserves case and supports anon
   );
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM wordbook_contexts").get()!.n, 1);
   assert.equal(fetch.mock.callCount(), calls);
-  await spy.flush();
-  assert.deepEqual(spy.purgedTags, Array(4).fill(["open-api:wordbook"]));
 });
 
 test("vocabulary migration keeps the old translation, source and timestamp without deriving neighboring text", async t => {
@@ -900,7 +839,7 @@ test("vocabulary migration keeps the old translation, source and timestamp witho
   insert.run("ambiguous", '["en","rain"]', 43, "original", "en", "rain", "rain", "", "", "", "雨", "rain and rain", "", "2026-11-01T00:00:00.000Z");
   insert.run("legacy", '["en","turn down"]', 42, "original", "en", "turn down", "turned down", "ipa", "", "短语动词", "拒绝", "She turned down the offer.", "她拒绝了提议。", "2026-12-01T00:00:00.000Z");
   sql.exec(readFileSync("migrations/0006_wordbook_contexts.sql", "utf8"));
-  const response = await worker.fetch(new Request(origin + "/api/public/wordbook"), { HIGHLIGHTS_DB: db, FAVORITE_SESSION_SECRET: secret, PUBLIC_ORIGIN: "https://public.example" });
+  const response = await worker.fetch(new Request((await issueLinks()).wordbook), { HIGHLIGHTS_DB: db, FAVORITE_SESSION_SECRET: secret, PUBLIC_ORIGIN: origin, COLLECTION_LINK_SECRET: linkEnv.COLLECTION_LINK_SECRET });
   const {
     items: [word, ambiguous],
   } = await response.json<PublicCursorPage<import("../src/reader/wordbook.ts").SavedWord>>();
@@ -917,4 +856,114 @@ test("vocabulary migration keeps the old translation, source and timestamp witho
   assert.equal(context.position, null);
   assert.equal(context.before + context.after, "");
   assert.equal(context.shareUrl, word.shareUrl);
+});
+
+test("retired public URLs never redirect or read a collection, even with a valid key", async () => {
+  const links = await issueLinks();
+  for (const [scope, link] of Object.entries(links)) {
+    for (const suffix of ["", new URL(link).search, "?limit=20"]) {
+      for (const method of ["GET", "HEAD", "POST", "OPTIONS"]) {
+        const response = await worker.fetch(new Request(origin + "/api/public/" + scope + suffix, { method, headers: { "If-None-Match": "*" } }), linkEnv);
+        assert.equal(response.status, 410);
+        assert.equal(response.headers.get("Location"), null);
+        assert.match(response.headers.get("Cache-Control") || "", /no-store/);
+        assert.equal(response.headers.get("Referrer-Policy"), "no-referrer");
+        assert.equal(response.headers.get("ETag"), null);
+        assert.ok(!(await response.text()).includes("?key="));
+      }
+    }
+  }
+  const misplaced = await worker.fetch(new Request(origin + "/kindle/settings" + new URL(links.wordbook).search), linkEnv);
+  assert.equal(misplaced.status, 400);
+  assert.equal(misplaced.headers.get("Location"), null);
+});
+
+test("anonymous collection reads never reach a data store, including reader aliases", async t => {
+  const { db, sql } = highlightsDatabase();
+  t.after(() => sql.close());
+  sql.exec(readFileSync("migrations/0005_wordbook.sql", "utf8"));
+  sql.exec(readFileSync("migrations/0006_wordbook_contexts.sql", "utf8"));
+  const env = {
+    HIGHLIGHTS_DB: db,
+    NOTION_TOKEN: "test",
+    NOTION_EXCERPTS_DATA_SOURCE_ID: "test",
+    NOTION_EXCERPTS_FAVORITES_VIEW_ID: "test",
+    ...linkEnv,
+    FAVORITE_PIN: "654321",
+    FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => true }) },
+  };
+  const reads = t.mock.method(db, "prepare");
+  let fetched = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    fetched++;
+    throw new Error("Unexpected upstream read");
+  });
+  for (const scope of ["wordbook", "highlights", "favorites"]) {
+    for (const method of ["GET", "HEAD"]) {
+      for (const suffix of ["", "?key=", "?key=invalid", "?key=" + "a".repeat(43)]) {
+        const response = await worker.fetch(new Request(origin + "/api/collections/" + scope + suffix, { method, headers: { "If-None-Match": "*" } }), env);
+        assert.equal(response.status, 403, scope);
+        assert.match(response.headers.get("Cache-Control") || "", /no-store/);
+        assert.equal(response.headers.has("Location"), false);
+        assert.equal(response.headers.has("ETag"), false);
+        if (method === "HEAD") assert.equal(await response.text(), "");
+      }
+    }
+  }
+  for (const query of ["tab=likes", "category=favorites", "tab=highlights", "category=highlights"]) {
+    const response = await worker.fetch(new Request(origin + "/api/read?" + query), env);
+    assert.equal(response.status, 401, query);
+    assert.match(response.headers.get("Cache-Control") || "", /no-store/);
+  }
+  const lookup = new Request(origin + "/api/wordbook", { method: "POST", headers: { Origin: origin }, body: new URLSearchParams() });
+  assert.equal((await worker.fetch(lookup, env)).status, 401);
+  assert.equal(fetched, 0);
+  assert.equal(reads.mock.callCount(), 0);
+});
+
+test("only an authenticated account can copy links and rotation invalidates existing links without changing the login", async t => {
+  const { db, sql } = highlightsDatabase();
+  t.after(() => sql.close());
+  const env = { ...linkEnv, HIGHLIGHTS_DB: db };
+  const cookie = await loginCookie(origin, env);
+  const endpoint = origin + "/api/collection-links";
+  const issue = (site: string, session: string) => worker.fetch(new Request(endpoint, { method: "POST", headers: { Origin: site, Cookie: session } }), env);
+  assert.equal((await issue(origin, "")).status, 401);
+  const issuance = { method: "POST", headers: { Origin: origin, Cookie: cookie } };
+  // workerd may expose an empty stream even for a POST sent without a payload.
+  assert.equal((await worker.fetch(new Request(endpoint, { ...issuance, body: "" }), env)).status, 200);
+  assert.equal((await worker.fetch(new Request(endpoint + "?scope=all", issuance), env)).status, 400);
+  assert.equal((await worker.fetch(new Request(endpoint, { ...issuance, body: "unused" }), env)).status, 400);
+  assert.equal((await worker.fetch(new Request(endpoint, issuance), { ...env, PUBLIC_ORIGIN: "https://elsewhere.test" })).status, 503);
+  assert.equal((await issue("https://other.example", cookie)).status, 403);
+  assert.equal((await worker.fetch(new Request(endpoint, { headers: { Cookie: cookie } }), env)).status, 405);
+  const links = await issueLinks();
+  assert.deepEqual(links, await issueLinks());
+  for (const [scope, url] of Object.entries(links)) {
+    const parsed = new URL(url);
+    assert.equal(parsed.origin + parsed.pathname, origin + "/api/collections/" + scope);
+    assert.match(parsed.search, /^\?key=[a-f0-9]{64}$/);
+    const other = scope === "highlights" ? "wordbook" : "highlights";
+    for (const [target, status] of [
+      [url.replace(origin, "https://elsewhere.test"), 403],
+      [url + "&cursor=" + "a".repeat(4096), 400],
+      [url.replace(scope, other), 403],
+      [url.split("?")[0]!, 403],
+      [url + "&key=another", 400],
+      [url + "&%6bey=duplicate", 400],
+    ] as const) {
+      const result = await worker.fetch(new Request(target, { headers: { Cookie: cookie } }), env);
+      assert.equal(result.status, status);
+      assert.ok(!(await result.text()).includes(parsed.searchParams.get("key")!));
+    }
+  }
+  env.COLLECTION_LINK_SECRET = "cd".repeat(32);
+  const updated = await issue(origin, cookie);
+  assert.equal(updated.status, 200);
+  const fresh = (await updated.json<{ links: typeof links }>()).links;
+  for (const url of Object.values(links)) assert.equal((await worker.fetch(new Request(url), env)).status, 403);
+  assert.notEqual(fresh.highlights, links.highlights);
+  env.COLLECTION_LINK_SECRET = "";
+  assert.equal((await issue(origin, cookie)).status, 503);
+  assert.equal((await worker.fetch(new Request(fresh.wordbook), env)).status, 403);
 });

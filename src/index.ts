@@ -8,16 +8,21 @@ import type { WorkerBindings } from "./server/bindings.ts";
 import { readFeed } from "./server/feeds.ts";
 import { einkDocument } from "./server/html.ts";
 import { instapaperFeed } from "./server/instapaper.ts";
-import type { OpenApiCacheContext } from "./server/open-api.ts";
-import { publicCollection } from "./server/public-collections.ts";
+import { collectionLinks } from "./server/collection-links.ts";
+import { openApiError } from "./server/open-api.ts";
+import { readCollection } from "./server/collections.ts";
 import { readerRequest } from "./server/reader.ts";
 import { readerError } from "./server/responses.ts";
 import { matchRoute } from "./server/routes.ts";
 import { readWordbook } from "./server/wordbook.ts";
 
 const worker = {
-  async fetch(request: Request, env: WorkerBindings, ctx?: OpenApiCacheContext): Promise<Response> {
+  async fetch(request: Request, env: WorkerBindings): Promise<Response> {
     const url = new URL(request.url);
+    const route = matchRoute(url.pathname);
+    if (route.kind === "retired-collection") return openApiError(request, "This endpoint has been retired.", 410);
+    // Never forward misplaced credentials through a reader redirect.
+    if (route.kind !== "collection" && url.searchParams.has("key")) return openApiError(request, "Unexpected key parameter.", 400);
     const target = legacyReaderTarget(url.pathname);
     if (target) {
       const read = request.method === "GET" || request.method === "HEAD";
@@ -25,7 +30,6 @@ const worker = {
         return new Response(null, { status: 307, headers: { Location: target + url.search, "Cache-Control": "no-store" } });
       }
     }
-    const route = matchRoute(url.pathname);
     switch (route.kind) {
       case "login":
         return readLogin(request, env);
@@ -37,13 +41,15 @@ const worker = {
         return readProgress(request, env, route.code);
       case "wordbook":
         return readWordbook(request, env);
-      case "public":
-        return publicCollection(request, env, route.scope);
+      case "collection-links":
+        return collectionLinks(request, env);
+      case "collection":
+        return readCollection(request, env, route.scope);
       case "highlight":
-        return selectionRequest(request, env, route.code, ctx);
+        return selectionRequest(request, env, route.code);
       case "favorite":
       case "add-later":
-        return articleAction(request, env, route.kind, route.code, ctx);
+        return articleAction(request, env, route.kind, route.code);
       case "missing-article":
         return readerError("未找到文章。", 404);
       case "missing-page": {

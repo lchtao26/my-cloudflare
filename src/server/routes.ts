@@ -1,5 +1,5 @@
 import { E_READER_PREFIX, readerPath } from "../reader/paths.ts";
-import { publicCollections } from "../reader/public-collections.ts";
+import { collections } from "../reader/collections.ts";
 import type { AssetRoute } from "./assets.ts";
 import { NOTION_PAGE_ID } from "./content.ts";
 import type { OpenApiScope } from "./open-api.ts";
@@ -7,11 +7,20 @@ import type { ReaderRoute } from "./reader.ts";
 import { shareCodeId } from "./share-code.ts";
 
 type ReadRoute = ReaderRoute | AssetRoute | { kind: "feed"; source: "books" | "excerpts" } | { kind: "later" };
-type Route = ReadRoute | { kind: "login" | "logout" | "session" } | { kind: "progress"; code: string } | { kind: "public"; scope: OpenApiScope } | { kind: "wordbook" } | { kind: "highlight" | "add-later" | "favorite"; code: string } | { kind: "missing" | "missing-article" | "missing-page" };
+type Route =
+  | ReadRoute
+  | { kind: "login" | "logout" | "session" | "collection-links" }
+  | { kind: "progress"; code: string }
+  | { kind: "collection"; scope: OpenApiScope }
+  | { kind: "wordbook" }
+  | { kind: "highlight" | "add-later" | "favorite"; code: string }
+  | { kind: "retired-collection" }
+  | { kind: "missing" | "missing-article" | "missing-page" };
 
 export function matchRoute(path: string): Route {
-  const collection = publicCollections.find(item => item.path === path);
-  if (collection) return { kind: "public", scope: collection.scope };
+  const collection = collections.find(item => item.path === path);
+  if (collection) return { kind: "collection", scope: collection.scope };
+  if (path.startsWith("/api/public/")) return { kind: "retired-collection" };
   switch (path) {
     case E_READER_PREFIX + "/auth":
     case "/auth":
@@ -21,6 +30,8 @@ export function matchRoute(path: string): Route {
     case "/logout":
     case "/logout/":
       return { kind: "logout" };
+    case "/api/collection-links":
+      return { kind: "collection-links" };
     case "/api/session":
       return { kind: "session" };
     case "/api/wordbook":

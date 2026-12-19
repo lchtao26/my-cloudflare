@@ -1,23 +1,9 @@
-import { captureException, logger } from "@sentry/core";
+import { authorizeCollection } from "./collection-links.ts";
 import { formatText } from "../format-text.ts";
 import { notionSource, type NotionSource, type WorkerBindings } from "./bindings.ts";
 import { excerptFromPage, type Excerpt, type NotionPage } from "./content.ts";
 import { appendNotionPage, fetchHighlightExcerpts, fetchNotionJson, fetchView, SEARCH_MAX_BATCHES, viewQueryFilter, type NotionView } from "./notion.ts";
-import {
-  decodeOpenApiCursor,
-  encodeOpenApiCursor,
-  isValidNotionCursor,
-  openApiCanonicalRedirect,
-  openApiError,
-  openApiJsonResponse,
-  parseOpenApiRequest,
-  resolvePublicOrigin,
-  type HighlightsCursorPayload,
-  type OpenApiScope,
-  type PublicArticleSummary,
-  type PublicFavoriteItem,
-  type PublicHighlightItem,
-} from "./open-api.ts";
+import { decodeOpenApiCursor, encodeOpenApiCursor, isValidNotionCursor, openApiError, openApiJsonResponse, parseOpenApiRequest, type HighlightsCursorPayload, type OpenApiScope, type PublicArticleSummary, type PublicFavoriteItem, type PublicHighlightItem } from "./open-api.ts";
 import { shareCode, shareUrl } from "./share-code.ts";
 import { wordbookPage } from "./wordbook.ts";
 
@@ -148,48 +134,39 @@ async function fetchPublicHighlights(db: D1Database, env: NotionSource, origin: 
   };
 }
 
-export async function publicCollection(request: Request, env: WorkerBindings, scope: OpenApiScope) {
+export async function readCollection(request: Request, env: WorkerBindings, scope: OpenApiScope) {
   const parsed = parseOpenApiRequest(request);
   if (!parsed.ok) return parsed.response;
   const secret = env.FAVORITE_SESSION_SECRET;
-  const publicOrigin = resolvePublicOrigin(env.PUBLIC_ORIGIN);
-  if (!secret || secret.length < 32 || !publicOrigin) return openApiError(request, "Public API is not configured.", 503);
-  if (scope === "wordbook") {
-    if (!env.HIGHLIGHTS_DB) return openApiError(request, "Wordbook API is not configured.", 503);
-    try {
+  const publicOrigin = await authorizeCollection(request, env, scope, parsed.key);
+  if (publicOrigin instanceof Response) return publicOrigin;
+  if (!secret || secret.length < 32) return openApiError(request, "Collection API is not configured.", 503);
+  try {
+    if (scope === "wordbook") {
+      if (!env.HIGHLIGHTS_DB) return openApiError(request, "Wordbook API is not configured.", 503);
       const decoded = parsed.cursor ? await decodeOpenApiCursor(secret, "wordbook", parsed.cursor) : null;
       if (parsed.cursor && !decoded) return openApiError(request, "Invalid cursor.", 400);
-      if (parsed.canonicalLocation) return openApiCanonicalRedirect(parsed.canonicalLocation);
-      return await openApiJsonResponse(request, "wordbook", await wordbookPage(env.HIGHLIGHTS_DB, publicOrigin, secret, parsed.limit, decoded));
-    } catch (error) {
-      captureException(error);
-      return openApiError(request, "Temporarily unavailable, please try again later.", 502);
+      return await openApiJsonResponse(request, await wordbookPage(env.HIGHLIGHTS_DB, publicOrigin, secret, parsed.limit, decoded));
     }
-  }
-  const configured = notionSource(env, "excerpts");
-  if (!configured) return openApiError(request, "Public API is not configured.", 503);
-  try {
+    const configured = notionSource(env, "excerpts");
+    if (!configured) return openApiError(request, "Collection API is not configured.", 503);
     if (scope === "favorites") {
       if (!env.NOTION_EXCERPTS_FAVORITES_VIEW_ID) return openApiError(request, "Favorites API is not configured.", 503);
       const decoded = parsed.cursor ? await decodeOpenApiCursor(secret, "favorites", parsed.cursor) : null;
       if (parsed.cursor && !decoded) return openApiError(request, "Invalid cursor.", 400);
-      if (parsed.canonicalLocation) return openApiCanonicalRedirect(parsed.canonicalLocation);
       const result = await fetchPublicFavorites(configured, env.NOTION_EXCERPTS_FAVORITES_VIEW_ID, publicOrigin, parsed.limit, decoded?.c);
       if (!result.ok) return openApiError(request, "Invalid or expired cursor.", 400);
       const nextCursor = result.nextNotionCursor ? await encodeOpenApiCursor(secret, "favorites", { c: result.nextNotionCursor }) : null;
-      return openApiJsonResponse(request, "favorites", { items: result.items, hasMore: Boolean(nextCursor), nextCursor });
+      return openApiJsonResponse(request, { items: result.items, hasMore: Boolean(nextCursor), nextCursor });
     }
     if (!env.HIGHLIGHTS_DB) return openApiError(request, "Highlights API is not configured.", 503);
     const decoded = parsed.cursor ? await decodeOpenApiCursor(secret, "highlights", parsed.cursor) : null;
     if (parsed.cursor && !decoded) return openApiError(request, "Invalid cursor.", 400);
-    if (parsed.canonicalLocation) return openApiCanonicalRedirect(parsed.canonicalLocation);
     const { items, nextCursorPayload } = await fetchPublicHighlights(env.HIGHLIGHTS_DB, configured, publicOrigin, parsed.limit, decoded);
     const nextCursor = nextCursorPayload ? await encodeOpenApiCursor(secret, "highlights", nextCursorPayload) : null;
-    return openApiJsonResponse(request, "highlights", { items, hasMore: Boolean(nextCursor), nextCursor });
-  } catch (error) {
-    logger.error("Failed to build public API response", { scope });
-    captureException(error);
-    console.error(`Failed to build public ${scope} API response`, error);
+    return openApiJsonResponse(request, { items, hasMore: Boolean(nextCursor), nextCursor });
+  } catch {
+    console.error("Failed to read collection", scope);
     return openApiError(request, "Temporarily unavailable, please try again later.", 502);
   }
 }

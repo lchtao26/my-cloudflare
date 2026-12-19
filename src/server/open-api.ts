@@ -1,11 +1,7 @@
-import type { publicCollections } from "../reader/public-collections.ts";
-import { captureException, logger } from "@sentry/core";
+import type { collections } from "../reader/collections.ts";
 import type { PublicCursorPage, ReaderField } from "../reader/data.ts";
 
-export const OPEN_API_FAVORITES_TAG = "open-api:favorites";
-export const OPEN_API_HIGHLIGHTS_TAG = "open-api:highlights";
-export const OPEN_API_WORDBOOK_TAG = "open-api:wordbook";
-export const DEFAULT_PUBLIC_ORIGIN = "https://my-cloudflare.lichcode.workers.dev";
+const DEFAULT_PUBLIC_ORIGIN = "https://my-cloudflare.lichcode.workers.dev";
 
 const OPEN_API_DEFAULT_LIMIT = 20;
 const OPEN_API_MAX_LIMIT = 50;
@@ -15,25 +11,12 @@ const OPEN_API_CURSOR_MAX_LENGTH = 2800;
 const OPEN_API_CURSOR_TOKEN = /^[A-Za-z0-9_-]{44,2800}$/;
 const NOTION_CURSOR = /^[\x21-\x7e]{1,1024}$/;
 
-const BROWSER_CACHE_CONTROL = "public, max-age=60";
-const FAVORITES_CDN_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=3600, stale-if-error=86400";
-const HIGHLIGHTS_CDN_CACHE_CONTROL = "public, max-age=600, stale-while-revalidate=3600, stale-if-error=86400";
-const REDIRECT_CACHE_CONTROL = "public, max-age=86400";
-
-// Headers that either bypass Cloudflare edge cache (Authorization) or partition Workers Cache keys by default.
 const FORBIDDEN_OPEN_API_HEADERS = ["authorization", "x-http-method-override", "x-http-method", "x-method-override", "x-forwarded-host", "x-host", "x-forwarded-scheme", "x-original-url", "x-rewrite-url", "forwarded", "cloudflare-workers-version-key"] as const;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
-export type OpenApiScope = (typeof publicCollections)[number]["scope"];
-
-export type OpenApiCacheContext = {
-  waitUntil?: (promise: Promise<unknown>) => void;
-  cache?: {
-    purge?: (options: { tags?: string[]; pathPrefixes?: string[]; purgeEverything?: boolean }) => Promise<{ success: boolean; errors: Array<{ code: number; message: string }> }>;
-  };
-};
+export type OpenApiScope = (typeof collections)[number]["scope"];
 
 export type PublicArticleSummary = {
   code: string;
@@ -75,6 +58,8 @@ type CursorPayloadByScope = {
 
 function baseHeaders(extra: Record<string, string> = {}): Headers {
   return new Headers({
+    "Cache-Control": "private, no-store",
+    "Cloudflare-CDN-Cache-Control": "no-store",
     "Access-Control-Allow-Origin": "*",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -87,7 +72,7 @@ export function resolvePublicOrigin(configured: string | undefined): string | nu
   if (!configured) return DEFAULT_PUBLIC_ORIGIN;
   try {
     const parsed = new URL(configured);
-    if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.pathname !== "/" || parsed.search || parsed.hash) {
+    if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) {
       return null;
     }
     return parsed.origin;
@@ -101,19 +86,7 @@ export function openApiError(request: Request, message: string, status: number, 
     status,
     headers: baseHeaders({
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
       ...extraHeaders,
-    }),
-  });
-}
-
-export function openApiCanonicalRedirect(location: string): Response {
-  return new Response(null, {
-    status: 308,
-    headers: baseHeaders({
-      Location: location,
-      "Cache-Control": REDIRECT_CACHE_CONTROL,
-      "Cloudflare-CDN-Cache-Control": REDIRECT_CACHE_CONTROL,
     }),
   });
 }
@@ -122,7 +95,7 @@ export function isValidNotionCursor(value: string): boolean {
   return NOTION_CURSOR.test(value);
 }
 
-export type ParsedOpenApiRequest = { ok: true; limit: number; cursor: string | null; canonicalLocation: string | null } | { ok: false; response: Response };
+export type ParsedOpenApiRequest = { ok: true; limit: number; cursor: string | null; key: string } | { ok: false; response: Response };
 
 export function parseOpenApiRequest(request: Request): ParsedOpenApiRequest {
   if (request.method === "OPTIONS") {
@@ -134,8 +107,6 @@ export function parseOpenApiRequest(request: Request): ParsedOpenApiRequest {
           "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
           "Access-Control-Allow-Headers": "If-None-Match",
           "Access-Control-Max-Age": "86400",
-          "Cache-Control": "public, max-age=86400",
-          "Cloudflare-CDN-Cache-Control": "public, max-age=86400",
         }),
       }),
     };
@@ -150,22 +121,21 @@ export function parseOpenApiRequest(request: Request): ParsedOpenApiRequest {
     if (request.headers.has(header)) {
       return {
         ok: false,
-        response: openApiError(request, "Unsupported request header on public endpoints.", 400),
+        response: openApiError(request, "Unsupported request header on collection endpoints.", 400),
       };
     }
   }
 
-  const url = new URL(request.url);
   const queryStart = request.url.indexOf("?");
   const hashStart = queryStart >= 0 ? request.url.indexOf("#", queryStart) : -1;
   const rawSearch = queryStart >= 0 ? (hashStart >= 0 ? request.url.slice(queryStart, hashStart) : request.url.slice(queryStart)) : "";
+  let credential = "";
   let rawLimit: string | null = null;
   let rawCursor: string | null = null;
 
   if (rawSearch !== "") {
-    // Validate the raw query string directly so bare '?', empty '&', and percent-encoding cannot bust Workers Cache.
     const rawQuery = rawSearch.slice(1);
-    if (!rawQuery) {
+    if (!rawQuery || rawQuery.length > 4096) {
       return { ok: false, response: openApiError(request, "Invalid query string.", 400) };
     }
     const seen = new Set<string>();
@@ -179,7 +149,7 @@ export function parseOpenApiRequest(request: Request): ParsedOpenApiRequest {
       }
       const key = part.slice(0, eq);
       const value = part.slice(eq + 1);
-      if (key !== "cursor" && key !== "limit") {
+      if (key !== "cursor" && key !== "limit" && key !== "key") {
         return { ok: false, response: openApiError(request, "Unsupported query parameter.", 400) };
       }
       if (seen.has(key)) {
@@ -187,6 +157,7 @@ export function parseOpenApiRequest(request: Request): ParsedOpenApiRequest {
       }
       seen.add(key);
       if (key === "limit") rawLimit = value;
+      else if (key === "key") credential = value;
       else rawCursor = value;
     }
   }
@@ -207,14 +178,7 @@ export function parseOpenApiRequest(request: Request): ParsedOpenApiRequest {
     return { ok: false, response: openApiError(request, "Invalid cursor.", 400) };
   }
 
-  // Canonical query string order: cursor first, then non-default limit.
-  const canonicalParts: string[] = [];
-  if (rawCursor !== null) canonicalParts.push(`cursor=${rawCursor}`);
-  if (limit !== OPEN_API_DEFAULT_LIMIT) canonicalParts.push(`limit=${limit}`);
-  const canonicalSearch = canonicalParts.length ? `?${canonicalParts.join("&")}` : "";
-  const canonicalLocation = rawSearch === canonicalSearch ? null : `${url.pathname}${canonicalSearch}`;
-
-  return { ok: true, limit, cursor: rawCursor, canonicalLocation };
+  return { ok: true, limit, cursor: rawCursor, key: credential };
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -230,7 +194,7 @@ function fromBase64Url(value: string): Uint8Array<ArrayBuffer> | null {
     const binary = atob(padded);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    // Reject non-canonical trailing bits so each cursor has one unique cache-key representation.
+    // Reject non-canonical trailing bits so each cursor has one representation.
     return toBase64Url(bytes) === value ? bytes : null;
   } catch {
     return null;
@@ -255,7 +219,7 @@ function macInput(scope: OpenApiScope, plaintext: Uint8Array): Uint8Array<ArrayB
 export async function encodeOpenApiCursor<S extends OpenApiScope>(secret: string, scope: S, payload: CursorPayloadByScope[S]): Promise<string> {
   const { macKey, encKey } = await deriveCursorKeys(secret);
   const plaintext = encoder.encode(JSON.stringify(payload));
-  // Deterministic SIV construction: the same cursor position always yields the same token for stable edge cache keys.
+  // Deterministic SIV construction: the same cursor position always yields the same token.
   const mac = new Uint8Array(await crypto.subtle.sign("HMAC", macKey, macInput(scope, plaintext)));
   const iv = mac.slice(0, 16);
   const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-CTR", counter: iv, length: 64 }, encKey, plaintext));
@@ -355,51 +319,16 @@ export function etagMatches(ifNoneMatch: string | null, currentEtag: string): bo
   return tags.includes(currentOpaque);
 }
 
-export async function openApiJsonResponse<T>(request: Request, scope: OpenApiScope, data: PublicCursorPage<T>): Promise<Response> {
+export async function openApiJsonResponse<T>(request: Request, data: PublicCursorPage<T>): Promise<Response> {
   const body = JSON.stringify(data);
   const etag = await weakEtag(body);
-  const cdnCacheControl = scope === "favorites" ? FAVORITES_CDN_CACHE_CONTROL : HIGHLIGHTS_CDN_CACHE_CONTROL;
-  const cacheTag = { favorites: OPEN_API_FAVORITES_TAG, highlights: OPEN_API_HIGHLIGHTS_TAG, wordbook: OPEN_API_WORDBOOK_TAG }[scope];
-
-  if (etagMatches(request.headers.get("If-None-Match"), etag)) {
-    return new Response(null, {
-      status: 304,
-      headers: baseHeaders({
-        "Access-Control-Expose-Headers": "ETag",
-        "Cache-Control": BROWSER_CACHE_CONTROL,
-        "Cloudflare-CDN-Cache-Control": cdnCacheControl,
-        "Cache-Tag": cacheTag,
-        ETag: etag,
-      }),
-    });
-  }
-
-  return new Response(request.method === "HEAD" ? null : body, {
-    status: 200,
+  const unchanged = etagMatches(request.headers.get("If-None-Match"), etag);
+  return new Response(unchanged || request.method === "HEAD" ? null : body, {
+    status: unchanged ? 304 : 200,
     headers: baseHeaders({
       "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Expose-Headers": "ETag",
-      "Cache-Control": BROWSER_CACHE_CONTROL,
-      "Cloudflare-CDN-Cache-Control": cdnCacheControl,
-      "Cache-Tag": cacheTag,
       ETag: etag,
     }),
   });
-}
-
-export function purgeOpenApiCache(ctx: OpenApiCacheContext | undefined, tags: string[]): void {
-  const purge = ctx?.cache?.purge;
-  if (!purge || !tags.length) return;
-  const task = Promise.resolve()
-    .then(() => purge.call(ctx.cache, { tags }))
-    .then(result => {
-      if (result && !result.success) {
-        logger.error("Failed to purge open API cache", { tags: tags.join(","), errors: JSON.stringify(result.errors) });
-      }
-    })
-    .catch(error => {
-      captureException(error);
-      console.error("Failed to purge open API cache", error);
-    });
-  ctx.waitUntil?.(task);
 }

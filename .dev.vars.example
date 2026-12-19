@@ -4,6 +4,8 @@ INSTAPAPER_CONSUMER_SECRET=your_consumer_secret
 INSTAPAPER_OAUTH_TOKEN=your_oauth_token
 INSTAPAPER_OAUTH_TOKEN_SECRET=your_oauth_token_secret
 FAVORITE_PIN=012345
+# Generate independently with openssl rand -hex 32
+COLLECTION_LINK_SECRET=
 FAVORITE_SESSION_SECRET=replace_with_a_random_secret_at_least_32_characters
 # Optional Worker secrets. Set one or both. Use distinct keys for automatic failover.
 AI302_API_KEY=

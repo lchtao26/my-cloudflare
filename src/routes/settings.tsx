@@ -7,9 +7,10 @@ import { LoadingStatus } from "../reader/loading.tsx";
 import { CategoryList } from "../reader/category-list.tsx";
 import { readPage } from "../reader/data.ts";
 import { ReaderIcon } from "../reader/icons.tsx";
-import { listQuery, readerSearch, readSessionQuery } from "../reader/queries.ts";
+import { requestJson, ReaderError } from "../reader/request.ts";
+import { readerSearch, readSessionQuery } from "../reader/queries.ts";
 import { copyText } from "../reader/clipboard.ts";
-import { publicCollections } from "../reader/public-collections.ts";
+import { collections } from "../reader/collections.ts";
 import { WordbookDialog } from "../reader/wordbook-dialog.tsx";
 
 export const Route = createFileRoute("/settings")({
@@ -72,8 +73,19 @@ function AccountSettings() {
 
 function AccountOptions({ openWordbook }: { openWordbook: () => void }) {
   const session = useQuery(readSessionQuery());
-  const { data } = useQuery(listQuery("highlights", 1));
-  const latest = data?.kind === "highlights" ? data.items[0] : undefined;
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    const close = () => setExpanded(false);
+    const hide = () => {
+      if (document.hidden) close();
+    };
+    window.addEventListener("pagehide", close);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      window.removeEventListener("pagehide", close);
+      document.removeEventListener("visibilitychange", hide);
+    };
+  }, []);
   return (
     <>
       {session.isPending ? (
@@ -88,62 +100,108 @@ function AccountOptions({ openWordbook }: { openWordbook: () => void }) {
       ) : (
         <SessionSettings signedIn={session.data.authenticated} />
       )}
-      <section className="settings-library" aria-label="阅读记录">
-        <button type="button" className="settings-tile" aria-label="生词本" aria-haspopup="dialog" onClick={openWordbook}>
-          <ReaderIcon name="reading" size={23} />
-          <span className="settings-label">生词本</span>
-          <span className="settings-detail">查看生词与原句</span>
-          <ReaderIcon name="next" size={15} />
-        </button>
-        <Link to="/settings" search={{ view: "highlights" }} state={{ fromReaderSettings: true }} aria-label="划线" className="settings-tile settings-highlights">
-          <ReaderIcon name="highlight" size={23} />
-          <span className="settings-label">划线</span>
-          <span className="settings-detail">{latest?.quote || "浏览文章摘录"}</span>
-          <ReaderIcon name="next" size={15} />
-        </Link>
-      </section>
-      <PublicInterfaces />
+      {session.isSuccess && session.data.authenticated && (
+        <>
+          <section className="settings-library" aria-label="阅读记录">
+            <button type="button" className="settings-tile" aria-label="生词本" aria-haspopup="dialog" onClick={openWordbook}>
+              <ReaderIcon name="reading" size={23} />
+              <span className="settings-label">生词本</span>
+              <span className="settings-detail">查看生词与原句</span>
+              <ReaderIcon name="next" size={15} />
+            </button>
+            <Link to="/settings" search={{ view: "highlights" }} state={{ fromReaderSettings: true }} aria-label="划线" className="settings-tile settings-highlights">
+              <ReaderIcon name="highlight" size={23} />
+              <span className="settings-label">划线</span>
+              <span className="settings-detail">查看划线与出处</span>
+              <ReaderIcon name="next" size={15} />
+            </Link>
+          </section>
+          <section className="settings-api">
+            <h2>
+              <button type="button" className="settings-disclosure" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                只读链接
+                <ReaderIcon name="next" size={16} />
+              </button>
+            </h2>
+            {expanded && <CollectionLinks />}
+          </section>
+        </>
+      )}
     </>
   );
 }
 
-function PublicInterfaces() {
-  const [status, setStatus] = useState<{ path: string; ok: boolean }>();
+type Links = Record<(typeof collections)[number]["scope"], string>;
+type LinkState = { kind: "loading" } | { kind: "error"; expired: boolean } | { kind: "ready"; links: Links };
+
+function CollectionLinks() {
+  const [state, setState] = useState<LinkState>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const [status, setStatus] = useState<{ scope: keyof Links; ok: boolean }>();
   useEffect(() => {
-    if (!status) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    setState({ kind: "loading" });
+    requestJson<{ links: Links }>("/api/collection-links", { method: "POST", cache: "no-store", redirect: "error", signal })
+      .then(({ links }) => {
+        if (!signal.aborted) setState({ kind: "ready", links });
+      })
+      .catch(error => {
+        if (!signal.aborted) setState({ kind: "error", expired: error instanceof ReaderError && error.status === 401 });
+      });
+    return () => controller.abort();
+  }, [attempt]);
+  useEffect(() => {
+    if (!status?.ok) return;
     const timer = window.setTimeout(() => setStatus(undefined), 2200);
     return () => window.clearTimeout(timer);
   }, [status]);
+  if (state.kind === "loading") return <p role="status">正在获取链接…</p>;
+  if (state.kind === "error")
+    return state.expired ? (
+      <a className="settings-button" href={loginHref(editionPrefix(), editionPrefix() + "/settings")}>
+        重新登录
+      </a>
+    ) : (
+      <div className="settings-status">
+        <p role="alert">只读链接暂不可用。</p>
+        <button type="button" className="settings-button" onClick={() => setAttempt(attempt + 1)}>
+          重试
+        </button>
+      </div>
+    );
   return (
-    <section className="settings-api" aria-labelledby="public-api-heading">
-      <h2 id="public-api-heading">公开接口</h2>
+    <>
+      <p>拿到链接的人可以读取对应的全部记录，请妥善保管。</p>
       <ul>
-        {publicCollections.map(({ label, path, scope }) => {
-          const feedback = status?.path === path ? status : undefined;
+        {collections.map(({ label, scope }) => {
+          const feedback = status?.scope === scope ? status : undefined;
           return (
-            <li key={path}>
-              <a href={path} target="_blank" rel="noopener noreferrer" aria-label={label + "公开 JSON" + (scope === "wordbook" ? "，含上下文" : "")} title={scope === "wordbook" ? "打开生词与上下文" : "打开" + label}>
-                {label}
-                <code>{path}</code>
-              </a>
+            <li key={scope}>
               <button
                 type="button"
                 className="settings-copy"
                 aria-label={"复制" + label + "接口地址"}
-                title="复制完整地址"
                 onClick={async () => {
-                  const ok = await copyText(new URL(path, window.location.origin).href);
-                  setStatus({ path, ok });
+                  const ok = await copyText(state.links[scope]);
+                  setStatus({ scope, ok });
                 }}
               >
-                <span aria-live="polite">{feedback ? (feedback.ok ? "已复制" : "重试") : ""}</span>
-                <ReaderIcon name={feedback?.ok ? "check" : "copy"} size={18} />
+                <span>{label}</span>
+                <span aria-live="polite">{feedback ? (feedback.ok ? "已复制" : "未复制，重试") : "复制链接"}</span>
+                <ReaderIcon name={feedback?.ok ? "check" : "copy"} size={17} />
               </button>
+              {feedback && !feedback.ok && (
+                <label>
+                  也可手动复制链接
+                  <input readOnly value={state.links[scope]} onFocus={event => event.currentTarget.select()} />
+                </label>
+              )}
             </li>
           );
         })}
       </ul>
-    </section>
+    </>
   );
 }
 
@@ -182,11 +240,6 @@ function SessionSettings({ signedIn }: { signedIn: boolean }) {
       {confirming && <p role="status">确定在此设备上退出登录吗？</p>}
       {signedIn ? (
         <div className="settings-session-actions">
-          {confirming && (
-            <button type="submit" className="settings-button settings-primary">
-              确认退出
-            </button>
-          )}
           <button
             type="button"
             ref={cancel}
@@ -198,6 +251,11 @@ function SessionSettings({ signedIn }: { signedIn: boolean }) {
           >
             {confirming ? "取消" : "退出登录"}
           </button>
+          {confirming && (
+            <button type="submit" className="settings-button settings-primary">
+              确认退出
+            </button>
+          )}
         </div>
       ) : (
         <a href={loginHref(prefix, prefix + "/settings")} className="settings-button settings-primary settings-login">

@@ -1,3 +1,4 @@
+import { loginCookie } from "./session-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseRssFeed } from "feedsmith";
@@ -876,14 +877,17 @@ test("reading API applies category filters without loading article neighbors", a
   for (const category of ["reading", "likes"]) {
     const detail = await worker.fetch(new Request(`https://example.com/api/r/${code}?tab=${category}`), env);
     const article = await detail.json<import("../src/reader/data.ts").ReaderArticle>();
-    assert.equal(detail.headers.get("Cache-Control"), "public, max-age=300, must-revalidate");
+    assert.equal(detail.headers.get("Cache-Control"), "no-store");
     assert.equal(article.actions && "nextCode" in article.actions, false);
   }
   assert.equal(queries.length, beforeDetails);
   const fallback = await worker.fetch(new Request("https://example.com/api/read?tab=unknown"), env);
   assert.equal(fallback.headers.get("Cache-Control"), "public, max-age=300, must-revalidate");
   assert.deepEqual(queries.at(-1)?.filter, viewFilter);
-  const favorites = await worker.fetch(new Request("https://example.com/api/read?tab=likes"), env);
+  const signedIn = { ...env, FAVORITE_PIN: "123456", FAVORITE_SESSION_SECRET: "a".repeat(32), FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => true }) } };
+  const likes = new Request("https://example.com/api/read?tab=likes");
+  likes.headers.set("Cookie", await loginCookie("https://example.com", signedIn));
+  const favorites = await worker.fetch(likes, signedIn);
   assert.equal(favorites.status, 200);
   assert.equal(favorites.headers.get("Cache-Control"), "no-store");
   assert.deepEqual(queries.at(-1), { page_size: 11, filter: favoritesFilter, sorts: favoritesSorts });

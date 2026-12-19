@@ -11,6 +11,7 @@ export type WorkerBindings = AccessBindings &
     NOTION_EXCERPTS_DATA_SOURCE_ID?: string;
     NOTION_EXCERPTS_VIEW_ID?: string;
     NOTION_EXCERPTS_FAVORITES_VIEW_ID?: string;
+    COLLECTION_LINK_SECRET?: string;
     PUBLIC_ORIGIN?: string;
   };
 

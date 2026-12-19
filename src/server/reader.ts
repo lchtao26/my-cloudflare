@@ -1,3 +1,4 @@
+import { readerAccess } from "./access.ts";
 import { formatText } from "../format-text.ts";
 import { readCategory, readPage, type UnlocatedHighlight } from "../reader/data.ts";
 import { notionSource, type NotionSource, type WorkerBindings } from "./bindings.ts";
@@ -15,7 +16,8 @@ const SEARCH_CURSOR = /^[\x21-\x7e]{1,1024}$/;
 export type ReaderRoute = { kind: "list" } | { kind: "search" } | { kind: "article" | "share"; id: number };
 
 async function readArticle(request: Request, env: WorkerBindings, configured: NotionSource, shortId: number, showNavigation: boolean, bypassCache: boolean) {
-  const [excerpt, highlightRows] = await Promise.all([fetchExcerptByShortId(configured, shortId, true), articleHighlights(showNavigation ? env.HIGHLIGHTS_DB : undefined, shortId)]);
+  const signedIn = showNavigation && (await readerAccess(request, env))?.hasSession === true;
+  const [excerpt, highlightRows] = await Promise.all([fetchExcerptByShortId(configured, shortId, true), articleHighlights(signedIn ? env.HIGHLIGHTS_DB : undefined, shortId)]);
   if (!excerpt) return readerError("未找到文章。", 404);
   const highlights = showNavigation ? await resolveHighlights(excerpt, highlightRows) : [];
   const resolvedIds = new Set(highlights.map(mark => mark.id));
@@ -37,8 +39,8 @@ async function readArticle(request: Request, env: WorkerBindings, configured: No
       terms: showNavigation ? paragraphs(excerpt.terms, excerpt.readerMarkdown?.terms) : [],
       actions: showNavigation
         ? {
-            favorite: Boolean(excerpt.favorite),
-            notionUrl: excerpt.link,
+            favorite: signedIn && Boolean(excerpt.favorite),
+            notionUrl: signedIn ? excerpt.link : "",
             highlightsEnabled: Boolean(env.HIGHLIGHTS_DB),
             highlights,
             unlocatedHighlights,
@@ -46,12 +48,17 @@ async function readArticle(request: Request, env: WorkerBindings, configured: No
         : null,
     },
     request.method,
-    !bypassCache,
+    !showNavigation && !bypassCache,
   );
 }
 
 async function readList(request: Request, url: URL, env: WorkerBindings, configured: NotionSource, bypassCache: boolean) {
   const category = readCategory(url.searchParams.get("tab") ?? url.searchParams.get("category"));
+  if (category === "favorites" || category === "highlights") {
+    const access = await readerAccess(request, env);
+    if (!access) return readerError("登录暂不可用。", 503);
+    if (!access.hasSession) return readerError("登录后查看阅读记录。", 401);
+  }
   const page = readPage(url.searchParams.get("page"));
   if (category === "highlights") {
     const { rows, excerpts, resolved, hasMore } = await loadHighlightList(env.HIGHLIGHTS_DB, configured, page, READER_PAGE_SIZE);

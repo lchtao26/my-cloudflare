@@ -62,7 +62,7 @@ export const SETTINGS_STYLE = `
 .settings-session-actions .settings-button { flex: 1; }
 .settings-session-actions button + button { margin-left: 12px; }
 .settings-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-library { display: flex; margin-bottom: 40px; }
+.settings-library { display: flex; margin-bottom: 24px; }
 .settings-tile {
   display: block;
   flex: 1 1 0;
@@ -79,42 +79,27 @@ export const SETTINGS_STYLE = `
 .settings-tile > svg:last-child { position: absolute; right: 14px; top: 21px; color: var(--muted); }
 .settings-tile .settings-label { font: 600 17px/1.4 var(--ui); }
 .settings-api { padding-bottom: 24px; }
-.settings-api h2 { margin: 0 0 6px; font: 500 14px/1.5 var(--ui); color: var(--muted); }
-.settings-api li { display: flex; align-items: center; }
-.settings-api a {
-  flex: 1;
-  min-width: 0;
-  padding: 14px 0;
-  font: 500 16px/1.4 var(--ui);
-}
-.settings-api code {
-  display: block;
-  margin-top: 4px;
-  color: var(--muted);
-  font: 12px/1.5 Menlo, Consolas, monospace;
-  overflow-wrap: break-word;
-}
-.settings-copy {
+.settings-api h2 { margin: 0; border-top: 1px solid var(--rule); }
+.settings-api p, .settings-api label { color: var(--muted); font: 400 13px/1.6 var(--ui); }
+.settings-api ul { margin: 6px 0 0; }
+.settings-disclosure, .settings-copy {
+  -webkit-tap-highlight-color: transparent;
   display: flex;
-  flex: none;
   align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
-  margin-right: -3px;
-  padding: 3px;
-  border: 0;
-  border-radius: 50%;
+  width: 100%;
+  min-height: 54px;
+  padding: 0;
+  border: none;
   color: var(--ink);
   background: transparent;
+  font: 500 15px/1.5 var(--ui);
 }
-.settings-copy svg { box-sizing: content-box; padding: 10px; border-radius: 50%; background: var(--wash); }
-.settings-copy span {
-  white-space: nowrap;
-  font: 500 12px/1.5 var(--ui);
-}
-.settings-copy span:not(:empty) { margin: 0 9px 0 5px; }
-.settings-copy span:not(:empty) + svg { color: var(--paper); background: var(--ink); }
+.settings-disclosure { justify-content: space-between; font-size: 16px; }
+.settings-disclosure[aria-expanded=true] svg { transform: rotate(90deg); }
+.settings-copy span { font-family: var(--ui); }
+.settings-copy span + span { margin: 0 8px 0 auto; font-size: 13px; color: var(--muted); }
+.settings-copy svg, .settings-disclosure svg { flex: none; color: var(--muted); }
+.settings-api input { display: block; width: 100%; padding: 8px; font: 16px/1.5 monospace; border: 1px solid var(--rule); color: var(--ink); background: var(--paper); }
 @media (max-width: 360px) {
   .settings-tile { padding: 14px; }
   .settings-avatar { width: 44px; height: 44px; }
@@ -133,13 +118,12 @@ html:not([data-reader-pointer]) .settings-page button:focus::after {
   margin-left: -8px;
   border-bottom: 2px solid currentColor;
 }
-html:not([data-reader-pointer]) .settings-page .settings-api a:focus::after { left: 8px; bottom: 6px; }
-html:not([data-reader-pointer]) .settings-page .settings-copy:focus::after { left: auto; right: 14px; bottom: 1px; }
+html:not([data-reader-pointer]) .settings-page .settings-disclosure:focus::after { left: 8px; bottom: 6px; }
+html:not([data-reader-pointer]) .settings-page .settings-copy:focus::after { left: auto; right: 0; bottom: 5px; }
 .kindle-scribe .settings-button, .kindle-scribe .settings-tile { border: 1px solid var(--rule); }
 @media (hover:hover) and (pointer:fine) {
-  .settings-api a:hover code { color: var(--ink); text-decoration: underline; }
+  .settings-disclosure:hover svg, .settings-copy:hover svg, .settings-copy:hover span + span, .settings-copy:hover svg { color: var(--ink); }
   .settings-tile:hover, .settings-button:not(.settings-primary):hover { background: var(--rule); }
-  .settings-copy:hover svg { background: var(--rule); }
   .settings-header .settings-back:hover { background: var(--wash); }
 }
 `;

@@ -3,7 +3,6 @@ import { checkAbort, EXPLANATION_STREAM_TYPE, type ExplanationFrame } from "../r
 import { aiRoutes, proxyAi, readerAiRequest } from "./ai-provider.ts";
 import type { WorkerBindings } from "./bindings.ts";
 import { saveHighlights } from "./highlights.ts";
-import type { OpenApiCacheContext } from "./open-api.ts";
 import { explainContext } from "./paragraphs.ts";
 import { readerError } from "./responses.ts";
 import { loadSelection, type SubmittedSelection } from "./selection.ts";
@@ -48,10 +47,9 @@ type AiOperation = {
   desired: boolean;
   submitted: SubmittedSelection;
   db: D1Database;
-  ctx?: OpenApiCacheContext;
 };
 
-export async function runReaderAi(request: Request, env: WorkerBindings, { data, desired, submitted, db, ctx }: AiOperation) {
+export async function runReaderAi(request: Request, env: WorkerBindings, { data, desired, submitted, db }: AiOperation) {
   const save = data.get("save") === "1";
   const routes = aiRoutes(env, request.cf?.colo);
   const { quote, ranges } = submitted;
@@ -60,7 +58,7 @@ export async function runReaderAi(request: Request, env: WorkerBindings, { data,
   const selection = await loadSelection(env, submitted);
   const { excerpt, field } = selection;
   checkAbort(request.signal);
-  const highlights = save ? await saveHighlights(db, selection, ctx) : undefined;
+  const highlights = save ? await saveHighlights(db, selection) : undefined;
   const saved = highlights ? { highlights } : {};
   const contextMode = data.get("context") === "paragraph" ? "paragraph" : data.get("context") === "around" ? "around" : "";
   const context = contextMode ? explainContext(excerpt, field, ranges, contextMode) : "";

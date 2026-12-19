@@ -4,7 +4,6 @@ import { canonicalText, hashText, resolveAnchor } from "../reader/highlight-anch
 import type { NotionSource } from "./bindings.ts";
 import type { Excerpt } from "./content.ts";
 import { fetchHighlightExcerpts } from "./notion.ts";
-import { OPEN_API_HIGHLIGHTS_TAG, purgeOpenApiCache, type OpenApiCacheContext } from "./open-api.ts";
 import { bodyText } from "./paragraphs.ts";
 import { readerError } from "./responses.ts";
 import type { ArticleSelection } from "./selection.ts";
@@ -73,11 +72,10 @@ export function highlightId(data: URLSearchParams) {
   return id;
 }
 
-export async function deleteHighlight(db: D1Database, id: number, highlightId: string, ctx?: OpenApiCacheContext) {
+export async function deleteHighlight(db: D1Database, id: number, highlightId: string) {
   try {
     const result = await db.prepare("DELETE FROM highlights WHERE id=? AND excerpt_number=?").bind(highlightId, id).run();
     const deleted = (result.meta?.changes ?? 0) > 0;
-    if (deleted) purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG]);
     return { id: highlightId, deleted };
   } catch (error) {
     if (error instanceof Response) throw error;
@@ -85,7 +83,7 @@ export async function deleteHighlight(db: D1Database, id: number, highlightId: s
   }
 }
 
-export async function relocateHighlight(db: D1Database, { id, excerpt, field, text, ranges }: ArticleSelection, relocateId: string, ctx?: OpenApiCacheContext) {
+export async function relocateHighlight(db: D1Database, { id, excerpt, field, text, ranges }: ArticleSelection, relocateId: string) {
   const range = ranges[0]!;
   const hash = await hashText(text);
   const quote = Array.from(range.quote).length <= 1500 ? range.quote : canonicalText(range.quote);
@@ -104,11 +102,10 @@ export async function relocateHighlight(db: D1Database, { id, excerpt, field, te
     throw readerError("更新划线失败，请稍后再试。", 502);
   }
   const highlight: ResolvedHighlight = { id: relocateId, field, start: range.start, end: range.end };
-  purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG]);
   return { highlight, highlights: [highlight] };
 }
 
-export async function saveHighlights(db: D1Database, { id: excerptNumber, excerpt, field, text, ranges }: ArticleSelection, ctx?: OpenApiCacheContext): Promise<ResolvedHighlight[]> {
+export async function saveHighlights(db: D1Database, { id: excerptNumber, excerpt, field, text, ranges }: ArticleSelection): Promise<ResolvedHighlight[]> {
   const pageId = excerpt.id;
   const hash = await hashText(text);
   const createdAt = new Date().toISOString();
@@ -122,7 +119,7 @@ export async function saveHighlights(db: D1Database, { id: excerptNumber, excerp
       suffix: text.slice(range.end, range.end + 32),
     })),
   );
-  const insertResult = await db
+  await db
     .prepare(`INSERT OR IGNORE INTO highlights (id,excerpt_number,excerpt_page_id,field,start,"end",quote,prefix,suffix,body_hash,created_at)
     SELECT json_extract(r.value,'$.id'), ?1, ?2, ?3, json_extract(r.value,'$.start'), json_extract(r.value,'$.end'),
       json_extract(r.value,'$.quote'), json_extract(r.value,'$.prefix'), json_extract(r.value,'$.suffix'), ?4, ?5
@@ -133,9 +130,6 @@ export async function saveHighlights(db: D1Database, { id: excerptNumber, excerp
           AND h.start=json_extract(n.value,'$.start') AND h."end"=json_extract(n.value,'$.end') AND h.body_hash=?4)) <= 200`)
     .bind(excerptNumber, pageId, field, hash, createdAt, json)
     .run();
-  if (insertResult.meta?.changes === undefined || insertResult.meta.changes > 0) {
-    purgeOpenApiCache(ctx, [OPEN_API_HIGHLIGHTS_TAG]);
-  }
   const selected = await db
     .prepare(`SELECT id,field,start,"end" FROM highlights
     WHERE excerpt_number=?1 AND excerpt_page_id=?2 AND field=?3 AND body_hash=?4

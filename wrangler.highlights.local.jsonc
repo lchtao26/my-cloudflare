@@ -7,7 +7,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "compatibility_date": "2026-10-13",
   "workers_dev": true,
+  "preview_urls": false,
   "cache": {
+    "cross_version_cache": false,
     "enabled": true
   },
   "secrets": {
@@ -18,7 +20,7 @@
       "INSTAPAPER_OAUTH_TOKEN",
       "INSTAPAPER_OAUTH_TOKEN_SECRET",
       "FAVORITE_PIN",
-      "FAVORITE_SESSION_SECRET",
+      "FAVORITE_SESSION_SECRET", "COLLECTION_LINK_SECRET",
       "AI302_API_KEY"
     ]
   },
@@ -44,12 +46,13 @@
     "NOTION_EXCERPTS_DATA_SOURCE_ID": "e800dfdd-d92c-444a-9f28-455e3eae15f6",
     "NOTION_EXCERPTS_VIEW_ID": "40ae75a1-639c-81f8-b7fe-000c40372432",
     "NOTION_EXCERPTS_FAVORITES_VIEW_ID": "40fe75a1-639c-81ae-93c5-000c5971706f",
-    "PUBLIC_ORIGIN": "https://my-cloudflare.lichcode.workers.dev"
+    "PUBLIC_ORIGIN": "http://127.0.0.1:8787"
   },
   "observability": {
+    "redact_query_string": true,
     "logs": {
       "enabled": true,
-      "invocation_logs": true
+      "invocation_logs": false
     }
   },
   "d1_databases": [

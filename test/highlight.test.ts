@@ -10,7 +10,7 @@ import worker from "../src/index.ts";
 import { shareCode } from "../src/server/share-code.ts";
 import type { ReaderArticle, ReaderList, ResolvedHighlight } from "../src/reader/data.ts";
 import { renderMarkdown } from "../src/reader/markdown-elements.ts";
-import { articleQuery, validateArticleSearch } from "../src/reader/queries.ts";
+import { articleQuery, listQuery, validateArticleSearch } from "../src/reader/queries.ts";
 import { listKey, reconcileArticleOnError, removeHighlightFromListCaches, revalidateReader, applyArticleResult } from "../src/reader/reader-cache.ts";
 import { submitReaderAction } from "../src/reader/submit-action.ts";
 import { ReaderError } from "../src/reader/request.ts";
@@ -123,9 +123,16 @@ test("highlight writes reuse PIN and CSRF, validate text and expose private data
   assert.equal(original.status, 200);
   const injection = await post({ start: "8", end: "16", quote: "<script>" }, origin, session);
   assert.equal(injection.status, 200);
-  const readApi = await worker.fetch(new Request(`${origin}/api/r/${code}`), env);
+  const anonymous = await worker.fetch(new Request(`${origin}/api/r/${code}`), env);
+  assert.equal(anonymous.headers.get("cache-control"), "no-store");
+  const guest = await anonymous.json<ReaderArticle>();
+  assert.deepEqual(guest.actions?.highlights, []);
+  assert.deepEqual(guest.actions?.unlocatedHighlights, []);
+  assert.equal(guest.actions?.favorite, false);
+  assert.equal(guest.actions?.notionUrl, "");
+  const readApi = await worker.fetch(new Request(`${origin}/api/r/${code}`, { headers: { Cookie: session } }), env);
   const article = await readApi.json<import("../src/reader/data.ts").ReaderArticle>();
-  assert.equal(readApi.headers.get("cache-control"), "public, max-age=300, must-revalidate");
+  assert.equal(readApi.headers.get("cache-control"), "no-store");
   const revalidatedApi = await worker.fetch(new Request(`${origin}/api/r/${code}?_=1`), env);
   assert.equal(revalidatedApi.headers.get("cache-control"), "no-store");
   const noCacheHeaderApi = await worker.fetch(new Request(`${origin}/api/r/${code}`, { headers: { "Cache-Control": "no-cache" } }), env);
@@ -143,7 +150,7 @@ test("highlight writes reuse PIN and CSRF, validate text and expose private data
   assert.deepEqual(shared.original, []);
   assert.deepEqual(shared.terms, []);
   activePage.properties["正文翻译"].rich_text[0]!.plain_text = "甲 重复乙";
-  const changedDetail = await worker.fetch(new Request(`${origin}/api/r/${code}`), env);
+  const changedDetail = await worker.fetch(new Request(`${origin}/api/r/${code}`, { headers: { Cookie: session } }), env);
   const changedArticle = await changedDetail.json<import("../src/reader/data.ts").ReaderArticle>();
   assert.ok(!changedArticle.actions?.highlights.some(mark => mark.id === value.highlight.id));
   activePage.properties["正文翻译"].rich_text[0]!.plain_text = "## 标题\n\n这是 **重点** 和 [链接](https://example.com)。\n\n```\n第一行\n\n第二行\n```";
@@ -357,11 +364,12 @@ test("distant duplicate deletion leaves the saved highlight orphaned until the b
   assert.equal(stored.prefix, "前文甲乙丙丁");
   assert.equal(stored.suffix, "戊己庚辛" + "隔".repeat(28));
   assert.equal(stored.body_hash, "78780698edc0c9f27429d1ca0377a7464793d85537fd67d8313f6899ce80f4b2");
-  const readDetail = async () => (await worker.fetch(new Request(`${origin}/api/r/${fixtureCode}`), env)).json<import("../src/reader/data.ts").ReaderArticle>();
+  const headers = { Cookie: saved.headers.get("set-cookie")!.split(";")[0]! };
+  const readDetail = async () => (await worker.fetch(new Request(`${origin}/api/r/${fixtureCode}`, { headers }), env)).json<import("../src/reader/data.ts").ReaderArticle>();
   assert.ok((await readDetail()).actions?.highlights.some(mark => mark.id === highlight.id));
   fixture.properties["正文翻译"].rich_text[0]!.plain_text = "隔".repeat(80) + unit + "后文";
   assert.ok(!(await readDetail()).actions?.highlights.some(mark => mark.id === highlight.id));
-  const list = await (await worker.fetch(new Request(`${origin}/api/read?tab=highlights`), env)).json<import("../src/reader/data.ts").ReaderList>();
+  const list = await (await worker.fetch(new Request(`${origin}/api/read?tab=highlights`, { headers }), env)).json<import("../src/reader/data.ts").ReaderList>();
   assert.equal(list.kind, "highlights");
   if (list.kind === "highlights") assert.equal(list.items.find(item => item.id === highlight.id)?.located, false);
   fixture.properties["正文翻译"].rich_text[0]!.plain_text = original;
@@ -724,11 +732,16 @@ test("revalidated article queries bypass both browser and edge caches", async t 
     globalThis.fetch = originalFetch;
   });
 
+  for (const category of ["favorites", "highlights"] as const) {
+    const list = listQuery(category, 1);
+    await list.queryFn!({ client: undefined as never, queryKey: list.queryKey, signal: new AbortController().signal, meta: undefined });
+    assert.equal(calls.pop()?.cache, "no-store");
+  }
   const targetCode = shareCode(77);
   const query = articleQuery(targetCode, false, "reading", 1);
   await query.queryFn!({ client: undefined as never, queryKey: query.queryKey, signal: new AbortController().signal, meta: undefined });
   assert.equal(calls[0]?.input, `/api/r/${targetCode}`);
-  assert.equal(calls[0]?.cache, undefined);
+  assert.equal(calls[0]?.cache, "no-store");
 
   revalidateReader(targetCode);
   await query.queryFn!({ client: undefined as never, queryKey: query.queryKey, signal: new AbortController().signal, meta: undefined });
@@ -936,7 +949,7 @@ test("reconcileArticleOnError marks article for revalidation on ambiguous errors
   const rejectedQuery = articleQuery(rejectedCode, false, "all", 1);
   await rejectedQuery.queryFn!({ client: undefined as never, queryKey: rejectedQuery.queryKey, signal: new AbortController().signal, meta: undefined });
   assert.equal(calls[0]?.input, `/api/r/${rejectedCode}`);
-  assert.equal(calls[0]?.cache, undefined);
+  assert.equal(calls[0]?.cache, "no-store");
 
   const networkCode = shareCode(82);
   reconcileArticleOnError(queryClient, networkCode, { type: "delete", data: {} }, new ReaderError("操作失败，请稍后重试。", 0));
@@ -976,7 +989,7 @@ test("highlight list returns code and field for located, unlocated, and unavaila
   insert.run(unlocatedId, 42, pageId, "original", 0, 4, "Gone", "", "", "stale-hash", "2026-01-02T00:00:00.000Z");
   insert.run(unavailableId, unavailableNumber, "99999999-9999-4999-8999-999999999999", "translation", 0, 2, "缺失", "", "", "missing-hash", "2026-01-03T00:00:00.000Z");
 
-  const listResponse = await worker.fetch(new Request(`${origin}/api/read?tab=highlights`), env);
+  const listResponse = await worker.fetch(new Request(`${origin}/api/read?tab=highlights`, { headers: { Cookie: cookie } }), env);
   assert.equal(listResponse.status, 200);
   const list = await listResponse.json<ReaderList>();
   assert.equal(list.kind, "highlights");
@@ -1059,7 +1072,7 @@ test("relocating a highlight updates it in-place, validates errors, and updates 
   const existingSaved = await worker.fetch(new Request(url, { method: "POST", headers: { Origin: origin, Cookie: authedCookie, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, field: "translation", start: "0", end: "1", quote: "甲" }) }), env);
   assert.equal(existingSaved.status, 200);
 
-  const beforeDetail = await (await worker.fetch(new Request(`${origin}/api/r/${code}`), env)).json<ReaderArticle>();
+  const beforeDetail = await (await worker.fetch(new Request(`${origin}/api/r/${code}`, { headers: { Cookie: authedCookie } }), env)).json<ReaderArticle>();
   assert.deepEqual(beforeDetail.actions?.unlocatedHighlights, [{ id: orphanId, field: "translation", quote: "旧句" }]);
 
   assert.equal((await post({ id: orphanId, field: "translation", start: "5", end: "7", quote: "重复" }, "https://evil.example", csrfCookie)).status, 403);
@@ -1107,17 +1120,17 @@ test("relocating a highlight updates it in-place, validates errors, and updates 
   assert.deepEqual(retryBody.highlight, { id: orphanId, field: "original", start: 0, end: 8 });
   assert.deepEqual(retryBody.highlights, [{ id: orphanId, field: "original", start: 0, end: 8 }]);
 
-  const afterDetail = await (await worker.fetch(new Request(`${origin}/api/r/${code}`), env)).json<ReaderArticle>();
+  const afterDetail = await (await worker.fetch(new Request(`${origin}/api/r/${code}`, { headers: { Cookie: authedCookie } }), env)).json<ReaderArticle>();
   assert.deepEqual(afterDetail.actions?.unlocatedHighlights, []);
   assert.ok(afterDetail.actions?.highlights.some(mark => mark.id === orphanId && mark.field === "original" && mark.start === 0 && mark.end === 8));
 
   const unlocatedToDelete = "88888888-8888-4888-8888-888888888888";
   insert.run(unlocatedToDelete, 42, pageId, "translation", 0, 2, "待删", "", "", "stale-hash", createdAt);
-  const withSecondOrphan = await (await worker.fetch(new Request(`${origin}/api/r/${code}`), env)).json<ReaderArticle>();
+  const withSecondOrphan = await (await worker.fetch(new Request(`${origin}/api/r/${code}`, { headers: { Cookie: authedCookie } }), env)).json<ReaderArticle>();
   assert.deepEqual(withSecondOrphan.actions?.unlocatedHighlights, [{ id: unlocatedToDelete, field: "translation", quote: "待删" }]);
   const deletedOrphan = await post({ action: "delete", id: unlocatedToDelete });
   assert.equal(deletedOrphan.status, 200);
-  const afterDelete = await (await worker.fetch(new Request(`${origin}/api/r/${code}`), env)).json<ReaderArticle>();
+  const afterDelete = await (await worker.fetch(new Request(`${origin}/api/r/${code}`, { headers: { Cookie: authedCookie } }), env)).json<ReaderArticle>();
   assert.deepEqual(afterDelete.actions?.unlocatedHighlights, []);
 });
 
