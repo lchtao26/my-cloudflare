@@ -1099,7 +1099,7 @@ test("global search API queries the excerpts data source directly, paginates wit
     }
     return Response.json({
       results: [
-        makePage(1, "第一页AI文章"),
+        makePage(1, "第一页AI文章", "清晨在码头等船。"),
         // Unreadable entry with empty body should be skipped without breaking pagination.
         makePage(99, "草稿", "  "),
       ],
@@ -1150,6 +1150,12 @@ test("global search API queries the excerpts data source directly, paginates wit
   assert.equal(requests[0]?.url, "https://api.notion.com/v1/data_sources/excerpt-source/query");
   assert.deepEqual(requests[0]?.body.sorts, [{ timestamp: "created_time", direction: "descending" }]);
   assert.equal(requests[1]?.body.start_cursor, "cursor_1");
+
+  assert.equal(firstData.items[0]?.snippet, undefined);
+  const bodyMatch = await worker.fetch(new Request("https://example.com/api/read/search?q=" + encodeURIComponent("码头")), env);
+  const matched = await bodyMatch.json<import("../src/reader/data.ts").ReaderSearchResult>();
+  assert.equal(matched.items[0]?.snippet, "清晨在码头等船。");
+  assert.equal(matched.items[1]?.snippet, undefined);
 
   // Explicit cursor forwards start_cursor
   const paged = await worker.fetch(new Request("https://example.com/api/read/search?q=AI&cursor=cursor_1"), env);

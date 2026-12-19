@@ -4,7 +4,7 @@ import { readCategory, readPage, type UnlocatedHighlight } from "../reader/data.
 import { notionSource, type NotionSource, type WorkerBindings } from "./bindings.ts";
 import { excerptFromPage, readerItem } from "./content.ts";
 import { articleHighlights, loadHighlightList, resolveHighlights } from "./highlights.ts";
-import { fetchExcerptByShortId, fetchExcerptPages, normalizeSearchQuery, searchExcerptPages } from "./notion.ts";
+import { fetchExcerptByShortId, fetchExcerptPages, normalizeSearchQuery, searchExcerptPages, searchSnippet } from "./notion.ts";
 import { articleParagraphs } from "./paragraphs.ts";
 import { readerError, readerResponse } from "./responses.ts";
 import { shareCode } from "./share-code.ts";
@@ -111,7 +111,7 @@ export async function readerRequest(request: Request, url: URL, env: WorkerBindi
       if (rawCursor && !SEARCH_CURSOR.test(rawCursor)) return readerError("搜索参数无效。", 400);
       if (!query) return readerResponse({ query: "", items: [], hasMore: false, nextCursor: null }, request.method, false);
       const result = await searchExcerptPages(configured, query, rawCursor || undefined);
-      return readerResponse({ query, ...result, items: result.items.map(readerItem) }, request.method, false);
+      return readerResponse({ query, ...result, items: result.items.map(excerpt => ({ ...readerItem(excerpt), snippet: searchSnippet(excerpt, query) })) }, request.method, false);
     }
   }
 }

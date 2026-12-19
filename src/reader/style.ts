@@ -523,6 +523,7 @@ html:not([data-reader-pointer]) .highlight-delete-quote:focus { border-color: va
 .relocate-bar-actions .relocate-update { background: var(--accent); color: var(--on-accent); }
 .related-header { text-align: center; }
 .search-body:focus { outline: none; }
+.search-snippet { display: block; margin-top: 6px; font: 400 14px/1.6 var(--ui); overflow-wrap: break-word; }
 .search-state, .search-more { font: 14px/1.6 var(--ui); color: var(--muted); }
 .search-state { margin: 20px 0; text-align: center; }
 .search-state .btn { display: flex; margin: 12px auto 0; }
@@ -610,11 +611,14 @@ html:not([data-reader-pointer]) .highlight-delete-quote:focus { border-color: va
   margin-top: 0;
   margin-bottom: 0;
 }
-#search-dialog:not(.article-sheet) .search-start svg {
-  width: 28px;
-  height: 28px;
-  margin-bottom: 12px;
-  stroke-width: 1.4;
+.search-draft {
+  max-width: var(--reader-width);
+  margin: 0 auto 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font: 14px/1.5 var(--ui);
 }
 `,
   "#search-dialog:modal{overscroll-behavior:contain;}",

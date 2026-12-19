@@ -93,11 +93,14 @@ export function ReaderSearchDialog({ category, listPage, entryKey, dismiss }: { 
 export function SearchBar({ search, related = false }: { search: ReturnType<typeof useArticleSearch>; related?: boolean }) {
   return (
     <div className="search-bar">
+      {search.submitted && search.input.value.trim() !== search.submitted && (
+        <p className="search-draft" role="status">
+          当前结果来自「{search.submitted}」
+        </p>
+      )}
       <div className="search-bar-row">
         <form className="search-form" role="search" onSubmit={search.submit}>
-          <button type="submit" aria-label="搜索">
-            <SearchIcon />
-          </button>
+          <button type="submit">搜索</button>
           <input ref={search.inputRef} id={related ? "related-keyword" : "reader-search-input"} aria-label={related ? "相关文章关键词" : "搜索全局文章"} name="q" type="search" enterKeyHint="search" autoComplete="off" placeholder={related ? "搜索相关文章" : "搜索文章"} {...search.input} />
           {search.input.value && (
             <button
@@ -224,7 +227,7 @@ type SearchResultProps = {
 };
 
 export function SearchResults({ search: { input, query, resultsRef, submitted }, category, listPage, select, currentCode }: SearchResultProps) {
-  const items = new Map<string, ReaderItem>();
+  const items = new Map<string, ReaderSearchResult["items"][number]>();
   for (const page of query.data?.pages ?? []) {
     for (const item of page.items) {
       if (item.code === currentCode) continue;
@@ -234,15 +237,7 @@ export function SearchResults({ search: { input, query, resultsRef, submitted },
 
   return (
     <div className="search-body" ref={resultsRef} role="region" aria-label="搜索结果" tabIndex={-1} aria-busy={query.isFetching}>
-      {!submitted &&
-        (currentCode ? (
-          <p className="search-state">按回车或点按放大镜搜索</p>
-        ) : (
-          <p className="search-state search-start">
-            <SearchIcon />
-            {input.value.trim() ? "按回车或点按放大镜搜索" : "可搜标题、作者或正文"}
-          </p>
-        ))}
+      {!submitted && <p className="search-state">{currentCode || input.value.trim() ? "按回车或点「搜索」" : "可搜标题、作者或正文"}</p>}
       {submitted && query.isLoading && (
         <p className="search-state" role="status">
           正在搜索…
@@ -276,6 +271,7 @@ export function SearchResults({ search: { input, query, resultsRef, submitted },
                   }}
                 >
                   <span className="item-title">{item.title}</span>
+                  {item.snippet && <span className="search-snippet">{item.snippet}</span>}
                   <ArticleByline item={item} />
                 </Link>
               </li>

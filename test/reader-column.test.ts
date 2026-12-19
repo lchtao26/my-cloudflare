@@ -255,7 +255,7 @@ test("Reader editions keep their own home and login paths without a switch in se
   const login = page.getByRole("link", { name: "登录" });
   assert.equal(await login.getAttribute("href"), "/e-reader/auth?next=%2Fe-reader");
   assert.equal(await page.locator("html.kindle-scribe").count(), 1);
-  await page.getByRole("link", { name: "阅读", exact: true }).click();
+  await page.getByRole("link", { name: "书刊", exact: true }).click();
   await page.waitForURL("https://reader.test/e-reader?tab=reading");
   await page.reload();
   assert.equal(await login.getAttribute("href"), "/e-reader/auth?next=%2Fe-reader%3Ftab%3Dreading");
@@ -957,6 +957,7 @@ test("global search restores paginated results, focus and scroll on browser and 
     requests.push([query, cursor]);
     const items = Array.from({ length: 18 }, (_, index) => ({ ...article.item, code: `${cursor ? "second" : "first"}${index}`, title: `${query} ${index + (cursor ? 19 : 1)}` }));
     if (cursor) items.splice(6, 0, article.item);
+    else Object.assign(items[0]!, { title: "文章标题", snippet: "正文中的 " + query });
     const hasMore = query === keyword && !cursor;
     return route.fulfill({ json: { query, items, hasMore, nextCursor: hasMore ? "next" : null } });
   });
@@ -989,6 +990,7 @@ test("global search restores paginated results, focus and scroll on browser and 
   assert.deepEqual(requests, []);
   await input.press("Enter");
   await results.getByRole("link").first().waitFor();
+  await results.getByText("正文中的 " + keyword, { exact: true }).waitFor();
   const first = await results.getByRole("link").first().boundingBox();
   assert.ok(first && first.y < 20, "Results should start without a summary header");
   assert.equal(await results.locator(".search-summary").count(), 0);
@@ -1000,6 +1002,8 @@ test("global search restores paginated results, focus and scroll on browser and 
   ]);
   const draft = `${keyword} draft`;
   await input.fill(draft);
+  const showing = dialog.getByText(`当前结果来自「${keyword}」`);
+  assert.ok(await showing.isVisible());
   await result.evaluate(node => node.scrollIntoView({ block: "center" }));
   const scrollTop = await results.evaluate(node => node.scrollTop);
   assert.ok(scrollTop > 100);
@@ -1019,6 +1023,7 @@ test("global search restores paginated results, focus and scroll on browser and 
     await page.waitForURL(readerUrl);
     await result.waitFor();
     assert.equal(await input.inputValue(), draft);
+    assert.ok(await showing.isVisible());
     assert.equal(await results.evaluate(node => node.scrollTop), scrollTop);
     assert.ok(await result.evaluate(node => node === document.activeElement));
   }
@@ -1027,6 +1032,7 @@ test("global search restores paginated results, focus and scroll on browser and 
   await input.fill(replacement);
   await dialog.getByRole("button", { name: "搜索", exact: true }).click();
   await results.getByRole("link", { name: `${replacement} 18`, exact: true }).waitFor();
+  assert.equal(await showing.count(), 0);
   assert.equal(await results.evaluate(node => node.scrollTop), 0);
   assert.ok(await results.evaluate(node => node === document.activeElement));
   await dialog.getByRole("button", { name: "清除搜索词" }).click();
@@ -1074,7 +1080,7 @@ test("related search uses the article keyword and clears results when the keywor
   assert.equal(await dialog.getByText(item.title, { exact: true }).count(), 0);
   await dialog.getByRole("button", { name: "清除搜索词" }).click();
   assert.ok(await input.evaluate(node => node === document.activeElement));
-  await dialog.getByText("按回车或点按放大镜搜索").waitFor();
+  await dialog.getByText("按回车或点「搜索」").waitFor();
   assert.equal(await dialog.getByRole("link").count(), 0);
   await input.fill("其他关键词");
   await dialog.getByRole("button", { name: "搜索", exact: true }).click();
@@ -1108,7 +1114,7 @@ test("narrow reader navigation stays usable and reports local progress on return
   await checkControls(".read-bar a, .search-trigger, .categories a", 6);
   const categories = page.getByRole("navigation", { name: "阅读分类" });
   assert.equal(await page.getByRole("link", { name: "划线", exact: true }).count(), 0);
-  for (const name of ["全部", "阅读", "收藏"]) {
+  for (const name of ["全部", "书刊", "收藏"]) {
     const tab = categories.getByRole("link", { name, exact: true });
     assert.ok(await tab.locator("svg").isVisible(), name);
     assert.equal(await tab.innerText(), name);

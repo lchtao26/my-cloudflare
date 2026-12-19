@@ -1,6 +1,6 @@
 export const READ_CATEGORIES = [
   { id: "all", label: "全部" },
-  { id: "reading", label: "阅读" },
+  { id: "reading", label: "书刊" },
   { id: "favorites", label: "收藏" },
 ] as const;
 export type ReadCategory = (typeof READ_CATEGORIES)[number]["id"] | "highlights";
@@ -57,7 +57,7 @@ export type ReaderList = { kind: "articles"; items: ReaderItem[]; hasMore: boole
 
 export type ReaderSearchResult = {
   query: string;
-  items: ReaderItem[];
+  items: (ReaderItem & { snippet?: string })[];
   hasMore: boolean;
   nextCursor: string | null;
 };

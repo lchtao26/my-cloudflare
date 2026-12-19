@@ -28,13 +28,40 @@ export function normalizeSearchQuery(raw: string | null): string {
   return (raw ?? "").trim().slice(0, SEARCH_MAX_LENGTH);
 }
 
-export function excerptSearchFilter(query: string): object | null {
+function searchTerms(query: string) {
   const terms: string[] = [];
   for (const part of normalizeSearchQuery(query).split(/\s+/)) {
     if (!part || terms.includes(part)) continue;
     terms.push(part);
     if (terms.length >= SEARCH_MAX_TERMS) break;
   }
+  return terms;
+}
+
+// Keep the search response small. Add context only for a match the byline and title do not explain.
+export function searchSnippet(excerpt: Excerpt, query: string) {
+  const visible = [excerpt.title, excerpt.author, excerpt.sourceTitle].join(" ").toLowerCase();
+  const missing = searchTerms(query)
+    .map(term => term.toLowerCase())
+    .filter(term => !visible.includes(term));
+  if (!missing.length) return;
+  for (const text of [excerpt.originalTitle, excerpt.chapter, excerpt.publisher, excerpt.body, excerpt.originalBody, excerpt.terms]) {
+    if (!text) continue;
+    const lower = text.toLowerCase();
+    for (const term of missing) {
+      const at = lower.indexOf(term);
+      if (at < 0) continue;
+      let start = Math.max(0, at - 12);
+      let end = Math.min(text.length, at + Math.min(term.length, 36) + 16);
+      if (start && /[\uDC00-\uDFFF]/.test(text[start]!)) start--;
+      if (end < text.length && /[\uDC00-\uDFFF]/.test(text[end]!)) end++;
+      return (start ? "…" : "") + text.slice(start, end).replace(/\s+/g, " ").trim() + (end < text.length ? "…" : "");
+    }
+  }
+}
+
+export function excerptSearchFilter(query: string): object | null {
+  const terms = searchTerms(query);
   if (!terms.length) return null;
   const readable = {
     or: [
