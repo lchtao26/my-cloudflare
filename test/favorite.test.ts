@@ -13,11 +13,11 @@ const pageId = "408e75a1-639c-8152-ab6f-f35a59ab2d27";
 const csrfName = "__Host-read-csrf";
 const sessionName = "__Host-read-session";
 
+const notion = { NOTION_TOKEN: "test-token", NOTION_EXCERPTS_DATA_SOURCE_ID: "source" };
+
 function configuration() {
   let attempts = 0;
   return {
-    NOTION_TOKEN: "test-token",
-    NOTION_EXCERPTS_DATA_SOURCE_ID: "source",
     FAVORITE_PIN: "012345",
     FAVORITE_SESSION_SECRET: "1234567890abcdef1234567890abcdef1234567890abcdef",
     FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => ++attempts <= 5 }) },
@@ -85,8 +85,8 @@ test("highlight and add-later URLs never serve or submit a favorite form, even w
 });
 
 test("adding to later reading looks up the article and writes only to Instapaper", async t => {
-  const env = { ...configuration(), INSTAPAPER_CONSUMER_ID: "test", INSTAPAPER_CONSUMER_SECRET: "test", INSTAPAPER_OAUTH_TOKEN: "test", INSTAPAPER_OAUTH_TOKEN_SECRET: "test" };
-  const page = await open(env);
+  const env = { ...configuration(), ...notion, INSTAPAPER_CONSUMER_ID: "test", INSTAPAPER_CONSUMER_SECRET: "test", INSTAPAPER_OAUTH_TOKEN: "test", INSTAPAPER_OAUTH_TOKEN_SECRET: "test" };
+  const page = await open(configuration());
   const oldFetch = globalThis.fetch;
   const calls: string[] = [];
   globalThis.fetch = async (input, init) => {
@@ -113,7 +113,7 @@ test("adding to later reading looks up the article and writes only to Instapaper
 });
 
 test("favorites require a valid PIN and CSRF token, then reuse a secure session", async t => {
-  const env = configuration();
+  const env = { ...configuration(), ...notion };
   const oldFetch = globalThis.fetch;
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -124,7 +124,12 @@ test("favorites require a valid PIN and CSRF token, then reuse a secure session"
           {
             id: pageId,
             url: `https://www.notion.so/${pageId}`,
-            properties: { ID: { type: "unique_id", unique_id: { number: 42 } }, 正文翻译: { type: "rich_text", rich_text: [{ plain_text: "正文" }] } },
+            properties: {
+              ID: { type: "unique_id", unique_id: { number: 42 } },
+              标题: { type: "title", title: [{ plain_text: "雾中<山林>" }] },
+              出处: { type: "rich_text", rich_text: [{ plain_text: "A & B" }] },
+              正文翻译: { type: "rich_text", rich_text: [{ plain_text: "隐藏的文章正文" }] },
+            },
           },
         ],
       });
@@ -138,6 +143,7 @@ test("favorites require a valid PIN and CSRF token, then reuse a secure session"
 
   const page = await open(env);
   assert.equal(page.response.headers.get("Cache-Control"), "no-store");
+  assert.equal(page.response.headers.get("Referrer-Policy"), "same-origin");
   assert.match(page.csrf, new RegExp(`^${csrfName}=`));
   assert.match(page.html, /type="password" inputmode="numeric" autocomplete="current-password"/);
   assert.match(page.html, /input#pin\{box-sizing:border-box;display:block;[^}]*width:100%/);
@@ -145,7 +151,16 @@ test("favorites require a valid PIN and CSRF token, then reuse a secure session"
   assert.match(page.html, /<button type="submit"[^>]*>确认收藏<\/button>/);
   const slots = page.html.match(/<div class="pin-slots" aria-hidden="true">([\s\S]*?)<\/div>/)?.[1];
   assert.equal((slots?.match(/<span/g) || []).length, 6);
-  assert.doesNotMatch(page.html, /返回文章/);
+  assert.match(page.html, /雾中 &lt;山林&gt;/);
+  assert.match(page.html, /A &amp; B/);
+  assert.doesNotMatch(page.html, /隐藏的文章正文/);
+  const back = `href="/r/${code}?tab=reading&amp;page=2">返回文章</a>`;
+  assert.ok(page.html.includes(back));
+  const lookup = "https://api.notion.com/v1/data_sources/source/query";
+  assert.deepEqual(
+    calls.map(call => call.url),
+    [lookup],
+  );
   assert.match(page.response.headers.get("Content-Security-Policy") || "", new RegExp(`script-src 'nonce-${page.nonce}'`));
   assert.match(page.html, /tab=reading&amp;page=2/);
   assert.equal((await worker.fetch(submit(page.csrf, page.token, "012345", "", "https://evil.example"), env)).status, 403);
@@ -159,16 +174,17 @@ test("favorites require a valid PIN and CSRF token, then reuse a secure session"
   assert.notEqual(wrongNonce, page.token);
   assert.match(wrong.headers.get("Content-Security-Policy") || "", new RegExp(`script-src 'nonce-${wrongNonce}'`));
   assert.match(wrongHtml, /密码不正确/);
-  assert.equal(calls.length, 0);
+  assert.ok(wrongHtml.includes(back));
+  assert.equal(calls.length, 1);
 
   const success = await worker.fetch(submit(page.csrf, page.token, "012345"), env);
   assert.equal(success.status, 200);
   const successHtml = await success.text();
   assert.match(successHtml, /已收藏/);
   assert.ok(successHtml.includes(`href="/r/${code}?tab=reading&amp;page=2"`));
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1]?.init?.method, "PATCH");
-  assert.deepEqual(JSON.parse(String(calls[1]?.init?.body)), { properties: { 已收藏: { checkbox: true } } });
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2]?.init?.method, "PATCH");
+  assert.deepEqual(JSON.parse(String(calls[2]?.init?.body)), { properties: { 已收藏: { checkbox: true } } });
   const sessionHeader = success.headers.get("set-cookie")!;
   assert.match(sessionHeader, /Secure; HttpOnly; SameSite=Strict/);
   const session = sessionHeader.split(";")[0]!;
@@ -182,13 +198,32 @@ test("favorites require a valid PIN and CSRF token, then reuse a secure session"
   assert.ok(removeHtml.includes(`action="/read/favorite/${code}?tab=reading&amp;page=2&amp;favorite=0"`));
   assert.match(removeHtml, /<button type="submit"[^>]*>确认取消收藏<\/button>/);
   assert.doesNotMatch(removeHtml, /<script|正在取消收藏/);
-  assert.equal(calls.length, 2);
+  assert.match(removeHtml, /雾中 &lt;山林&gt;/);
+  assert.match(removeHtml, /A &amp; B/);
+  assert.ok(removeHtml.includes(back));
+  assert.deepEqual(
+    calls.slice(3).map(call => call.url),
+    [lookup, lookup],
+  );
   assert.equal((await worker.fetch(submit(again.csrf, again.token, undefined, session), env)).status, 200);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 7);
   const rotated = await open({ ...env, FAVORITE_PIN: "654321" }, session);
   assert.match(rotated.html, /请输入 6 位密码/);
   const forged = await open(env, `${sessionName}=9999999999.${"0".repeat(64)}`);
   assert.match(forged.html, /请输入 6 位密码/);
+});
+
+test("direct favorites keep a manual confirmation and return link when the title cannot be loaded", async t => {
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(null, { status: 503 });
+  t.after(() => {
+    globalThis.fetch = oldFetch;
+  });
+  const { response, html } = await open({ ...configuration(), ...notion });
+  assert.equal(response.status, 200);
+  assert.ok(html.includes(`文章 ${code}`));
+  assert.match(html, />确认收藏<\/button>/);
+  assert.ok(html.includes(`href="/r/${code}?tab=reading&amp;page=2">返回文章</a>`));
 });
 
 test("six digits auto-submit login once, but filling a favorite PIN still requires confirmation", async () => {
@@ -254,7 +289,7 @@ test("login attempts are limited after repeated failures", async () => {
 });
 
 test("favorite API verifies PINs, reuses sessions and requires a PIN without a session", async t => {
-  const env = configuration();
+  const env = { ...configuration(), ...notion };
   const originalFetch = globalThis.fetch;
   let notionCalls = 0;
   const savedValues: boolean[] = [];

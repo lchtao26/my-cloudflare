@@ -1,9 +1,8 @@
 import { signedArticleRequest } from "./article-request.ts";
 import { runReaderAi } from "./ai.ts";
 import { notionSource, type WorkerBindings } from "./bindings.ts";
-import { NOTION_PAGE_ID } from "./content.ts";
+import { NOTION_PAGE_ID, readerItem } from "./content.ts";
 import { deleteHighlight, highlightId, relocateHighlight, saveHighlights } from "./highlights.ts";
-import { einkDocument } from "./html.ts";
 import { addInstapaper } from "./instapaper.ts";
 import { fetchExcerptByShortId, fetchNotionJson, notionHeaders } from "./notion.ts";
 import { OPEN_API_FAVORITES_TAG, purgeOpenApiCache, type OpenApiCacheContext } from "./open-api.ts";
@@ -15,12 +14,12 @@ import { deleteWord, saveWord } from "./wordbook.ts";
 export function articleAction(request: Request, env: WorkerBindings, operation: "favorite" | "add-later", code: string, ctx?: OpenApiCacheContext) {
   const shortId = shareCodeId(code);
   if (shortId === null) return new Response("Not found", { status: 404 });
+  const source = notionSource(env, "excerpts");
   return signedArticleRequest(
     request,
     env,
     code,
     async ({ favorite: desired }) => {
-      const source = notionSource(env, "excerpts");
       if (!source) throw new Error("Notion is not configured");
       const excerpt = await fetchExcerptByShortId(source, shortId);
       if (!excerpt) return false;
@@ -38,7 +37,14 @@ export function articleAction(request: Request, env: WorkerBindings, operation: 
       purgeOpenApiCache(ctx, [OPEN_API_FAVORITES_TAG]);
       return true;
     },
-    operation === "add-later" ? { errorMessage: "加入待读失败，请稍后再试。" } : { renderFavorite: einkDocument },
+    operation === "add-later"
+      ? { errorMessage: "加入待读失败，请稍后再试。" }
+      : {
+          async favoriteArticle() {
+            const excerpt = source && (await fetchExcerptByShortId(source, shortId));
+            return excerpt ? readerItem(excerpt) : null;
+          },
+        },
   );
 }
 

@@ -29,6 +29,25 @@ function environment() {
   };
 }
 
+test("unconfigured login returns to a safe reader destination without creating a session", async () => {
+  for (const [path, next, back] of [
+    ["/auth", "//evil.example/reader", "/reader"],
+    ["/e-reader/auth", "/auth", "/e-reader"],
+    ["/e-reader/auth", `/r/${code}?tab=weekly&page=2#quote`, `/e-reader/r/${code}?tab=weekly&amp;page=2#quote`],
+  ] as const) {
+    const response = await worker.fetch(new Request(`${origin}${path}?next=${encodeURIComponent(next)}`), {});
+    assert.equal(response.status, 503);
+    assert.match(response.headers.get("Content-Type") || "", /text\/html/);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    assert.equal(response.headers.get("Set-Cookie"), null);
+    const html = await response.text();
+    assert.match(html, /登录暂不可用/);
+    assert.ok(html.includes(`href="${back}">返回阅读</a>`));
+    assert.doesNotMatch(html, /<form|evil\.example/);
+    if (path.startsWith("/e-reader")) assert.match(html, /<html[^>]*class="kindle-scribe"/);
+  }
+});
+
 test("reading access requires the existing session and login rejects forged requests", async () => {
   const env = environment();
   for (const path of ["/reader?tab=weekly", "/settings", `/r/${code}`, "/api/read", "/api/read/search?q=test", `/api/r/${code}`, `/s/${code}`, `/api/s/${code}`]) {

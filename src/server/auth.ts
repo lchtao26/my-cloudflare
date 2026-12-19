@@ -1,4 +1,5 @@
 import { clearedSessionCookie, readerAccess, type AccessBindings } from "./access.ts";
+import { htmlText } from "./html.ts";
 import { PIN_FIELD, pinFormScript } from "./pin-form.ts";
 import { isPrivateReaderPath, legacyReaderTarget, loginHref, readerHref, readerPrefix, readerPath } from "../reader/paths.ts";
 import { EINK_STYLE } from "../reader/style.ts";
@@ -83,7 +84,8 @@ html:not([data-reader-pointer]) #auth-form input#pin:focus + .pin-slots .active:
   .auth-keys button:enabled:hover, .auth-keys a:hover { background: var(--rule); }
 }
 .auth-keys button:enabled:active, .auth-keys a:active { background: var(--ink); color: var(--paper); }
-.auth-keys button:focus, .auth-keys a:focus { outline: none; }
+.auth-keys button:focus, .auth-keys a:focus, .auth-page main > .btn:focus { position: relative; outline: none; }
+.auth-page main > .btn:focus:not(:active)::after,
 html:not([data-reader-pointer]) .auth-keys :focus::after {
   content: "";
   position: absolute;
@@ -222,38 +224,40 @@ export async function readLogin(request: Request, env: AccessBindings): Promise<
   const url = new URL(request.url);
   const next = destination(url);
   const access = await readerAccess(request, env);
-  if (!access) return new Response("授权服务暂不可用，请稍后再试。", { status: 503, headers: { "Cache-Control": "no-store" } });
-  if (request.method === "GET" && access.hasSession) return Response.redirect(new URL(next, url.origin), 303);
-  const result = request.method === "POST" ? await access.submit() : null;
+  if (request.method === "GET" && access?.hasSession) return Response.redirect(new URL(next, url.origin), 303);
+  const result = request.method === "POST" ? await access?.submit() : null;
   if (result?.kind === "granted") {
     return new Response(null, { status: 303, headers: { Location: next, "Cache-Control": "no-store", "Set-Cookie": await result.sessionCookie() } });
   }
-  const status = result?.status ?? 200;
-  const error = result?.error ?? "";
-  const { csrf, cookie } = access.csrfForm();
+  const prefix = readerPrefix(url.pathname);
+  const kindleClass = prefix ? ' class="kindle-scribe"' : "";
   const nonce = crypto.randomUUID().replaceAll("-", "");
-  const escape = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
   const responseHeaders = new Headers({
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
     "Referrer-Policy": "same-origin",
-    "Set-Cookie": cookie,
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
   });
+  const start = `<!doctype html><html lang="zh-CN"${kindleClass}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="${prefix ? "light" : "light dark"}"><meta name="application-name" content="Reader"><meta name="apple-mobile-web-app-title" content="Reader"><title>登录 · Reader</title><style>${EINK_STYLE}${AUTH_STYLE}</style></head><body class="auth-page"><main>`;
+  if (!access) {
+    return new Response(`${start}<h1>登录暂不可用</h1><p>你可以继续阅读，稍后再试。</p><a class="btn" href="${htmlText(next)}">返回阅读</a></main></body></html>`, { status: 503, headers: responseHeaders });
+  }
+  const status = result?.status ?? 200;
+  const error = result?.error ?? "";
+  const { csrf, cookie } = access.csrfForm();
+  responseHeaders.set("Set-Cookie", cookie);
   const pinField = error ? PIN_FIELD.replace('id="pin"', 'id="pin" aria-invalid="true" aria-describedby="auth-error"') : PIN_FIELD;
-  const prefix = readerPrefix(url.pathname);
-  const kindleClass = prefix ? ' class="kindle-scribe"' : "";
   return new Response(
     [
-      `<!doctype html><html lang="zh-CN"${kindleClass}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="${prefix ? "light" : "light dark"}"><meta name="application-name" content="Reader"><meta name="apple-mobile-web-app-title" content="Reader"><title>登录 · Reader</title><style>${EINK_STYLE}${AUTH_STYLE}</style></head>`,
-      '<body class="auth-page"><main><h1 class="visually-hidden">登录</h1>',
+      start,
+      '<h1 class="visually-hidden">登录</h1>',
       `<form id="auth-form" method="post" action="${loginHref(prefix, next)}">`,
       '<svg class="auth-lock" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><rect x="4.5" y="10" width="15" height="11" rx="3"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14.5v2"/></svg>',
-      `<input type="hidden" name="csrf" value="${escape(csrf)}">${pinField}`,
-      `<div class="auth-feedback">${error ? `<p id="auth-error" role="alert">${escape(error)}</p>` : ""}<div id="auth-progress" role="status"></div></div>`,
+      `<input type="hidden" name="csrf" value="${htmlText(csrf)}">${pinField}`,
+      `<div class="auth-feedback">${error ? `<p id="auth-error" role="alert">${htmlText(error)}</p>` : ""}<div id="auth-progress" role="status"></div></div>`,
       '<button class="btn" type="submit">进入阅读</button></form>',
-      loginKeys(escape(next)),
+      loginKeys(htmlText(next)),
       "</main>",
       `<script nonce="${nonce}">${pinFormScript("auth-form")}</script>`,
       `<script nonce="${nonce}">${KEYPAD_SCRIPT}</script></body></html>`,
