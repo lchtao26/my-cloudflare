@@ -1,8 +1,6 @@
 import { logger } from "@sentry/core";
-import { explanationMarkdown, type MarkdownNode } from "../reader/explanation-markdown.ts";
-import { checkAbort, InvalidExplanationStream, readStreamLines, type ReaderAiAction } from "../reader/explanation-stream.ts";
-import { parseStudyDetail, studyDetailBody, type StudyDetailTarget } from "../reader/study-detail.ts";
-import { completeStudy, studyBody } from "../reader/study.ts";
+import { explanationMarkdown } from "../reader/explanation-markdown.ts";
+import { checkAbort, InvalidExplanationStream, readStreamLines } from "../reader/explanation-stream.ts";
 import type { WorkerBindings } from "./bindings.ts";
 import { readerError } from "./responses.ts";
 
@@ -51,7 +49,7 @@ async function readJson(response: Response, signal: AbortSignal): Promise<Respon
   return new Response(stream).json();
 }
 
-function explainBody(title: string, context: string, quote: string) {
+export function readerAiRequest(title: string, context: string, quote: string) {
   return { model: "gpt-6-luna", store: false, reasoning: { effort: "low" }, max_output_tokens: 1500, input: `文章标题：${title}${context ? `\n上下文：\n${context}` : ""}\n\n解释一下：${quote}` };
 }
 
@@ -102,33 +100,20 @@ async function readAiText(response: Response, signal: AbortSignal, onDelta?: (de
   return explanation;
 }
 
-export function readerAiRequest(type: ReaderAiAction, title: string, context: string, quote: string, detail?: StudyDetailTarget) {
-  if (type === "study" && detail) return { type: "study-detail" as const, body: studyDetailBody(detail), label: "单词详解", resultLabel: "单词详解", timeout: 60_000 };
-  return type === "study" ? { type, quote, body: studyBody(title, context, quote), label: "学习", resultLabel: "学习内容", timeout: 150_000 } : { type, body: explainBody(title, context, quote), label: "解释", resultLabel: "解释", timeout: 60_000 };
-}
-
 type ReaderAiRequest = ReturnType<typeof readerAiRequest>;
-
-async function readAiResult(response: Response, request: ReaderAiRequest, signal: AbortSignal, onDelta?: (delta: string) => void): Promise<{ explanation: string; markdown?: MarkdownNode[] }> {
-  const explanation = await readAiText(response, signal, onDelta);
-  if (request.type === "explain") return { explanation, markdown: explanationMarkdown(explanation) };
-  const complete = request.type === "study-detail" ? parseStudyDetail(explanation) : completeStudy(request.quote, explanation);
-  if (!complete) throw new InvalidExplanationStream();
-  return { explanation };
-}
 
 async function callProvider(route: Route, request: ReaderAiRequest, signal: AbortSignal, onDelta?: (delta: string) => void) {
   const response = await fetch(route.endpoint, {
     method: "POST",
     headers: { Authorization: `Bearer ${route.apiKey}`, "Content-Type": "application/json", "User-Agent": "Reader/1.0", Accept: onDelta ? "text/event-stream" : "application/json" },
-    body: JSON.stringify(onDelta ? { ...request.body, stream: true } : request.body),
+    body: JSON.stringify(onDelta ? { ...request, stream: true } : request),
     signal,
     redirect: "manual",
   });
   checkAbort(signal);
   if (response.redirected || (response.status >= 300 && response.status < 400)) {
     void response.body?.cancel().catch(() => {});
-    throw new ProviderError(`${request.label}服务暂不可用，请稍后再试。`);
+    throw new ProviderError("解释服务暂不可用，请稍后再试。");
   }
   if (!response.ok) {
     const body = await readJson(response, signal).catch(error => {
@@ -138,20 +123,21 @@ async function callProvider(route: Route, request: ReaderAiRequest, signal: Abor
       if (error instanceof Error && error.name === "TimeoutError") throw error;
       return null;
     });
-    const failure = providerError(body?.error ?? body ?? undefined, response.status, request.label);
+    const failure = providerError(body?.error ?? body ?? undefined, response.status, "解释");
     const metadata = { status: response.status, reason: failure.message };
     logger.error("Explanation API request failed", metadata);
     console.error("Explanation API request failed", metadata);
     throw failure;
   }
-  return readAiResult(response, request, signal, onDelta);
+  const explanation = await readAiText(response, signal, onDelta);
+  return { explanation, markdown: explanationMarkdown(explanation) };
 }
 
 export async function proxyAi(routes: Route[], request: ReaderAiRequest, signal: AbortSignal, onDelta?: (delta: string) => void) {
-  const timeout = AbortSignal.timeout(request.timeout);
+  const timeout = AbortSignal.timeout(60_000);
   for (const [index, route] of routes.entries()) {
     checkAbort(signal);
-    if (timeout.aborted) throw readerError(`${request.label}超时，请重试。`, 504);
+    if (timeout.aborted) throw readerError("解释超时，请重试。", 504);
     const firstContent = new AbortController();
     const upstream = AbortSignal.any([signal, timeout, firstContent.signal]);
     const hasAlternate = index + 1 < routes.length;
@@ -173,16 +159,16 @@ export async function proxyAi(routes: Route[], request: ReaderAiRequest, signal:
       return result;
     } catch (error) {
       checkAbort(signal);
-      if (timeout.aborted) throw readerError(`${request.label}超时，请重试。`, 504);
+      if (timeout.aborted) throw readerError("解释超时，请重试。", 504);
       let failure: ProviderError;
       if (error instanceof ProviderError) failure = error;
-      else if (firstContent.signal.aborted || (error instanceof Error && error.name === "TimeoutError")) failure = new ProviderError(`${request.label}超时，请重试。`, true, 504);
-      else if (error instanceof InvalidExplanationStream || error instanceof SyntaxError) failure = new ProviderError(`未能生成完整${request.resultLabel}，请稍后再试。`);
+      else if (firstContent.signal.aborted || (error instanceof Error && error.name === "TimeoutError")) failure = new ProviderError("解释超时，请重试。", true, 504);
+      else if (error instanceof InvalidExplanationStream || error instanceof SyntaxError) failure = new ProviderError("未能生成完整解释，请稍后再试。");
       else failure = new ProviderError(`无法连接 ${route.name}，请稍后重试。`, error instanceof TypeError);
       if (sent || !hasAlternate || !failure.retryable) throw readerError(failure.message, failure.status);
     } finally {
       clearTimeout(timer);
     }
   }
-  throw readerError(`${request.label}暂不可用。`, 503);
+  throw readerError("解释暂不可用。", 503);
 }

@@ -3,8 +3,8 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefCallback } from "react";
 import { ExplanationDialog } from "./explanation-dialog.tsx";
 import { createExcerptSession, type ExcerptSession, type ExcerptAiAction } from "./excerpt-session.tsx";
-import { StudyDialog } from "./study-dialog.tsx";
-import { requestStudy } from "./study-request.ts";
+import { WordbookDialog } from "./wordbook-dialog.tsx";
+import { bookKey } from "./wordbook.ts";
 import { readerByline, type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
 import { HighlightTools, ParagraphChooser, SelectionTools, type ParagraphAction } from "./body-actions.tsx";
@@ -166,10 +166,12 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const mutation = useMutation({
     retry: false,
     mutationFn: ({ action, pin, session }: { action: ArticleAction; pin?: string; session: ExcerptSession | null }) => {
-      if (action.type === "study" && session && !pin) return requestStudy(queryClient, data, session);
       return submitReaderAction(item.code, action, { pin, signal: session?.controller.signal, onText: session?.onText });
     },
-    onSuccess: (result, { action }) => applyArticleResult(queryClient, item.code, action, result),
+    onSuccess: (result, { action }) => {
+      if (action.type === "save-word") return queryClient.invalidateQueries({ queryKey: bookKey });
+      return applyArticleResult(queryClient, item.code, action, result);
+    },
     onError: (error, { action }) => {
       reconcileArticleOnError(queryClient, item.code, action, error);
     },
@@ -178,8 +180,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   function run(action: ArticleAction, pin?: string) {
     if (mutation.isPending) return;
     setFailure(null);
-    const session = action.type === "explain" || action.type === "study" ? createExcerptSession(action) : null;
-    if (session && pin) setPinPrompt(null);
+    const session = action.type === "explain" ? createExcerptSession(action) : null;
+    if ((session || action.type === "save-word") && pin) setPinPrompt(null);
     setExcerptSession(session);
     mutation.mutate(
       { action, pin, session },
@@ -228,12 +230,13 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     run({ type: "delete", data: { id } });
   }
 
-  function highlightAction(type: "copy" | "explain" | "study" | "delete") {
+  function highlightAction(type: "copy" | "explain" | "save-word" | "delete") {
     if (!highlight || mutation.isPending) return;
     dismissSelection();
     const { id, field, range } = highlight;
     if (type === "copy") void copySelection(range.quote);
     else if (type === "delete") deleteHighlight(id);
+    else if (type === "save-word") run({ type, data: { field, ranges: JSON.stringify([range]) } });
     else run({ type, quote: range.quote, data: { field, ranges: JSON.stringify([range]), context: "paragraph" } });
   }
 
@@ -260,11 +263,16 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       setFailure({ message: submit.kind === "paragraph" ? "段落最多 1500 字。" : "最多选择 1500 字。" });
       return;
     }
-    if (type === "explain" || type === "study") {
+    if (type === "save-word") {
+      if (selected.kind === "native") dismissSelection();
+      run({ type, data: { field, ranges: JSON.stringify(ranges) } });
+      return;
+    }
+    if (type === "explain") {
       run({
         type,
         quote: text,
-        data: { field, ranges: JSON.stringify(ranges), context: submit.kind === "paragraph" ? "around" : "paragraph", ...(type === "explain" && submit.kind === "ranges" && { save: "1" }) },
+        data: { field, ranges: JSON.stringify(ranges), context: submit.kind === "paragraph" ? "around" : "paragraph", ...(submit.kind === "ranges" && { save: "1" }) },
       });
       return;
     }
@@ -362,7 +370,6 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const bodyProps = { selectMode, highlights, arrival, holdParagraph: canSelect ? holdParagraph : undefined } as const;
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const unavailable = mutation.error instanceof ReaderError && mutation.error.status === 503;
-  const ModelDialog = excerptSession?.action.type === "study" ? StudyDialog : ExplanationDialog;
   const byline = readerByline(item);
   const originalTitle = data.originalTitle || item.title;
   const origTitleLang = data.originalTitle ? data.originalLang : item.titleLang;
@@ -577,9 +584,9 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           </div>
         </ReaderDialog>
       )}
+      {mutation.variables?.action.type === "save-word" && !mutation.isError && <WordbookDialog dismiss={mutation.reset} saving={mutation.isPending} saved={mutation.data} />}
       {excerptSession && (
-        <ModelDialog
-          article={data}
+        <ExplanationDialog
           session={excerptSession}
           lang={excerptSession.action.data.field === "original" ? data.originalLang : data.lang}
           pending={mutation.isPending}
@@ -588,7 +595,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           unavailable={unavailable}
           retry={() => {
             const { action } = excerptSession;
-            run(action.type === "explain" && !unavailable ? { ...action, data: { ...action.data, save: "0" } } : action);
+            run(unavailable ? action : { ...action, data: { ...action.data, save: "0" } });
           }}
           dismiss={() => setExcerptSession(null)}
         />

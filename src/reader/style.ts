@@ -1,7 +1,6 @@
 import { PIN_DARK_STYLE, PIN_STYLE } from "./pin-style.ts";
 import { SETTINGS_STYLE } from "./settings-style.ts";
 import { wordbookStyle } from "./wordbook-style.ts";
-import { studyStyle } from "./study-style.ts";
 import { ZEN_STYLE } from "./zen-style.ts";
 
 // Keep the reading column and type independent of the navigation and dialog controls.
@@ -767,7 +766,6 @@ html:not(.kindle-scribe) #share-dialog .article-sheet-scroll {
   ".excerpt-body[data-hold] mark.hl{padding-top:0.25em;cursor:pointer}",
 
   ZEN_STYLE,
-  studyStyle,
   wordbookStyle,
   SETTINGS_STYLE,
 

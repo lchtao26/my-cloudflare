@@ -6,10 +6,13 @@ import worker from "../src/index.ts";
 import type { NotionPage } from "../src/server/content.ts";
 import { shareCode } from "../src/server/share-code.ts";
 import type { PublicCursorPage } from "../src/reader/data.ts";
-import { decodeOpenApiCursor, DEFAULT_PUBLIC_ORIGIN, encodeOpenApiCursor, etagMatches, OPEN_API_FAVORITES_PATH, OPEN_API_FAVORITES_TAG, OPEN_API_HIGHLIGHTS_PATH, OPEN_API_HIGHLIGHTS_TAG, type OpenApiCacheContext, type PublicFavoriteItem, type PublicHighlightItem } from "../src/server/open-api.ts";
+import { decodeOpenApiCursor, DEFAULT_PUBLIC_ORIGIN, encodeOpenApiCursor, etagMatches, OPEN_API_FAVORITES_TAG, OPEN_API_HIGHLIGHTS_TAG, type OpenApiCacheContext, type PublicFavoriteItem, type PublicHighlightItem } from "../src/server/open-api.ts";
 
 const origin = "https://example.workers.dev";
 const secret = "0123456789abcdef0123456789abcdef";
+
+const OPEN_API_FAVORITES_PATH = "/api/public/favorites";
+const OPEN_API_HIGHLIGHTS_PATH = "/api/public/highlights";
 
 function excerptPage(idNum: number, overrides: Partial<NotionPage> = {}): NotionPage {
   const pageId = `408e75a1-639c-8152-ab6f-${String(idNum).padStart(12, "0")}`;
@@ -44,6 +47,18 @@ function highlightsDatabase() {
   sql.exec(readFileSync("migrations/0002_highlight_terms.sql", "utf8"));
   sql.exec(readFileSync("migrations/0003_highlight_length.sql", "utf8"));
   const db = {
+    async batch(statements: { all: () => Promise<unknown> }[]) {
+      const results = [];
+      sql.exec("BEGIN");
+      try {
+        for (const statement of statements) results.push(await statement.all());
+        sql.exec("COMMIT");
+        return results;
+      } catch (error) {
+        sql.exec("ROLLBACK");
+        throw error;
+      }
+    },
     prepare(query: string) {
       return {
         bind(...args: SQLInputValue[]) {
@@ -732,14 +747,15 @@ test("open APIs return uncached 502 when upstream fails and omit body on HEAD", 
   assert.equal(await headFail.text(), "");
 });
 
-test("public wordbook publishes only an explicitly saved sentence and supports anonymous paging, search and removal", async t => {
+test("public wordbook appends bounded contexts, preserves case and supports anonymous paging, search and removal", async t => {
   const { db, sql } = highlightsDatabase();
   t.after(() => sql.close());
   sql.exec(readFileSync("migrations/0005_wordbook.sql", "utf8"));
+  sql.exec(readFileSync("migrations/0006_wordbook_contexts.sql", "utf8"));
   const code = shareCode(42);
-  const quote = "First sentence. Rain fell.";
+  const quote = "First sentence. Rain fell. It stopped. The rain returned.";
   const page = excerptPage(42);
-  page.properties!["正文"] = { type: "rich_text", rich_text: [{ plain_text: quote + " Hidden text." }] };
+  page.properties!["正文"] = { type: "rich_text", rich_text: [{ plain_text: quote + "\n\nHidden text." }] };
   const fetch = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     assert.match(String(input), /data_sources\/source\/query/);
     return Response.json({ results: [page] });
@@ -750,18 +766,33 @@ test("public wordbook publishes only an explicitly saved sentence and supports a
   const get = await worker.fetch(new Request(path, { headers: { Accept: "application/json" } }), env);
   const { csrf } = await get.json<{ csrf: string }>();
   const cookie = get.headers.get("set-cookie")!.split(";")[0]!;
-  const save = { csrf, action: "save-word", field: "original", ranges: JSON.stringify([{ start: 0, end: quote.replace(/\s/g, "").length, quote }]), sentence: "1", word: "Rain", head: "rain", lang: "en", pos: "名词", reading: "/reɪn/", gloss: "雨水", meaning: "下雨了。" };
+  const ranges = (...words: string[]) =>
+    JSON.stringify(
+      words.map(word => {
+        const start = quote.replace(/\s/g, "").indexOf(word);
+        return { start, end: start + word.length, quote: word };
+      }),
+    );
+  const save = { csrf, action: "save-word", field: "original", ranges: ranges("Rain") };
   const post = (changes: Record<string, string> = {}, session = "", site = origin) => worker.fetch(new Request(path, { method: "POST", headers: { Origin: site, Cookie: cookie + "; " + session, Accept: "application/json" }, body: new URLSearchParams({ ...save, ...changes }) }), env, spy.ctx);
   assert.equal((await post()).status, 401);
   assert.equal((await post({ pin: "012345", csrf: "bad" })).status, 403);
   assert.equal((await post({ pin: "012345" }, "", "https://other.test")).status, 403);
-  const ok = await post({ pin: "012345" });
+  const ok = await post({ pin: "012345", before: "forged", title: "forged", shareUrl: "https://forged.example/", gloss: "forged" });
   assert.equal(ok.status, 200);
   const session = ok.headers.get("set-cookie")!.split(";")[0]!;
-  assert.equal((await post({ head: "RAIN", gloss: "重复" }, session)).status, 200);
-  assert.equal((await post({ word: "First" }, session)).status, 400);
+  const saved = await ok.json<{ wordIds: string[] }>();
+  assert.equal((await (await post({}, session)).json<{ added: number }>()).added, 0);
+  assert.equal((await post({ action: "study", direct: "1", provider: "openai" }, session)).status, 400);
+  assert.equal((await post({ word: "First" }, session)).status, 409);
+  assert.equal((await post({ field: "title" }, session)).status, 400);
+  assert.equal((await post({ ranges: "[]" }, session)).status, 400);
+  const invalid = JSON.stringify([
+    { start: 0, end: 5, quote: "First" },
+    { start: 13, end: 14, quote: "." },
+  ]);
+  assert.equal((await post({ ranges: invalid }, session)).status, 400);
   assert.equal((await post({ ranges: save.ranges.replace("Rain", "Snow") }, session)).status, 409);
-  assert.equal((await post({ head: "" }, session)).status, 400);
   await spy.flush();
   assert.deepEqual(spy.purgedTags, [["open-api:wordbook"]]);
   assert.equal(sql.prepare("SELECT id FROM highlights").get(), undefined);
@@ -774,16 +805,53 @@ test("public wordbook publishes only an explicitly saved sentence and supports a
   const result = await list.json<PublicCursorPage<import("../src/reader/wordbook.ts").SavedWord>>();
   assert.equal(result.items.length, 1);
   const item = result.items[0];
-  assert.deepEqual(item, { id: item.id, createdAt: item.createdAt, code, field: "original", lang: "en", head: "rain", word: "Rain", reading: "/reɪn/", headReading: "", pos: "名词", gloss: "雨水", text: "Rain fell.", meaning: "下雨了。", shareUrl: "https://public.example/s/" + code });
+  assert.deepEqual(saved, { ok: true, favorite: true, saved: true, added: 1, wordIds: [item.id] });
+  assert.equal(item.head, "Rain");
+  assert.equal(item.lang, "en");
+  assert.equal(item.text, "Rain fell.");
+  assert.equal(item.gloss, "");
+  assert.equal(item.shareUrl, "https://public.example/s/" + code);
+  assert.equal(item.contexts.length, 1);
+  const context = item.contexts[0];
+  assert.deepEqual(context, {
+    id: item.id,
+    word: "Rain",
+    text: item.text,
+    offset: 0,
+    position: 14,
+    field: "original",
+    title: "Original Title 42",
+    source: "The Example Journal 42",
+    author: "Alice 42",
+    chapter: "Ch.42",
+    before: "First sentence.",
+    after: "It stopped.",
+    code,
+    shareUrl: item.shareUrl,
+    createdAt: item.createdAt,
+  });
+  assert.doesNotMatch(JSON.stringify(result), /Hidden text|returned|notion\.so|source\.example|Private glossary|译文正文|forged/);
   assert.equal((await read("", { headers: { "If-None-Match": list.headers.get("ETag")! } })).status, 304);
   assert.equal((await read("", { method: "HEAD" })).body, null);
   assert.equal((await read("", { method: "OPTIONS" })).status, 204);
   assert.equal((await read("", { method: "POST" })).status, 405);
   assert.equal((await read("?limit=20")).status, 308);
   assert.equal((await read("?q=rain")).status, 400);
-  assert.equal((await post({ word: "fell", head: "fall", reading: "/fel/", pos: "动词", gloss: "落下" }, session)).status, 200);
+  const both = { ranges: ranges("Rain", "rain") };
+  assert.deepEqual(await (await post(both, session)).json(), { ...saved, added: 1 });
+  assert.deepEqual(await (await post(both, session)).json(), { ...saved, added: 0 });
+  const updated = await (await read()).json<typeof result>();
+  assert.equal(updated.items.length, 1);
+  assert.equal(updated.items[0].id, item.id);
+  assert.equal(updated.items[0].contexts.length, 2);
+  const second = updated.items[0].contexts.find(c => c.word === "rain")!;
+  assert.equal(second.offset, 4);
+  assert.equal(second.text, "The rain returned.");
+  assert.equal(second.after, "");
+  // Older clients may still send the retired device preference.
+  assert.equal((await post({ ranges: ranges("fell"), neighbors: "0" }, session)).status, 200);
   const calls = fetch.mock.callCount();
-  sql.exec("UPDATE wordbook SET created_at='2026-12-01T00:00:00.000Z'");
+  sql.exec("UPDATE wordbook SET updated_at='2026-12-01T00:00:00.000Z'");
   const first = await (await read("?limit=1")).json<typeof result>();
   assert.ok(first.hasMore && first.nextCursor);
   const next = await (await read("?cursor=" + first.nextCursor + "&limit=1")).json<typeof result>();
@@ -792,23 +860,61 @@ test("public wordbook publishes only an explicitly saved sentence and supports a
   const cursor = await encodeOpenApiCursor(secret, "highlights", { t: item.createdAt, i: item.id });
   assert.equal((await read("?cursor=" + cursor)).status, 400);
   const lookup = (data: Record<string, string>) => worker.fetch(new Request(origin + "/api/wordbook", { method: "POST", headers: { Origin: origin }, body: new URLSearchParams(data) }), env);
-  const search = await lookup({ q: "FaLL" });
+  assert.equal((await lookup({ q: "x".repeat(201) })).status, 400);
+  assert.equal((await lookup({ cursor })).status, 400);
+  const search = await lookup({ q: "FeLL" });
   assert.equal(search.headers.get("Cache-Control"), "no-store");
+  const matched = (await search.json<typeof result>()).items;
+  assert.equal(matched.length, 2);
+  const fell = matched.find(w => w.word === "fell")!;
+  assert.equal(fell.contexts[0].before, "First sentence.");
+  assert.equal(fell.contexts[0].after, "It stopped.");
+  const extra = await (await lookup({ q: "RETURNED" })).json<typeof result>();
   assert.deepEqual(
-    (await search.json<typeof result>()).items.map(w => w.head),
-    ["fall"],
+    extra.items.map(w => w.id),
+    [item.id],
   );
-  const key = JSON.stringify(["en", "rain"]);
-  assert.deepEqual(await (await lookup({ key })).json(), [key]);
+  for (const q of ["It stopped", "Example Journal", "Alice 42", "Ch.42"]) {
+    assert.equal((await (await lookup({ q })).json<typeof result>()).items.length, 2);
+  }
   const remove = { action: "delete-word", id: item.id };
   assert.equal((await post(remove)).status, 401);
-  assert.equal((await post(remove, session)).status, 200);
+  assert.equal((await post({ ...remove, id: "invalid" }, session)).status, 400);
+  assert.equal((await (await post(remove, session)).json<{ deleted: boolean }>()).deleted, true);
+  assert.equal((await (await post(remove, session)).json<{ deleted: boolean }>()).deleted, false);
   assert.deepEqual(
     (await (await read()).json<typeof result>()).items.map(w => w.head),
-    ["fall"],
+    ["fell"],
   );
-  assert.deepEqual(await (await lookup({ key })).json(), []);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM wordbook_contexts").get()!.n, 1);
   assert.equal(fetch.mock.callCount(), calls);
   await spy.flush();
-  assert.deepEqual(spy.purgedTags, Array(3).fill(["open-api:wordbook"]));
+  assert.deepEqual(spy.purgedTags, Array(4).fill(["open-api:wordbook"]));
+});
+
+test("vocabulary migration keeps the old translation, source and timestamp without deriving neighboring text", async t => {
+  const { db, sql } = highlightsDatabase();
+  t.after(() => sql.close());
+  sql.exec(readFileSync("migrations/0005_wordbook.sql", "utf8"));
+  const insert = sql.prepare("INSERT INTO wordbook VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+  insert.run("ambiguous", '["en","rain"]', 43, "original", "en", "rain", "rain", "", "", "", "雨", "rain and rain", "", "2026-11-01T00:00:00.000Z");
+  insert.run("legacy", '["en","turn down"]', 42, "original", "en", "turn down", "turned down", "ipa", "", "短语动词", "拒绝", "She turned down the offer.", "她拒绝了提议。", "2026-12-01T00:00:00.000Z");
+  sql.exec(readFileSync("migrations/0006_wordbook_contexts.sql", "utf8"));
+  const response = await worker.fetch(new Request(origin + "/api/public/wordbook"), { HIGHLIGHTS_DB: db, FAVORITE_SESSION_SECRET: secret, PUBLIC_ORIGIN: "https://public.example" });
+  const {
+    items: [word, ambiguous],
+  } = await response.json<PublicCursorPage<import("../src/reader/wordbook.ts").SavedWord>>();
+  assert.equal(ambiguous.contexts[0].offset, null);
+  assert.equal(ambiguous.contexts[0].position, null);
+  assert.equal(word.head, "turn down");
+  assert.equal(word.gloss, "拒绝");
+  assert.equal(word.createdAt, word.updatedAt);
+  assert.equal(word.meaning, "她拒绝了提议。");
+  assert.equal(word.contexts.length, 1);
+  const context = word.contexts[0];
+  assert.equal(context.text, word.text);
+  assert.equal(context.offset, 4);
+  assert.equal(context.position, null);
+  assert.equal(context.before + context.after, "");
+  assert.equal(context.shareUrl, word.shareUrl);
 });

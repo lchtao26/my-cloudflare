@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { editionPrefix } from "../reader/edition.ts";
 import { E_READER_PREFIX, loginHref } from "../reader/paths.ts";
 import { LoadingStatus } from "../reader/loading.tsx";
@@ -8,6 +8,8 @@ import { CategoryList } from "../reader/category-list.tsx";
 import { readPage } from "../reader/data.ts";
 import { ReaderIcon } from "../reader/icons.tsx";
 import { listQuery, readerSearch, readSessionQuery } from "../reader/queries.ts";
+import { copyText } from "../reader/clipboard.ts";
+import { publicCollections } from "../reader/public-collections.ts";
 import { WordbookDialog } from "../reader/wordbook-dialog.tsx";
 
 export const Route = createFileRoute("/settings")({
@@ -87,21 +89,22 @@ function AccountOptions({ openWordbook }: { openWordbook: () => void }) {
       ) : (
         <SessionSettings signedIn={session.data.authenticated} />
       )}
-      <Link to="/settings" search={{ view: "highlights" }} state={{ fromReaderSettings: true }} aria-label="划线" className="settings-row settings-highlights">
-        <span className="settings-label">
-          划线
-          <span className="settings-detail">{latest ? latest.quote : data?.kind === "highlights" && data.available ? "还没有划线" : "浏览文章摘录"}</span>
-        </span>
-        <ReaderIcon name="next" size={16} />
-      </Link>
-      <button type="button" className="settings-row settings-section" aria-label="单词本" aria-haspopup="dialog" onClick={openWordbook}>
-        <span className="settings-label">
-          单词本
-          <span className="settings-detail">浏览和搜索公开词条</span>
-        </span>
-        <ReaderIcon name="next" size={16} />
-      </button>
-      <a className="settings-row settings-section" href={kindle ? "/reader" : E_READER_PREFIX}>
+      <section className="settings-library" aria-label="阅读记录">
+        <button type="button" className="settings-tile" aria-label="生词本" aria-haspopup="dialog" onClick={openWordbook}>
+          <ReaderIcon name="reading" size={23} />
+          <span className="settings-label">生词本</span>
+          <span className="settings-detail">查看生词与原句</span>
+          <ReaderIcon name="next" size={15} />
+        </button>
+        <Link to="/settings" search={{ view: "highlights" }} state={{ fromReaderSettings: true }} aria-label="划线" className="settings-tile settings-highlights">
+          <ReaderIcon name="highlight" size={23} />
+          <span className="settings-label">划线</span>
+          <span className="settings-detail">{latest?.quote || "浏览文章摘录"}</span>
+          <ReaderIcon name="next" size={15} />
+        </Link>
+      </section>
+      <PublicInterfaces />
+      <a className="settings-edition" href={kindle ? "/reader" : E_READER_PREFIX}>
         <span className="settings-label">
           {kindle ? "切换到标准版" : "切换到 Kindle 版"}
           <span className="settings-detail">{kindle ? "使用系统选字，外观跟随系统" : "长按段落摘录，固定白底黑字"}</span>
@@ -109,6 +112,46 @@ function AccountOptions({ openWordbook }: { openWordbook: () => void }) {
         <ReaderIcon name="next" size={16} />
       </a>
     </>
+  );
+}
+
+function PublicInterfaces() {
+  const [status, setStatus] = useState<{ path: string; ok: boolean }>();
+  useEffect(() => {
+    if (!status) return;
+    const timer = window.setTimeout(() => setStatus(undefined), 2200);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+  return (
+    <section className="settings-api" aria-labelledby="public-api-heading">
+      <h2 id="public-api-heading">公开接口</h2>
+      <ul>
+        {publicCollections.map(({ label, path, scope }) => {
+          const feedback = status?.path === path ? status : undefined;
+          return (
+            <li key={path}>
+              <a href={path} target="_blank" rel="noopener noreferrer" aria-label={label + "公开 JSON" + (scope === "wordbook" ? "，含上下文" : "")} title={scope === "wordbook" ? "打开生词与上下文" : "打开" + label}>
+                {label}
+                <code>{path}</code>
+              </a>
+              <button
+                type="button"
+                className="settings-copy"
+                aria-label={"复制" + label + "接口地址"}
+                title="复制完整地址"
+                onClick={async () => {
+                  const ok = await copyText(new URL(path, window.location.origin).href);
+                  setStatus({ path, ok });
+                }}
+              >
+                <span aria-live="polite">{feedback ? (feedback.ok ? "已复制" : "重试") : ""}</span>
+                <ReaderIcon name={feedback?.ok ? "check" : "copy"} size={18} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -141,7 +184,7 @@ function SessionSettings({ signedIn }: { signedIn: boolean }) {
         </svg>
         <div className="settings-identity">
           <strong>{signedIn ? "已登录" : "访客"}</strong>
-          <span>{signedIn ? "跨设备同步进度" : "登录后可同步进度"}</span>
+          <span>{signedIn ? "阅读进度跨设备同步" : "登录后可同步进度"}</span>
         </div>
       </div>
       {confirming && <p role="status">确定在此设备上退出登录吗？</p>}

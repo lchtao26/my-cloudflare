@@ -9,7 +9,7 @@ import { MOVE_SLOP_PX, usePressHold, type PressEvent } from "./press-hold.ts";
 import { useTextPopover } from "./text-popover.ts";
 import { tokenizeGraphemes, type TokenRange } from "./tokenize.ts";
 
-type TextAction = "highlight" | "explain" | "study" | "copy";
+type TextAction = "highlight" | "explain" | "save-word" | "copy";
 type SubmitAction = TextAction | "relocate";
 export type ParagraphAction = { type: SubmitAction; submit: ChooserSubmit } | { type: "delete"; id: string };
 type ChoiceMode = "lines" | "sentences";
@@ -23,12 +23,6 @@ type CharDrag = {
 };
 
 const closingPunctuation = new Set("，。！？、：；…％）】》〉」』〕”’.,!?:;%)]}");
-
-export const studyIcon = (
-  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3.5 5.5a1 1 0 0 1 1-1h3.2c1.7 0 3.2.7 4.3 1.8 1.1-1.1 2.6-1.8 4.3-1.8h3.2a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-3.2c-1.7 0-3.2.7-4.3 1.8-1.1-1.1-2.6-1.8-4.3-1.8H4.5a1 1 0 0 1-1-1zM12 6.3v14" />
-  </svg>
-);
 
 const highlightIcon = (
   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -81,9 +75,9 @@ function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled
         <ReaderIcon name="explain" size={19} />
         解释
       </button>
-      <button id="body-study" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("study")}>
-        {studyIcon}
-        学习
+      <button id="body-word" title="公开收录选文和上下文" aria-describedby="word-disclosure" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("save-word")}>
+        <ReaderIcon name="reading" size={19} />
+        生词
       </button>
       <button id="body-copy" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("copy")}>
         {copyIcon}
@@ -93,6 +87,7 @@ function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled
         {marked ? eraseIcon : highlightIcon}
         {marked ? "取消划线" : "划线"}
       </button>
+      <span id="word-disclosure">生词会公开选文及上下文</span>
     </div>
   );
 }

@@ -1,8 +1,8 @@
 import { E_READER_PREFIX, readerPath } from "../reader/paths.ts";
-import { publicWordbookPath } from "../reader/wordbook.ts";
+import { publicCollections } from "../reader/public-collections.ts";
 import type { AssetRoute } from "./assets.ts";
 import { NOTION_PAGE_ID } from "./content.ts";
-import { OPEN_API_FAVORITES_PATH, OPEN_API_HIGHLIGHTS_PATH, type OpenApiScope } from "./open-api.ts";
+import type { OpenApiScope } from "./open-api.ts";
 import type { ReaderRoute } from "./reader.ts";
 import { shareCodeId } from "./share-code.ts";
 
@@ -10,6 +10,8 @@ type ReadRoute = ReaderRoute | AssetRoute | { kind: "feed"; source: "books" | "e
 type Route = ReadRoute | { kind: "login" | "logout" | "session" } | { kind: "progress"; code: string } | { kind: "public"; scope: OpenApiScope } | { kind: "wordbook" } | { kind: "highlight" | "add-later" | "favorite"; code: string } | { kind: "missing" | "missing-article" | "missing-page" };
 
 export function matchRoute(path: string): Route {
+  const collection = publicCollections.find(item => item.path === path);
+  if (collection) return { kind: "public", scope: collection.scope };
   switch (path) {
     case E_READER_PREFIX + "/auth":
     case "/auth":
@@ -23,12 +25,6 @@ export function matchRoute(path: string): Route {
       return { kind: "session" };
     case "/api/wordbook":
       return { kind: "wordbook" };
-    case OPEN_API_FAVORITES_PATH:
-      return { kind: "public", scope: "favorites" };
-    case OPEN_API_HIGHLIGHTS_PATH:
-      return { kind: "public", scope: "highlights" };
-    case publicWordbookPath:
-      return { kind: "public", scope: "wordbook" };
     case "/read/later.xml":
       return { kind: "later" };
     case "/book.xml":

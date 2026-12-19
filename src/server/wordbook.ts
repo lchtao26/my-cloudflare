@@ -1,37 +1,68 @@
 import { captureException } from "@sentry/core";
 import { readForm } from "./access.ts";
-import { studySentences } from "../reader/study.ts";
-import { wordKey, type SavedWord } from "../reader/wordbook.ts";
+import { wordContexts } from "./word-context.ts";
+import type { ArticleSelection } from "./selection.ts";
+import type { SavedWord, WordContext } from "../reader/wordbook.ts";
 import type { WorkerBindings } from "./bindings.ts";
 import { decodeOpenApiCursor, encodeOpenApiCursor, OPEN_API_WORDBOOK_TAG, purgeOpenApiCache, resolvePublicOrigin, type HighlightsCursorPayload, type OpenApiCacheContext } from "./open-api.ts";
 import { readerError } from "./responses.ts";
 import { shareCode, shareUrl } from "./share-code.ts";
 
-type WordRow = Omit<SavedWord, "code" | "shareUrl"> & { excerpt_number: number };
+type WordRow = Omit<SavedWord, "code" | "shareUrl" | "contexts"> & { excerpt_number: number };
+
+type ContextRow = Omit<WordContext, "code" | "shareUrl"> & { word_id: string; excerpt_number: number };
 
 export async function wordbookPage(db: D1Database, origin: string, secret: string, limit: number, cursor: HighlightsCursorPayload | null, search = "") {
   const filters: string[] = [];
   const values: string[] = [];
   if (cursor) {
-    filters.push("(created_at, id) < (?, ?)");
+    filters.push("(updated_at, id) < (?, ?)");
     values.push(cursor.t, cursor.i);
   }
   if (search) {
-    filters.push("instr(lower(head || char(10) || word || char(10) || reading || char(10) || head_reading || char(10) || gloss || char(10) || sentence || char(10) || meaning), lower(?)) > 0");
-    values.push(search);
+    filters.push(`(instr(lower(head || char(10) || word || char(10) || reading || char(10) || head_reading ||
+        char(10) || gloss || char(10) || sentence || char(10) || meaning), lower(?)) > 0
+      OR EXISTS (
+        SELECT 1 FROM wordbook_contexts c WHERE c.word_id = wordbook.id
+        AND instr(lower(c.sentence || char(10) || json_extract(c.details,'$.before') || char(10) || json_extract(c.details,'$.after') ||
+          char(10) || json_extract(c.details,'$.title') || char(10) || json_extract(c.details,'$.author') ||
+          char(10) || json_extract(c.details,'$.source') || char(10) || json_extract(c.details,'$.chapter')), lower(?)) > 0
+      ))`);
+    values.push(search, search);
   }
   const where = filters.length ? "WHERE " + filters.join(" AND ") : "";
   const { results } = await db
-    .prepare(`SELECT id, excerpt_number, field, lang, head, word, reading, head_reading AS headReading, pos, gloss, sentence AS text, meaning, created_at AS createdAt
-    FROM wordbook ${where} ORDER BY created_at DESC, id DESC LIMIT ?`)
+    .prepare(`SELECT id, excerpt_number, field, lang, head, word, reading, head_reading AS headReading, pos, gloss, sentence AS text, meaning, created_at AS createdAt, updated_at AS updatedAt
+    FROM wordbook ${where} ORDER BY updated_at DESC, id DESC LIMIT ?`)
     .bind(...values, limit + 1)
     .all<WordRow>();
-  const items = results.slice(0, limit).map(({ excerpt_number, ...row }) => {
-    const code = shareCode(excerpt_number);
-    return { ...row, code, shareUrl: shareUrl(origin, code) };
-  });
+  function source(excerpt: number) {
+    const code = shareCode(excerpt);
+    return { code, shareUrl: shareUrl(origin, code) };
+  }
+  const items: SavedWord[] = results.slice(0, limit).map(({ excerpt_number, ...row }) => ({ ...row, ...source(excerpt_number), contexts: [] }));
+  if (items.length) {
+    const words = new Map(items.map(item => [item.id, item]));
+    const contexts = await db
+      .prepare(`SELECT id, word_id, excerpt_number, field, position, sentence AS text, created_at AS createdAt,
+        json_extract(details,'$.word') AS word, json_extract(details,'$.offset') AS offset,
+        json_extract(details,'$.before') AS before, json_extract(details,'$.after') AS after,
+        json_extract(details,'$.title') AS title, json_extract(details,'$.author') AS author,
+        json_extract(details,'$.source') AS source, json_extract(details,'$.chapter') AS chapter
+      FROM wordbook_contexts WHERE word_id IN (SELECT value FROM json_each(?)) ORDER BY created_at DESC,id DESC`)
+      .bind(JSON.stringify([...words.keys()]))
+      .all<ContextRow>();
+    for (const { word_id, excerpt_number, ...row } of contexts.results) {
+      const context = { ...row, ...source(excerpt_number) };
+      if (context.position === null) {
+        const start = context.text.indexOf(context.word);
+        context.offset = start >= 0 && start === context.text.lastIndexOf(context.word) ? start : null;
+      }
+      words.get(word_id)!.contexts.push(context);
+    }
+  }
   const last = results.length > limit ? items[limit - 1] : undefined;
-  const nextCursor = last ? await encodeOpenApiCursor(secret, "wordbook", { t: last.createdAt, i: last.id }) : null;
+  const nextCursor = last ? await encodeOpenApiCursor(secret, "wordbook", { t: last.updatedAt, i: last.id }) : null;
   return { items, hasMore: !!nextCursor, nextCursor };
 }
 
@@ -41,20 +72,11 @@ export async function readWordbook(request: Request, env: WorkerBindings) {
   const db = env.HIGHLIGHTS_DB;
   const secret = env.FAVORITE_SESSION_SECRET;
   const origin = resolvePublicOrigin(env.PUBLIC_ORIGIN);
-  if (!db || !secret || secret.length < 32 || !origin) return readerError("单词本暂不可用。", 503);
+  if (!db || !secret || secret.length < 32 || !origin) return readerError("生词本暂不可用。", 503);
   const data = await readForm(request, 32768);
   if (!data) return readerError("查询无效。", 400);
-  const keys = data.getAll("key");
   const headers = { "Cache-Control": "no-store" };
   try {
-    if (keys.length) {
-      if (keys.length > 50) return readerError("查询无效。", 400);
-      const { results } = await db.prepare("SELECT word_key FROM wordbook WHERE word_key IN (SELECT value FROM json_each(?))").bind(JSON.stringify(keys)).all<{ word_key: string }>();
-      return Response.json(
-        results.map(row => row.word_key),
-        { headers },
-      );
-    }
     const search = (data.get("q") || "").trim();
     const token = data.get("cursor");
     const cursor = token ? await decodeOpenApiCursor(secret, "wordbook", token) : null;
@@ -62,29 +84,33 @@ export async function readWordbook(request: Request, env: WorkerBindings) {
     return Response.json(await wordbookPage(db, origin, secret, 20, cursor, search), { headers });
   } catch (error) {
     captureException(error);
-    return readerError("单词本读取失败，请重试。", 502);
+    return readerError("生词本读取失败，请重试。", 502);
   }
 }
 
-export async function saveWord(db: D1Database, id: number, field: string, data: URLSearchParams, quote: string, ctx?: OpenApiCacheContext) {
-  const value = (name: string, max: number, optional = false) => {
-    const text = (data.get(name) || "").trim();
-    if ((!text && !optional) || text.length > max || data.getAll(name).length > 1 || text.includes("\0")) throw readerError("词条无效。", 400);
-    return text;
-  };
-  const lang = value("lang", 3);
-  const head = value("head", 512);
-  const word = value("word", 512);
-  const sentence = value("sentence", 4);
-  const text = studySentences(quote)[Number(sentence)];
-  if (!/^[a-z]{2,3}$/.test(lang) || !/^(0|[1-9]\d*)$/.test(sentence) || !text || !text.includes(word)) throw readerError("词条与原句不匹配。", 400);
-  const result = await db
-    .prepare(`INSERT INTO wordbook (id,word_key,excerpt_number,field,lang,head,word,reading,head_reading,pos,gloss,sentence,meaning,created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(word_key) DO NOTHING`)
-    .bind(crypto.randomUUID(), wordKey(lang, head), id, field, lang, head, word, value("reading", 1024), value("headReading", 1024, true), value("pos", 80), value("gloss", 1000), text, value("meaning", 4000), new Date().toISOString())
-    .run();
-  if (result.meta.changes) purgeOpenApiCache(ctx, [OPEN_API_WORDBOOK_TAG]);
-  return { saved: true };
+export async function saveWord(db: D1Database, selection: ArticleSelection, ctx?: OpenApiCacheContext) {
+  const { id, field } = selection;
+  const payload = JSON.stringify(wordContexts(selection));
+  const now = new Date().toISOString();
+  // One atomic batch for all selected ranges. The uniqueness constraints also cover concurrent retries.
+  const [, inserted, words] = await db.batch<{ id: string }>([
+    db
+      .prepare(`INSERT INTO wordbook (id,word_key,excerpt_number,field,lang,head,word,reading,head_reading,pos,gloss,sentence,meaning,created_at,updated_at)
+      SELECT json_extract(value,'$.id'),json_extract(value,'$.key'),?,?,json_extract(value,'$.lang'),json_extract(value,'$.head'),json_extract(value,'$.word'),
+      '','','','',json_extract(value,'$.text'),'',?,? FROM json_each(?) WHERE 1 ON CONFLICT(word_key) DO NOTHING`)
+      .bind(id, field, now, now, payload),
+    db
+      .prepare(`INSERT INTO wordbook_contexts (id,word_id,excerpt_number,field,position,sentence,details,created_at)
+      SELECT json_extract(j.value,'$.id'),w.id,?,?,json_extract(j.value,'$.position'),json_extract(j.value,'$.text'),json_extract(j.value,'$.details'),?
+      FROM json_each(?) j JOIN wordbook w ON w.word_key = json_extract(j.value,'$.key') WHERE 1
+      ON CONFLICT(word_id,excerpt_number,field,position,sentence) DO NOTHING RETURNING id`)
+      .bind(id, field, now, payload),
+    db.prepare(`SELECT DISTINCT w.id FROM json_each(?) j JOIN wordbook w ON w.word_key=json_extract(j.value,'$.key')`).bind(payload),
+  ]);
+  // D1 meta.changes includes the trigger that updates the parent word.
+  const added = inserted.results.length;
+  if (added) purgeOpenApiCache(ctx, [OPEN_API_WORDBOOK_TAG]);
+  return { saved: true, added, wordIds: words.results.map(row => row.id) };
 }
 
 export async function deleteWord(db: D1Database, id: number, wordId: string, ctx?: OpenApiCacheContext) {

@@ -3,7 +3,7 @@ import { canonicalText } from "../reader/highlight-anchor.ts";
 import { notionSource, type WorkerBindings } from "./bindings.ts";
 import type { Excerpt } from "./content.ts";
 import { fetchExcerptByShortId } from "./notion.ts";
-import { bodyText } from "./paragraphs.ts";
+import { fieldParagraphs } from "./paragraphs.ts";
 import { readerError } from "./responses.ts";
 
 type Range = { start: number; end: number; quote: string };
@@ -44,7 +44,7 @@ export type SubmittedSelection = {
   quote: string;
 };
 
-export type ArticleSelection = SubmittedSelection & { excerpt: Excerpt; text: string };
+export type ArticleSelection = SubmittedSelection & { excerpt: Excerpt; text: string; paragraphs: ReturnType<typeof fieldParagraphs> };
 
 export function parseSelection(id: number, data: URLSearchParams): SubmittedSelection {
   const field = data.get("field");
@@ -59,8 +59,9 @@ export async function loadSelection(env: WorkerBindings, submitted: SubmittedSel
   if (!source) throw readerError("文章服务未配置。", 503);
   const excerpt = await fetchExcerptByShortId(source, id);
   if (!excerpt) throw readerError("未找到文章。", 404);
-  const text = bodyText(excerpt, field);
-  if (text === null) throw readerError("划线内容不存在。", 400);
+  const paragraphs = fieldParagraphs(excerpt, field);
+  const text = canonicalText(paragraphs.map(p => p.quote).join(""));
+  if (!text) throw readerError("划线内容不存在。", 400);
   if (ranges.some(range => text.slice(range.start, range.end) !== canonicalText(range.quote))) throw readerError("正文已更新，请刷新后重试。", 409);
-  return { ...submitted, excerpt, text };
+  return { ...submitted, excerpt, text, paragraphs };
 }

@@ -1,11 +1,5 @@
 export const EXPLANATION_STREAM_TYPE = "application/x-ndjson";
 
-export type ReaderAiAction = "explain" | "study";
-
-export function isReaderAiAction(action: string): action is ReaderAiAction {
-  return action === "explain" || action === "study";
-}
-
 export type ExplanationFrame<T> = { type: "delta"; delta: string } | { type: "result"; result: T } | { type: "error"; error: string; status: number };
 
 export class InvalidExplanationStream extends Error {}

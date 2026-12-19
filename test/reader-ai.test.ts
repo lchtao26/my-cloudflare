@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseStudyDetail } from "../src/reader/study-detail.ts";
 import { aiRoutes, proxyAi, readerAiRequest } from "../src/server/ai-provider.ts";
 
 const keys = { OPENAI_API_KEY: "official-key", AI302_API_KEY: "302-key" };
 const routes = aiRoutes(keys);
-const explain = readerAiRequest("explain", "译文标题", "段落", "选中文本");
-const study = readerAiRequest("study", "译文标题", "", "Rain");
-const detail = readerAiRequest("study", "译文标题", "上下文", "First sentence. Second sentence.", { sentence: "Second sentence.", focus: "Second" });
+const explain = readerAiRequest("译文标题", "段落", "选中文本");
 const signal = new AbortController().signal;
 const output = (text: string) => Response.json({ output: [{ type: "message", content: [{ type: "output_text", text }] }] });
 const event = (type: string, fields: object = {}) => `data: ${JSON.stringify({ type, ...fields })}\r\n\r\n`;
@@ -169,24 +166,18 @@ test("one total deadline bounds both providers, while a lone provider keeps the 
     return controller.signal;
   });
   const fetch = t.mock.method(globalThis, "fetch", async () => sse(new ReadableStream()));
-  for (const [request, limit] of [
-    [explain, 60_000],
-    [study, 150_000],
-    [detail, 60_000],
-  ] as const) {
-    for (const candidates of [routes, routes.slice(0, 1)]) {
-      fetch.mock.resetCalls();
-      const pending = proxyAi(candidates, request, signal, () => assert.fail());
-      await turn();
-      t.mock.timers.tick(15_000);
-      await turn();
-      assert.equal(fetch.mock.callCount(), candidates.length);
-      t.mock.timers.tick(limit - 15_001);
-      assert.equal(fetch.mock.calls.at(-1)!.arguments[1]?.signal?.aborted, false);
-      t.mock.timers.tick(1);
-      await assert.rejects(pending, timedOut);
-      assert.equal(fetch.mock.callCount(), candidates.length);
-    }
+  for (const candidates of [routes, routes.slice(0, 1)]) {
+    fetch.mock.resetCalls();
+    const pending = proxyAi(candidates, explain, signal, () => assert.fail());
+    await turn();
+    t.mock.timers.tick(15_000);
+    await turn();
+    assert.equal(fetch.mock.callCount(), candidates.length);
+    t.mock.timers.tick(60_000 - 15_001);
+    assert.equal(fetch.mock.calls.at(-1)!.arguments[1]?.signal?.aborted, false);
+    t.mock.timers.tick(1);
+    await assert.rejects(pending, timedOut);
+    assert.equal(fetch.mock.callCount(), candidates.length);
   }
 });
 
@@ -245,35 +236,7 @@ test("split UTF-8 and multiline SSE yield only text and final Markdown", { timeo
   assert.ok(result.markdown?.length);
 });
 
-test("a streamed study can continue past the explanation deadline after its first text", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const header = '["en","这里说的是天气。",["雨。"]]\n';
-  const entry = '[1,"Rain","/reɪn/","名词","雨。","Rain fell.","下雨了。","能数吗？","这里不可数。","rain",0,null]';
-  const encoder = new TextEncoder();
-  let upstream!: ReadableStreamDefaultController<Uint8Array>;
-  const fetch = t.mock.method(globalThis, "fetch", async () =>
-    sse(
-      new ReadableStream({
-        start(controller) {
-          upstream = controller;
-        },
-      }),
-    ),
-  );
-  const chunks: string[] = [];
-  const pending = proxyAi(routes, study, signal, text => chunks.push(text));
-  upstream.enqueue(encoder.encode(delta(header)));
-  await turn();
-  assert.deepEqual(chunks, [header]);
-  t.mock.timers.tick(60_001);
-  assert.equal(fetch.mock.calls[0]!.arguments[1]?.signal?.aborted, false);
-  upstream.enqueue(encoder.encode(delta(entry) + event("response.completed", { response: await output(header + entry).json() })));
-  assert.deepEqual(await pending, { explanation: header + entry });
-  assert.deepEqual(chunks, [header, entry]);
-  assert.equal(fetch.mock.callCount(), 1);
-});
-
-test("no retry after text, incomplete or malformed output, or malformed structured responses", async t => {
+test("no retry after text or incomplete or malformed output", async t => {
   let response: Response;
   const fetch = t.mock.method(globalThis, "fetch", async () => response);
   for (const body of [event("response.incomplete"), event("response.failed"), event("error"), 'data: {"type":false}\n\n', "data: invalid\n\n", "data: [DONE]\n\n", delta("开头"), delta("开头") + event("error", { code: "server_error" }), Uint8Array.of(0xf0)]) {
@@ -286,17 +249,5 @@ test("no retry after text, incomplete or malformed output, or malformed structur
     assert.deepEqual(chunks, typeof body === "string" && body.startsWith(delta("开头")) ? ["开头"] : []);
     assert.equal(fetch.mock.callCount(), 1);
     fetch.mock.resetCalls();
-  }
-  for (const request of [study, detail]) {
-    response = output('["One example only"]');
-    await assert.rejects(proxyAi(routes, request, signal), unavailable);
-    assert.equal(fetch.mock.callCount(), 1);
-    fetch.mock.resetCalls();
-  }
-});
-test("study detail requires four nonempty strings in a JSON array", () => {
-  assert.deepEqual(parseStudyDetail('  [" Example. ","例句。","问题？","答案。"]  '), { example: "Example.", translation: "例句。", question: "问题？", answer: "答案。" });
-  for (const invalid of ['["", "译文", "问题", "答案"]', '["词", "译文", "问题", "   "]', '["词", "译文", null, "答案"]', '["词", "译文", "问题"]', '["词", "译文", "问题", "答案", "多余"]', '{"example":"词","translation":"译文","question":"问题","answer":"答案"}', '```json\n["词","译文","问题","答案"]\n```']) {
-    assert.equal(parseStudyDetail(invalid), undefined);
   }
 });

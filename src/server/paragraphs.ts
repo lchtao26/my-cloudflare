@@ -150,21 +150,18 @@ function fieldSource(excerpt: Excerpt, field: string) {
   return field === "translation" ? (!excerpt.chinese ? excerpt.body : "") : field === "original" ? (excerpt.chinese ? excerpt.body : excerpt.originalBody || "") : field === "terms" ? excerpt.terms : "";
 }
 
+export function fieldParagraphs(excerpt: Excerpt, field: string) {
+  return readerParagraphs(fieldSource(excerpt, field), excerpt.id, "");
+}
+
 export function bodyText(excerpt: Excerpt, field: string): string | null {
-  const raw = fieldSource(excerpt, field);
-  if (!raw) return null;
-  return canonicalText(
-    readerParagraphs(raw, excerpt.id, "")
-      .map(({ quote }) => quote)
-      .join(""),
-  );
+  const paragraphs = fieldParagraphs(excerpt, field);
+  return paragraphs.length ? canonicalText(paragraphs.map(({ quote }) => quote).join("")) : null;
 }
 
 export function explainContext(excerpt: Excerpt, field: string, ranges: Array<{ start: number; end: number }>, mode: "paragraph" | "around") {
-  const raw = fieldSource(excerpt, field);
-  if (!raw) return "";
   const start = ranges[0]!.start;
-  const paragraphs = readerParagraphs(raw, excerpt.id, "").filter(paragraph => paragraph.end > paragraph.start);
+  const paragraphs = fieldParagraphs(excerpt, field).filter(paragraph => paragraph.end > paragraph.start);
   const index = paragraphs.findIndex(paragraph => paragraph.start <= start && start < paragraph.end);
   if (index < 0) return "";
   const chosen = mode === "paragraph" ? paragraphs.slice(Math.max(0, index - 1), index + 2) : [paragraphs[index - 1], paragraphs[index + 1]].filter((paragraph): paragraph is ReaderParagraph => paragraph !== undefined);

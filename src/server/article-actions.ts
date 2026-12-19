@@ -1,4 +1,3 @@
-import { isReaderAiAction } from "../reader/explanation-stream.ts";
 import { signedArticleRequest } from "./article-request.ts";
 import { runReaderAi } from "./ai.ts";
 import { notionSource, type WorkerBindings } from "./bindings.ts";
@@ -57,14 +56,15 @@ export function selectionRequest(request: Request, env: WorkerBindings, code: st
       if (action === "verify") return { verified: true };
       if (action === "delete-word") return deleteWord(db, id, data.get("id") || "", ctx);
       if (action === "delete") return deleteHighlight(db, id, highlightId(data), ctx);
-      const usesAi = isReaderAiAction(action);
+      const usesAi = action === "explain";
       if (action && action !== "highlight" && action !== "relocate" && action !== "save-word" && !usesAi) throw readerError("操作无效。", 400);
+      if (action === "save-word" && (data.has("head") || data.has("word"))) throw readerError("生词本已更新，请刷新页面后重试。", 409);
       const relocateId = action === "relocate" ? highlightId(data) : null;
       const submitted = parseSelection(id, data);
       if (relocateId && submitted.ranges.length !== 1) throw readerError("重新定位仅支持单个连续选区。", 400);
-      if (usesAi) return runReaderAi(request, env, { action, data, desired, submitted, db, ctx });
+      if (usesAi) return runReaderAi(request, env, { data, desired, submitted, db, ctx });
       const selection = await loadSelection(env, submitted);
-      if (action === "save-word") return saveWord(db, id, selection.field, data, selection.quote, ctx);
+      if (action === "save-word") return saveWord(db, selection, ctx);
       if (relocateId) return relocateHighlight(db, selection, relocateId, ctx);
       const highlights = await saveHighlights(db, selection, ctx);
       return data.get("ranges") === null ? { highlight: highlights[0], highlights } : { highlights };

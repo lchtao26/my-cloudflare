@@ -1,8 +1,7 @@
+import type { publicCollections } from "../reader/public-collections.ts";
 import { captureException, logger } from "@sentry/core";
 import type { PublicCursorPage, ReaderField } from "../reader/data.ts";
 
-export const OPEN_API_FAVORITES_PATH = "/api/public/favorites";
-export const OPEN_API_HIGHLIGHTS_PATH = "/api/public/highlights";
 export const OPEN_API_FAVORITES_TAG = "open-api:favorites";
 export const OPEN_API_HIGHLIGHTS_TAG = "open-api:highlights";
 export const OPEN_API_WORDBOOK_TAG = "open-api:wordbook";
@@ -27,7 +26,7 @@ const FORBIDDEN_OPEN_API_HEADERS = ["authorization", "x-http-method-override", "
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
-export type OpenApiScope = "favorites" | "highlights" | "wordbook";
+export type OpenApiScope = (typeof publicCollections)[number]["scope"];
 
 export type OpenApiCacheContext = {
   waitUntil?: (promise: Promise<unknown>) => void;

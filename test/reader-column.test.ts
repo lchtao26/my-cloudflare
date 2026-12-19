@@ -32,7 +32,7 @@ async function edges(element: Locator) {
   });
 }
 
-async function openReader(t: TestContext, article: ReaderArticle, study?: string, hasTouch = false, userAgent?: string) {
+async function openReader(t: TestContext, article: ReaderArticle, hasTouch = false, userAgent?: string) {
   const browser = await chromium.launch({ channel: "chrome" });
   t.after(() => browser.close());
   const page = await browser.newPage({ hasTouch, userAgent, isMobile: Boolean(userAgent) });
@@ -49,8 +49,7 @@ async function openReader(t: TestContext, article: ReaderArticle, study?: string
     if (pathname === "/api/progress/abc123") return route.fulfill({ json: { progress: 0.6 } });
     if (pathname === "/read/highlight/abc123") {
       if (request.method() === "GET") return route.fulfill({ json: { authenticated: true, csrf: "test" } });
-      const action = new URLSearchParams(request.postData() || "").get("action");
-      return route.fulfill({ json: { explanation: action === "study" ? study : "它先听见了船的声音。" } });
+      return route.fulfill({ json: { explanation: "它先听见了船的声音。" } });
     }
     return route.abort();
   });
@@ -68,7 +67,7 @@ for (const [device, userAgent, zenHold] of [
 ] as const) {
   test(`${device} long press uses the expected selection tools`, { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
     const text = "One small step.";
-    const page = await openReader(t, { ...article, body: [{ parts: [{ text }], quote: text, start: 0, end: 13 }] }, undefined, true, userAgent);
+    const page = await openReader(t, { ...article, body: [{ parts: [{ text }], quote: text, start: 0, end: 13 }] }, true, userAgent);
     if (zenHold)
       await page.addInitScript(() => {
         window.getSelection = () => null;
@@ -177,7 +176,7 @@ test("article loading pulses until the response arrives and respects reduced mot
 
 test("Kindle touch events alone can refine and save a highlight without a native selection", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const text = "潮水缓慢地推着岸边的木桩。雾还没散。\n渡口亮着一盏灯。";
-  const page = await openReader(t, { ...article, body: [{ parts: [{ text }], quote: text, start: 0, end: text.length - 1 }] }, undefined, true, "Mozilla/5.0 (Linux; Android 9; Kindle Build/1.0) AppleWebKit/537.36 (KHTML, like Gecko) Silk/80.4.14 like Chrome/80.0.3987.119 Safari/537.36");
+  const page = await openReader(t, { ...article, body: [{ parts: [{ text }], quote: text, start: 0, end: text.length - 1 }] }, true, "Mozilla/5.0 (Linux; Android 9; Kindle Build/1.0) AppleWebKit/537.36 (KHTML, like Gecko) Silk/80.4.14 like Chrome/80.0.3987.119 Safari/537.36");
   await page.addInitScript(() => {
     window.getSelection = () => null;
     // PointerEvent exists, but the reader receives only the touch stream.
@@ -345,7 +344,7 @@ test("reader navigation restores keyboard focus without a ring around the contro
 
 for (const touch of [false, true]) {
   test(`reader controls keep focus without a lingering outline after ${touch ? "tap" : "click"}`, { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
-    const page = await openReader(t, { ...article, original: article.body, originalTitle: "Original", originalLang: "en" }, undefined, touch);
+    const page = await openReader(t, { ...article, original: article.body, originalTitle: "Original", originalLang: "en" }, touch);
     await page.setViewportSize({ width: 320, height: 568 });
     const activate = (control: Locator) => (touch ? control.tap() : control.click());
     const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -361,16 +360,24 @@ for (const touch of [false, true]) {
     assert.equal(await logout.evaluate(node => getComputedStyle(node).outlineStyle), "none");
     assert.equal(await logout.evaluate(node => getComputedStyle(node, "::after").borderBottomWidth), "2px");
 
+    const copy = button("复制生词本接口地址");
+    await activate(copy);
+    assert.equal(await copy.evaluate(node => getComputedStyle(node, "::after").content), "none");
+    await page.keyboard.press("Shift+Tab");
+    const link = page.getByRole("link", { name: "生词本公开 JSON" });
+    assert.ok(await link.evaluate(node => node === document.activeElement));
+    assert.equal(await link.evaluate(node => getComputedStyle(node, "::after").borderBottomWidth), "2px");
+
     await page.route("https://reader.test/api/wordbook", route => route.fulfill({ json: { items: [], nextCursor: null } }));
-    const wordbook = button("单词本");
+    const wordbook = button("生词本");
     await activate(wordbook);
-    await activate(button("关闭单词本"));
+    await activate(button("关闭生词本"));
     await wordbook.waitFor();
     assert.ok(await wordbook.evaluate(node => node === document.activeElement));
     assert.equal(await wordbook.evaluate(node => getComputedStyle(node).outlineStyle), "none");
     assert.equal(await wordbook.evaluate(node => getComputedStyle(node, "::after").content), "none");
     await wordbook.press("Enter");
-    await button("关闭单词本").waitFor();
+    await button("关闭生词本").waitFor();
     await page.keyboard.press("Escape");
     await wordbook.waitFor();
     assert.ok(await wordbook.evaluate(node => node === document.activeElement));
@@ -440,9 +447,8 @@ test("article, progress, Zen and explanation keep the same reading column", { sk
   }
 });
 
-test("explanation, study and detail use only the Worker and ignore a legacy device preference", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+test("explanations use only the Worker and ignore a legacy device preference", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const quote = "雨だった。";
-  const lesson = '["ja","だった 表示过去。",["当时在下雨。"]]\n[1,"雨","あめ","名词","雨","",0,1,""]';
   const page = await openReader(t, { ...article, lang: "ja", body: [{ quote, parts: [{ text: quote }], start: 0, end: quote.length }] });
   await page.setViewportSize({ width: 320, height: 568 });
   const external: string[] = [];
@@ -458,7 +464,7 @@ test("explanation, study and detail use only the Worker and ignore a legacy devi
     const body = new URLSearchParams(request.postData() || "");
     const action = body.get("action");
     submissions.push([action, body.get("provider"), body.get("fallback"), body.get("direct"), body.get("focus"), body.get("stream")]);
-    const explanation = body.has("focus") ? '["雨が降る。","下雨。","怎么读？","读あめ。"]' : action === "study" ? lesson : "当时在下雨。";
+    const explanation = "当时在下雨。";
     return route.fulfill({ json: { explanation } });
   });
   const account = page.getByRole("link", { name: "账户", exact: true });
@@ -480,16 +486,8 @@ test("explanation, study and detail use only the Worker and ignore a legacy devi
   await page.getByRole("button", { name: "解释", exact: true }).click();
   await page.locator("#explanation-text").getByText("当时在下雨。").waitFor();
   await page.getByRole("button", { name: "关闭解释" }).click();
-  await page.getByRole("button", { name: "学习", exact: true }).click();
-  await page.getByRole("button", { name: "隐藏假名" }).waitFor();
-  await page.getByRole("button", { name: "深入了解" }).click();
-  await page.getByText("下雨。", { exact: true }).waitFor();
-  assert.deepEqual(submissions, [
-    ["explain", null, null, null, null, "1"],
-    ["study", null, null, null, null, "1"],
-    ["study", null, null, null, "雨", null],
-  ]);
 
+  assert.deepEqual(submissions, [["explain", null, null, null, null, "1"]]);
   assert.deepEqual(external, []);
 });
 
@@ -503,31 +501,26 @@ test("AI errors offer a retry of the same excerpt without asking for a service",
     if (request.method() === "GET") return route.fallback();
     const body = new URLSearchParams(request.postData() || "");
     requests.push(body);
-    if (requests.length === 1) return route.fulfill({ status: body.get("action") === "study" ? 502 : 503, json: { error: "AI 服务暂时无法响应。" } });
-    const lesson = '["ja","だった 表示过去。",["当时在下雨。"]]\n[1,"雨","あめ","名词","雨","",0,1,""]';
-    return route.fulfill({ json: { explanation: body.get("action") === "study" ? lesson : "当时在下雨。" } });
+    if (requests.length === 1) return route.fulfill({ status: 503, json: { error: "AI 服务暂时无法响应。" } });
+    return route.fulfill({ json: { explanation: "当时在下雨。" } });
   });
-  for (const action of ["解释", "学习"]) {
-    requests.length = 0;
-    await page.goto("https://reader.test/r/abc123");
-    await page.locator("#body-body[data-hold] [data-paragraph]").press("Enter");
-    await page.getByRole("button", { name: action, exact: true }).click();
-    await page.getByRole("alert").filter({ hasText: "AI 服务暂时无法响应。" }).waitFor();
-    assert.equal(requests.length, 1);
-    assert.equal(await page.getByRole("button", { name: /本次用/ }).count(), 0);
-    if (action === "解释") await page.getByRole("button", { name: "复制摘录" }).waitFor();
-    await page.getByRole("button", { name: "重试", exact: true }).click();
-    if (action === "解释") await page.locator("#explanation-text").getByText("当时在下雨。").waitFor();
-    else await page.locator(".study-entry").waitFor();
-    assert.equal(requests.length, 2);
-    for (const body of requests) {
-      assert.equal(body.has("provider"), false);
-      assert.equal(body.has("direct"), false);
-      assert.equal(body.has("fallback"), false);
-      assert.ok(body.get("ranges")?.includes(quote));
-    }
-    assert.equal(requests[0].get("ranges"), requests[1].get("ranges"));
+  await page.goto("https://reader.test/r/abc123");
+  await page.locator("#body-body[data-hold] [data-paragraph]").press("Enter");
+  await page.getByRole("button", { name: "解释", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: "AI 服务暂时无法响应。" }).waitFor();
+  assert.equal(requests.length, 1);
+  assert.equal(await page.getByRole("button", { name: /本次用/ }).count(), 0);
+  await page.getByRole("button", { name: "复制摘录" }).waitFor();
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  await page.locator("#explanation-text").getByText("当时在下雨。").waitFor();
+  assert.equal(requests.length, 2);
+  for (const body of requests) {
+    assert.equal(body.has("provider"), false);
+    assert.equal(body.has("direct"), false);
+    assert.equal(body.has("fallback"), false);
+    assert.ok(body.get("ranges")?.includes(quote));
   }
+  assert.equal(requests[0].get("ranges"), requests[1].get("ranges"));
 });
 
 test("returning from account settings restores the reader tab, page and scroll position", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
@@ -615,58 +608,49 @@ test("logout requires confirmation and returns to the reader as a guest", { skip
   assert.deepEqual(logoutMethods, ["POST"]);
 });
 
-test("study keeps the Zen selection, shows readings inline, and restores the dictionary after checking the source", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
-  const quote = "雨だった。傘を忘れた。";
-  const lesson = [
-    '["ja","だった 表示过去。",["当时在下雨。","忘了带伞。"]]',
-    '[1,"雨","あめ","名词","雨","雨が降る。","下雨。","怎么读？","这里读あめ。","",1,1]',
-    '[1,"だった","だった","助动词","当时是。","昨日は雨だった。","昨天下雨。","原形呢？","原形是だ。","だ",0,null,"だ"]',
-    '[2,"傘","かさ","名词","伞","傘を買う。","买伞。","怎么读？","读かさ。","",0,1]',
-  ].join("\n");
-  const page = await openReader(t, { ...article, lang: "ja", body: [{ quote, parts: [{ text: quote }], start: 0, end: quote.length }] }, lesson);
+test("Zen ignores the retired context preference and retries a failed save without AI", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article, true);
   await page.setViewportSize({ width: 320, height: 568 });
-  await page.goto("https://reader.test/r/abc123");
-  const paragraph = page.locator("#body-body[data-hold] [data-paragraph]");
-  const body = await edges(paragraph);
-  await paragraph.press("Enter");
-  await page.getByRole("button", { name: "学习", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "学习" });
-  const button = (name: string) => dialog.getByRole("button", { name, exact: true });
-  await button("隐藏假名").waitFor();
-  assert.deepEqual(await edges(dialog.locator("blockquote")), body);
-  assert.deepEqual(await dialog.locator("blockquote rt").allTextContents(), ["あめ", "かさ"]);
-  await button("隐藏假名").click();
-  assert.equal(await dialog.locator("rt").count(), 0);
-  await button("显示假名").click();
-  await dialog.locator("blockquote").getByRole("button", { name: "查看 雨 的词条" }).click();
-  const word = dialog
-    .locator("section")
-    .filter({ has: page.getByText("下雨。", { exact: true }) })
-    .last();
-  await word.getByText("深入了解").click();
-  await button("怎么读？").first().click();
-  await word.getByText("这里读あめ。").waitFor();
-  const top = () => word.evaluate(node => node.getBoundingClientRect().top);
-  const position = await top();
-  await word.getByText("看原文").click();
-  assert.equal(await dialog.locator("blockquote [data-selected] rt").textContent(), "あめ");
-  await button("词典").click();
-  assert.ok(Math.abs((await top()) - position) < 2);
-  await button("下一句").click();
-  assert.equal(await button("下一句").isDisabled(), true);
-  assert.ok(await dialog.getByRole("heading", { name: "第 2 句" }).evaluate(node => node.getBoundingClientRect().top < 55));
-  await dialog
-    .locator("section")
-    .filter({ has: page.getByText("买伞。", { exact: true }) })
-    .last()
-    .getByText("看原文")
-    .click();
-  assert.equal(await dialog.locator("blockquote [data-selected] rt").textContent(), "かさ");
-  assert.equal(await button("下一句").isDisabled(), true);
-  await button("上一句").click();
-  assert.equal(await button("上一句").isDisabled(), true);
-  await button("关闭学习").click();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.addInitScript(() => localStorage.setItem("reader-word-neighbors", "0"));
+  await page.goto("https://reader.test/settings");
+  await button("退出登录").waitFor();
+  assert.equal(await page.getByText("生词收录").count(), 0);
+  assert.equal(await page.getByRole("switch", { name: "附带相邻句" }).count(), 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  const writes: string[] = [];
+  await page.route("https://reader.test/api/wordbook", route => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.route("https://reader.test/read/highlight/abc123", route => {
+    if (route.request().method() === "GET") return route.fallback();
+    const body = new URLSearchParams(route.request().postData() || "");
+    writes.push(body.get("action")!);
+    assert.equal(body.has("neighbors"), false);
+    assert.equal(body.has("provider"), false);
+    assert.equal(body.has("stream"), false);
+    return writes.length === 1 ? route.fulfill({ status: 503, json: { error: "保存失败" } }) : route.fulfill({ json: { saved: true, added: 0, wordIds: ["a"] } });
+  });
+  await page.goto("https://reader.test/e-reader/r/abc123");
+  await page.locator("#body-body[data-hold] [data-paragraph]").first().press("Enter");
+  await button("生词").tap();
+  await button("重试").tap();
+  await page.getByText("该语境已收录").waitFor();
+  assert.deepEqual(writes, ["save-word", "save-word"]);
+  await button("关闭生词本").tap();
   await page.getByRole("dialog", { name: "专注摘录" }).waitFor();
+});
+
+test("a highlighted phrase is saved directly with its article range", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, { ...article, actions: { ...article.actions!, highlights: [{ ...mark, start: 0, end: 4 }] } }, true);
+  await page.route("https://reader.test/api/wordbook", route => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.goto("https://reader.test/r/abc123");
+  await page.locator("#body-body mark").first().tap();
+  const post = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/read/highlight/abc123"));
+  await page.getByRole("button", { name: "生词", exact: true }).tap();
+  const data = new URLSearchParams((await post).postData()!);
+  assert.equal(data.get("action"), "save-word");
+  assert.equal(data.has("neighbors"), false);
+  assert.equal(JSON.parse(data.get("ranges")!)[0].quote, quote.slice(0, 4));
+  await page.getByRole("dialog", { name: "生词本" }).waitFor();
 });
 
 test("global search scrolls freely and keeps visible bylines interactive", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
@@ -752,7 +736,7 @@ test("sharing a long article title shows only the link and actions without scrol
 });
 
 test("login keypad supports touch, deletion, hardware input and retry without moving the keys", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
-  const page = await openReader(t, article, undefined, true);
+  const page = await openReader(t, article, true);
   const env = { FAVORITE_PIN: "012345", FAVORITE_SESSION_SECRET: "1234567890abcdef1234567890abcdef", FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => true }) } };
   const attempts: string[] = [];
   await page.route("https://reader.test/auth**", async route => {
@@ -954,7 +938,7 @@ test("narrow reader navigation stays usable and reports local progress on return
   };
   await checkControls(".read-bar a, .search-trigger, .categories a", 6);
   const categories = page.getByRole("navigation", { name: "阅读分类" });
-  assert.equal(await page.getByRole("link", { name: "划线" }).count(), 0);
+  assert.equal(await page.getByRole("link", { name: "划线", exact: true }).count(), 0);
   for (const name of ["全部", "阅读", "收藏"]) {
     const tab = categories.getByRole("link", { name, exact: true });
     assert.ok(await tab.locator("svg").isVisible(), name);
@@ -1018,7 +1002,7 @@ test("settings own highlights, preserve deep links and return to the previous li
 
 for (const device of ["iPhone", "Kindle Silk/80.0"]) {
   test(`guest selection uses only browser behavior on ${device}`, { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
-    const page = await openReader(t, { ...article, actions: { ...article.actions!, highlights: [{ ...mark, start: 0, end: 4 }] } }, undefined, true, device);
+    const page = await openReader(t, { ...article, actions: { ...article.actions!, highlights: [{ ...mark, start: 0, end: 4 }] } }, true, device);
     await page.setViewportSize({ width: 320, height: 568 });
     await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: false } }));
     await page.goto(device === "iPhone" ? "https://reader.test/r/abc123" : "https://reader.test/e-reader/r/abc123");
@@ -1038,7 +1022,7 @@ for (const device of ["iPhone", "Kindle Silk/80.0"]) {
 }
 
 test("mark actions have separate touch targets and require confirmation before deletion", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
-  const page = await openReader(t, { ...article, actions: { ...article.actions!, highlights: [{ ...mark, start: 0, end: 4 }] } }, undefined, true);
+  const page = await openReader(t, { ...article, actions: { ...article.actions!, highlights: [{ ...mark, start: 0, end: 4 }] } }, true);
   await page.setViewportSize({ width: 320, height: 568 });
   let writes = 0;
   page.on("request", req => {
@@ -1055,7 +1039,7 @@ test("mark actions have separate touch targets and require confirmation before d
   assert.ok(location.x >= 8 && location.x + location.width <= 312);
   await page.locator(".article-dock").waitFor();
   const remove = tools.getByRole("button", { name: "取消划线", exact: true });
-  assert.deepEqual(await tools.getByRole("button").allTextContents(), ["解释", "学习", "复制", "取消划线"]);
+  assert.deepEqual(await tools.getByRole("button").allTextContents(), ["解释", "生词", "复制", "取消划线"]);
   assert.equal(await tools.locator("button svg:visible").count(), 4);
   const initial = await remove.boundingBox();
   await remove.tap();
@@ -1080,7 +1064,7 @@ test("mark actions have separate touch targets and require confirmation before d
 });
 
 test("sheets close from the bottom or by dragging, with short drags cancelled", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
-  const page = await openReader(t, { ...article, original: article.body, originalTitle: "Original", originalLang: "en" }, undefined, true);
+  const page = await openReader(t, { ...article, original: article.body, originalTitle: "Original", originalLang: "en" }, true);
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("https://reader.test/r/abc123");
   const input = await page.context().newCDPSession(page);
@@ -1148,7 +1132,7 @@ test("account previews the latest quote and only signed-in readers can manage un
     await page.locator(".settings-highlights").getByText(mark.quote).waitFor();
     await page.getByText(authenticated ? "已登录" : "访客", { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
-    await page.getByRole("link", { name: "划线" }).click();
+    await page.getByRole("link", { name: "划线", exact: true }).click();
     await page.locator(".list-quote").first().waitFor();
     assert.equal(await page.locator(".highlight-source h2").count(), 1);
     assert.equal(await page.locator(".list-quote").count(), 2);
@@ -1217,57 +1201,39 @@ test("failed progress sync stays visible without changing the article layout", {
   await warning.waitFor({ state: "hidden" });
 });
 
-test("native drag opens study, retries and reuses details, and saves to the searchable public wordbook in settings", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+test("native drag saves the exact phrase and opens its contexts before returning to the reader", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const quote = "She turned down the offer.";
-  const lesson = '["en","turn down 表示拒绝。",["她拒绝了这个提议。"]]\n[1,"turned down","/tɝnd daʊn/","短语动词","拒绝提议。","turn down",0,null,"/tɝn daʊn/"]';
-  const detail = '["He turned down the job.","他拒绝了这份工作。","和 refuse 有什么区别？","turn down 更口语化。"]';
   const page = await openReader(t, { ...article, lang: "en", body: [{ quote, parts: [{ text: quote }], start: 0, end: canonicalText(quote).length }] });
-  let saved = false;
-  let signedIn = true;
-  const requests: Array<string | null> = [];
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  let saved = false,
+    signedIn = true;
+  const requests: string[] = [];
   await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: signedIn } }));
   await page.route("https://reader.test/api/wordbook", route => {
-    const data = new URLSearchParams(route.request().postData() || "");
-    if (data.has("key")) return route.fulfill({ json: saved ? data.getAll("key") : [] });
-    const items = saved && data.get("q") !== "other" ? [{ id: "word-id", code: "abc123", lang: "en", word: "turned down", head: "turn down", text: quote, meaning: "她拒绝了这个提议。", pos: "短语动词", gloss: "拒绝提议。", shareUrl: "https://reader.test/s/abc123" }] : [];
-    return route.fulfill({ json: { items, hasMore: false, nextCursor: null } });
+    const context = { id: "c", word: "turned down", text: quote, offset: 4, title: "Story", before: "It was late.", after: "They left.", shareUrl: "https://reader.test/s/abc123" };
+    const items = saved ? [{ id: "a", code: "abc123", lang: "en", word: context.word, head: context.word, text: quote, contexts: [context, { ...context, id: "b", title: "Earlier", text: "She turned down the music." }] }] : [];
+    return route.fulfill({ json: { items, nextCursor: null } });
   });
-  await page.route("https://reader.test/read/highlight/abc123", route => {
-    const request = route.request();
-    if (request.method() === "GET") return route.fallback();
-    const data = new URLSearchParams(request.postData() || "");
-    if (data.get("action") === "save-word") {
-      assert.equal(data.get("word"), "turned down");
-      assert.equal(data.get("sentence"), "0");
-      assert.equal(data.get("head"), "turn down");
-      assert.equal(data.get("meaning"), "她拒绝了这个提议。");
-      assert.ok(data.get("ranges")?.includes(quote));
-      saved = true;
-      return route.fulfill({ json: { saved: true } });
-    }
-    if (data.get("action") === "delete-word") {
-      assert.equal(data.get("id"), "word-id");
+  await page.route("https://reader.test/read/highlight/abc123", async route => {
+    if (route.request().method() === "GET") return route.fallback();
+    const body = new URLSearchParams(route.request().postData()!);
+    requests.push(body.get("action")!);
+    if (body.get("action") === "delete-word") {
       saved = false;
       return route.fulfill({ json: { deleted: true } });
     }
-    const word = data.get("focus");
-    requests.push(word);
-    assert.equal(data.get("action"), "study");
-    assert.equal(data.get("stream"), word ? null : "1");
-    if (word) {
-      assert.equal(data.get("sentence"), "0");
-      if (requests.length === 2) return route.fulfill({ status: 502, json: { error: "单词详解生成失败。" } });
-    }
-    return route.fulfill({ json: { explanation: word ? detail : lesson } });
+    assert.deepEqual(JSON.parse(body.get("ranges")!), [{ start: 3, end: 13, quote: "turned down" }]);
+    assert.equal(body.has("provider"), false);
+    saved = true;
+    return route.fulfill({ json: { added: 1, wordIds: ["a"] } });
   });
-  await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("https://reader.test/r/abc123");
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
-  async function studySelection() {
+  async function capture() {
     const paragraph = page.locator("#body-body [data-paragraph][tabindex]");
     const { left, right, y } = await paragraph.evaluate(node => {
       const range = document.createRange();
-      range.selectNodeContents(node);
+      range.setStart(node.firstChild!, 4);
+      range.setEnd(node.firstChild!, 15);
       const rect = range.getBoundingClientRect();
       return { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
     });
@@ -1275,56 +1241,158 @@ test("native drag opens study, retries and reuses details, and saves to the sear
     await page.mouse.down();
     await page.mouse.move(right + 1, y, { steps: 10 });
     await page.mouse.up();
-    assert.equal(await page.evaluate(() => String(window.getSelection())), quote);
-    await page.getByRole("toolbar", { name: "选中文字操作" }).getByRole("button", { name: "学习" }).click();
+    assert.equal(await page.evaluate(() => String(window.getSelection())), "turned down");
+    await page.getByRole("toolbar", { name: "选中文字操作" }).getByRole("button", { name: "生词" }).click();
   }
-  await studySelection();
-  await button("加入单词本").waitFor();
-  assert.deepEqual(requests, [null]);
-  assert.equal(await page.locator(".study-example").count(), 0);
-  await button("深入了解").click();
-  await page.getByText("单词详解生成失败。").waitFor();
-  await button("重试").click();
-  await page.getByText("他拒绝了这份工作。").waitFor();
-  await button("和 refuse 有什么区别？").click();
-  await page.getByText("turn down 更口语化。").waitFor();
-  await button("关闭学习").click();
-  await studySelection();
-  await button("深入了解").click();
-  await page.getByText("他拒绝了这份工作。").waitFor();
-  const study = page.getByRole("dialog", { name: "学习" });
-  await study.getByText("加入后，词条、原句和译文将公开。").waitFor();
-  assert.ok(await study.locator(".study-scroll").evaluate(node => node.scrollWidth <= node.clientWidth));
-  await button("加入单词本").click();
-  await button("已加入单词本").waitFor();
-  await button("单词本").click();
-  const book = page.getByRole("dialog", { name: "单词本" });
-  await book.getByText("1 个词").waitFor();
-  await book.getByText("turn down", { exact: true }).waitFor();
-  await button("关闭单词本").click();
-  assert.ok(await button("已加入单词本").isDisabled());
+  await capture();
+  const book = page.getByRole("dialog", { name: "生词本" });
+  await book.getByText("已公开收录 1 处语境").waitFor();
+  await book.getByText("They left.").first().waitFor();
+  assert.deepEqual(await book.locator("blockquote strong").allTextContents(), ["turned down", "turned down"]);
+  assert.equal(await book.getByRole("link", { name: "Story" }).getAttribute("href"), "https://reader.test/s/abc123");
+  await button("关闭生词本").click();
   signedIn = false;
-  await page.goto("https://reader.test/reader");
-  await page.getByRole("link", { name: "账户" }).click();
-  await button("单词本").click();
-  await book.getByText(quote, { exact: true }).waitFor();
-  assert.ok(await book.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.goto("https://reader.test/settings");
+  assert.equal(await page.getByRole("link", { name: "生词本公开 JSON" }).getAttribute("href"), "/api/public/wordbook");
+  await button("生词本").click();
+  await book.getByText("1 个词").waitFor();
+  assert.equal(await book.getByRole("button", { name: /移除/ }).count(), 0);
   const search = book.getByRole("searchbox");
-  await search.fill("other");
+  await search.fill("nothing");
   await book.getByText("没有找到匹配的词。").waitFor();
-  await search.fill("拒绝");
-  await book.getByText("拒绝提议。").waitFor();
-  assert.equal(await book.getByRole("button", { name: /移除|自测/ }).count(), 0);
-  assert.equal(await book.getByRole("link", { name: "公开 JSON" }).getAttribute("href"), "/api/public/wordbook");
-  assert.equal(await book.getByRole("link", { name: "查看出处" }).getAttribute("href"), "https://reader.test/s/abc123");
+  await search.fill("Earlier");
+  await book.getByText("1 个词").waitFor();
   signedIn = true;
   await page.reload();
-  await button("单词本").click();
-  await button("从单词本移除 turn down").click();
+  await button("生词本").click();
+  await button("从生词本移除 turned down").click();
   await button("取消").click();
-  assert.equal(saved, true);
-  await button("从单词本移除 turn down").click();
+  assert.ok(saved);
+  await button("从生词本移除 turned down").click();
   await button("确认移除").click();
   await book.getByText("0 个词").waitFor();
-  assert.deepEqual(requests, [null, "turned down", "turned down"]);
+  assert.deepEqual(requests, ["save-word", "delete-word"]);
+});
+
+test("wordbook searches unloaded words, then filters complete pages and reveals one context at a time", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article, true);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const first = { id: "a", head: "turn down", lang: "en", word: "turned down", reading: "/tɝnd daʊn/", headReading: "/tɝn daʊn/", text: "She turned down the offer.", meaning: "她拒绝了提议。", gloss: "回绝", pos: "短语动词" };
+  const second = { id: "b", head: "降りる", lang: "ja", word: "降りた", reading: "おりた", headReading: "おりる", text: "電車を降りた。", meaning: "下了电车。", gloss: "下车", pos: "动词" };
+  const requests: string[] = [];
+  await page.route("https://reader.test/api/wordbook", route => {
+    const params = new URLSearchParams(route.request().postData() || "");
+    const query = params.get("q");
+    const next = params.get("cursor");
+    requests.push(query || next || "first");
+    const last = query === "電車" || next === "more";
+    return route.fulfill({ json: { items: [last ? second : first].map(w => ({ ...w, contexts: [{ ...w, offset: w.text.indexOf(w.word) }] })), hasMore: !last, nextCursor: last ? null : "more" } });
+  });
+  await page.goto("https://reader.test/settings");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("生词本").tap();
+  const book = page.getByRole("dialog", { name: "生词本" });
+  const search = book.getByRole("searchbox");
+  await button("加载更多").waitFor();
+  await search.fill("電車");
+  await book.getByText(second.meaning).waitFor();
+  await search.clear();
+  await button("加载更多").tap();
+  await book.getByText("2 个词").waitFor();
+  assert.ok(requests.includes("電車") && requests.includes("more"));
+  const count = requests.length;
+  await button("仅看生词").tap();
+  assert.equal(await book.locator("blockquote").count(), 0);
+  assert.doesNotMatch(await book.innerText(), /下车|回绝/);
+  const reveal = book.getByRole("button", { name: /^降りる/ });
+  await reveal.tap();
+  assert.equal(await book.locator("blockquote strong").textContent(), "降りた");
+  assert.equal(await reveal.getAttribute("aria-expanded"), "true");
+  assert.equal(await reveal.evaluate(node => getComputedStyle(node, "::after").content), "none");
+  await reveal.press("Enter");
+  assert.equal(await reveal.getAttribute("aria-expanded"), "false");
+  assert.equal(await reveal.evaluate(node => getComputedStyle(node, "::after").borderBottomWidth), "2px");
+  await button("显示原句").tap();
+  for (const [needle, head] of [
+    ["TURNED", first.head],
+    ["おりる", second.head],
+    ["回绝", first.head],
+    ["电车", second.head],
+  ]) {
+    await search.fill(needle);
+    assert.equal(await book.locator("li").count(), 1);
+    await book.getByText(head, { exact: true }).waitFor();
+  }
+  assert.equal(requests.length, count);
+  assert.ok(await book.evaluate(node => node.scrollWidth <= node.clientWidth));
+});
+
+test("settings list all public collections with working copy actions and matching discovery links", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article, true);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("https://reader.test/settings");
+  const section = page.locator(".settings-api");
+  await section.waitFor();
+  assert.equal(await section.getByRole("heading").innerText(), "公开接口");
+  assert.doesNotMatch(await section.innerText(), /JSON|无需登录/);
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => (document.body.dataset.copied = text) } }));
+  for (const [label, scope] of [
+    ["生词本", "wordbook"],
+    ["划线", "highlights"],
+    ["收藏", "favorites"],
+  ]) {
+    const path = "/api/public/" + scope;
+    const link = section.getByRole("link", { name: label + "公开 JSON" });
+    assert.equal(await link.getAttribute("href"), path);
+    assert.equal(await link.getAttribute("target"), "_blank");
+    assert.equal(await page.locator('head link[rel="alternate"][type="application/json"][href="' + path + '"]').count(), 1);
+    const address = link.locator("code");
+    assert.equal(await address.innerText(), path);
+    assert.ok(await address.evaluate(node => node.scrollWidth <= node.clientWidth && node.clientHeight <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight))));
+    const button = section.getByRole("button", { name: "复制" + label + "接口地址" });
+    await link.focus();
+    await page.keyboard.press("Tab");
+    assert.ok(await button.evaluate(node => node === document.activeElement));
+    assert.equal(await button.evaluate(node => getComputedStyle(node, "::after").borderBottomWidth), "2px");
+    await button.tap();
+    assert.equal(await page.locator("body").getAttribute("data-copied"), "https://reader.test" + path);
+    assert.equal(await button.innerText(), "已复制");
+    assert.equal(await section.getByText("已复制").count(), 1);
+    assert.ok(await address.evaluate(node => node.clientHeight <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight))));
+    assert.equal(await button.evaluate(node => getComputedStyle(node, "::after").content), "none");
+  }
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+});
+
+test("closing the wordbook while saving keeps a late failure out of the next selection", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article, true);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => {
+    finish = resolve;
+  });
+  await page.route("https://reader.test/read/highlight/abc123", async route => {
+    if (route.request().method() === "GET") return route.fallback();
+    const body = new URLSearchParams(route.request().postData()!);
+    assert.equal(body.get("action"), "save-word");
+    await pending;
+    await route.fulfill({ status: 503, json: { error: "迟到的保存错误" } });
+  });
+  await page.goto("https://reader.test/e-reader/r/abc123");
+  await page.locator("#body-body [data-paragraph]").first().press("Enter");
+  const posted = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/read/highlight/abc123"));
+  await button("生词").tap();
+  const request = await posted;
+  await page.getByText("正在收录…").waitFor();
+  await button("关闭生词本").tap();
+  const zen = page.getByRole("dialog", { name: "专注摘录" });
+  await zen.waitFor();
+  finish();
+  await (await request.response())!.finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await page.getByText("迟到的保存错误").count(), 0);
+  assert.equal(await page.getByRole("dialog").count(), 1);
+  assert.ok(await zen.isVisible());
+  assert.ok(await button("生词").isEnabled());
 });

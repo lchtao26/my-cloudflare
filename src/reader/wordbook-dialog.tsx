@@ -1,120 +1,128 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { editionPrefix } from "./edition.ts";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ReaderDialog } from "./dialog.tsx";
-import type { StudyEntry, StudyLesson, StudySentence } from "./study.ts";
-import type { PublicCursorPage } from "./data.ts";
-import { publicWordbookPath, wordKey, type SavedWord } from "./wordbook.ts";
-import { submitReaderAction } from "./submit-action.ts";
+import { ReaderIcon } from "./icons.tsx";
+import { Speak, useSpeech, type Speech } from "./speech.tsx";
+import { bookKey, type WordContext, type SavedWord } from "./wordbook.ts";
+import { submitReaderAction, type ReaderActionResult } from "./submit-action.ts";
 import { readSessionQuery, readWordbook } from "./queries.ts";
 import { ReaderError } from "./request.ts";
-
-const bookKey = ["reader", "wordbook"];
-type Source = { code: string; selection: Record<string, string> };
-const WordbookContext = createContext<(Source & { saved: string[]; lookupPending: boolean; unavailable: boolean }) | null>(null);
-
-export function WordbookProvider({ code, selection, lesson, children }: Source & { lesson?: StudyLesson; children: ReactNode }) {
-  const keys = lesson ? lesson.sentences.flatMap(sentence => sentence.entries.map(entry => wordKey(lesson.lang, entry.head))) : [];
-  const matches = useQuery({
-    queryKey: [...bookKey, "matches", keys],
-    enabled: keys.length > 0,
-    queryFn: ({ signal }) => {
-      const body = new URLSearchParams();
-      for (const key of keys) body.append("key", key);
-      return readWordbook<string[]>(body, signal);
-    },
-    staleTime: 60_000,
-  });
-  return <WordbookContext.Provider value={{ code, selection, saved: matches.data || [], lookupPending: matches.isPending, unavailable: matches.isError }}>{children}</WordbookContext.Provider>;
-}
 
 function writeError(error: Error) {
   return error instanceof ReaderError && error.requiresPin ? "登录已过期，请重新登录。" : error.message;
 }
 
-export function SaveWordButton({ entry, lang, sentence, index, noticeId }: { entry: StudyEntry; lang: string; sentence: StudySentence; index: number; noticeId: string }) {
-  const book = useContext(WordbookContext);
-  const client = useQueryClient();
-  const save = useMutation({
-    retry: false,
-    mutationFn: async () => {
-      if (!book) throw new Error("选区无效。");
-      const { field, ranges } = book.selection;
-      const { head, word, reading, headReading, pos, gloss } = entry;
-      await submitReaderAction(book.code, { type: "save-word", data: { field, ranges, sentence: String(index), lang, head, word, reading, headReading: headReading || "", pos, gloss, meaning: sentence.meaning } });
-    },
-    onSuccess: async () => {
-      await client.cancelQueries({ queryKey: [...bookKey, "matches"] });
-      await client.invalidateQueries({ queryKey: bookKey });
-    },
-  });
-  const saved = book?.saved.includes(wordKey(lang, entry.head)) || (save.isSuccess && (book?.lookupPending || book?.unavailable));
-  return (
-    <>
-      <button className="wordbook-save" type="button" aria-describedby={noticeId} disabled={saved || !book || save.isPending} onClick={() => save.mutate()}>
-        {saved ? "已加入单词本" : save.isPending ? "保存中…" : "加入单词本"}
-      </button>
-      <span id={noticeId} className="wordbook-notice">
-        {saved ? "该词已在公开单词本中。" : "加入后，词条、原句和译文将公开。"}
-      </span>
-      {save.error && (
-        <span className="wordbook-save-error" role="alert">
-          {writeError(save.error)}
-        </span>
-      )}
-      {save.isSuccess && book?.unavailable && (
-        <span className="wordbook-save-error" role="status">
-          已保存，暂时无法刷新。
-        </span>
-      )}
-    </>
-  );
+// Match wordbookPage's SQLite lower() and field order.
+function fold(text: string) {
+  return text.replace(/[A-Z]+/g, letters => letters.toLowerCase());
 }
 
-function WordDetail({ item }: { item: SavedWord }) {
+function searchableText(item: SavedWord) {
+  const contexts = item.contexts.flatMap(c => [c.text, c.before, c.after, c.title, c.author, c.source, c.chapter]);
+  return fold([item.head, item.word, item.reading, item.headReading, item.gloss, item.text, item.meaning, ...contexts].join("\n"));
+}
+
+function Context({ context, lang }: { context: WordContext; lang: string }) {
+  const { offset, text, word, before, after, title, source, author, chapter, shareUrl } = context;
   return (
-    <>
-      <div className="wordbook-word">
-        <strong lang={item.lang}>{item.head}</strong>
-        {(item.headReading || (item.head === item.word && item.reading)) && <span>{item.headReading || item.reading}</span>}
-      </div>
-      {item.head !== item.word && (
-        <div className="wordbook-form">
-          原文：<span lang={item.lang}>{item.word}</span>
-          {item.reading && ` · ${item.reading}`}
-        </div>
-      )}
-      <p className="wordbook-gloss">
-        <span className="wordbook-form">{item.pos} </span>
-        {item.gloss}
-      </p>
-      <blockquote>
-        <p lang={item.lang}>{item.text}</p>
-        <p>{item.meaning}</p>
+    <div className="word-context">
+      <blockquote lang={lang}>
+        {before && <p className="word-adjacent">{before}</p>}
+        <p>
+          {offset === null ? (
+            text
+          ) : (
+            <>
+              {text.slice(0, offset)}
+              <strong>{word}</strong>
+              {text.slice(offset + word.length)}
+            </>
+          )}
+        </p>
+        {after && <p className="word-adjacent">{after}</p>}
       </blockquote>
-    </>
+      <a href={shareUrl} target="_blank" rel="noopener noreferrer">
+        <span>
+          <span>{title || "查看出处"}</span>
+          {(author || source || chapter) && <span>{[author, source, chapter].filter(Boolean).join(" · ")}</span>}
+        </span>
+        <ReaderIcon name="external" size={15} />
+      </a>
+    </div>
   );
 }
 
-export function WordbookDialog({ dismiss }: { dismiss: () => void }) {
-  const prefix = editionPrefix();
+function WordDetail({ item, speech, expanded, hidden, toggle, children }: { item: SavedWord; speech: Speech; expanded: boolean; hidden: boolean; toggle: () => void; children: ReactNode }) {
+  const reading = item.headReading || (item.head === item.word && item.reading);
+  const latest = item.contexts[0];
+  return (
+    <li>
+      <div className="wordbook-row">
+        <button type="button" className="word-summary" aria-expanded={expanded} onClick={toggle}>
+          <span className="word-label">
+            <strong lang={item.lang}>{item.head}</strong>
+            {item.contexts.length > 1 && <span>{item.contexts.length} 处</span>}
+          </span>
+          {!hidden && !expanded && <span className="word-preview">{latest?.text || item.text}</span>}
+          <ReaderIcon name="next" size={15} />
+        </button>
+        <Speak id={item.id} label={item.head} text={item.lang === "ja" && reading ? reading : item.head} lang={item.lang} speech={speech} />
+      </div>
+      {expanded && (
+        <>
+          {item.gloss && <p className="word-definition">{[reading, item.pos, item.gloss].filter(Boolean).join(" · ")}</p>}
+          {item.contexts.map(context => (
+            <Context key={context.id} context={context} lang={item.lang} />
+          ))}
+          {item.meaning && <p className="word-definition">{item.meaning}</p>}
+          {children && <div className="wordbook-actions">{children}</div>}
+        </>
+      )}
+    </li>
+  );
+}
+
+export function WordbookDialog({ dismiss, saving = false, saved }: { dismiss: () => void; saving?: boolean; saved?: ReaderActionResult }) {
   const client = useQueryClient();
+  const speech = useSpeech();
   const session = useQuery(readSessionQuery());
   const signedIn = session.data?.authenticated === true;
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
+  const [composing, setComposing] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [deleting, setDeleting] = useState("");
-  useEffect(() => {
-    const timer = window.setTimeout(() => setQuery(search.trim()), 250);
-    return () => window.clearTimeout(timer);
-  }, [search]);
   const list = useInfiniteQuery({
+    enabled: !saving,
     queryKey: [...bookKey, "list", query],
     initialPageParam: "",
-    queryFn: ({ signal, pageParam }) => readWordbook<PublicCursorPage<SavedWord>>(new URLSearchParams({ q: query, cursor: pageParam }), signal),
+    queryFn: ({ signal, pageParam }) => readWordbook(new URLSearchParams({ q: query, cursor: pageParam }), signal),
     getNextPageParam: last => last.nextCursor || undefined,
   });
-  const words = list.data?.pages.flatMap(page => page.items) || [];
+  const complete = !query && !!list.data && !list.hasNextPage;
+  useEffect(() => {
+    if (complete || composing || search === query) return;
+    const timer = window.setTimeout(() => setQuery(search), 65);
+    return () => window.clearTimeout(timer);
+  }, [complete, composing, search, query]);
+
+  const items = useMemo(() => list.data?.pages.flatMap(page => page.items) || [], [list.data]);
+  const index = useMemo(() => (complete ? items.map(searchableText) : []), [complete, items]);
+  const waiting = !complete && search !== query;
+  const needle = fold(search);
+  const words = waiting ? [] : complete && needle ? items.filter((_, i) => index[i].includes(needle)) : items;
+  const count = list.hasNextPage ? `已显示 ${words.length} 个词` : `${words.length} 个词`;
+
+  function updateSearch(input: HTMLInputElement) {
+    const value = input.value.trim();
+    if (value === search) return;
+    setSearch(value);
+    if (!value) setQuery("");
+    setExpanded({});
+    setDeleting("");
+    input.closest("dialog")?.scrollTo(0, 0);
+  }
   const remove = useMutation({
     retry: false,
     mutationFn: (item: SavedWord) => submitReaderAction(item.code, { type: "delete-word", data: { id: item.id } }),
@@ -124,34 +132,49 @@ export function WordbookDialog({ dismiss }: { dismiss: () => void }) {
     },
   });
   return (
-    <ReaderDialog id="wordbook-dialog" label="单词本" dismiss={dismiss}>
+    <ReaderDialog id="wordbook-dialog" label="生词本" dismiss={dismiss}>
       <div className="wordbook-shell reader-column">
         <header className="wordbook-header">
-          <h1>单词本</h1>
-          <button type="button" onClick={event => event.currentTarget.closest("dialog")?.close()} aria-label="关闭单词本">
-            关闭
-          </button>
-        </header>
-        <div className="wordbook-controls">
-          <input
-            aria-label="搜索单词本"
-            type="search"
-            maxLength={200}
-            value={search}
-            onChange={event => {
-              setSearch(event.currentTarget.value);
-              setDeleting("");
-            }}
-            placeholder="搜索单词、释义或原句"
-          />
-          <div className="wordbook-count">
-            <span role="status">{list.isPending || search.trim() !== query ? "正在查找…" : list.hasNextPage ? `已显示 ${words.length} 个词` : `${words.length} 个词`}</span>
-            <a href={publicWordbookPath} target="_blank" rel="noopener noreferrer">
-              公开 JSON
-            </a>
+          <div className="wordbook-title">
+            <h1>生词本</h1>
+            <span role="status">{saving ? "正在收录…" : waiting || (list.isPending && !list.isPaused) ? "正在查找…" : list.data ? count : ""}</span>
+            <button type="button" onClick={event => event.currentTarget.closest("dialog")?.close()} aria-label="关闭生词本">
+              <ReaderIcon name="close" />
+            </button>
           </div>
-        </div>
-        {list.error && (
+          <div className="wordbook-controls">
+            <label className="wordbook-search">
+              <ReaderIcon name="search" size={18} />
+              <input
+                aria-label="搜索生词本"
+                type="search"
+                maxLength={200}
+                autoComplete="off"
+                onCompositionStart={() => setComposing(true)}
+                onCompositionEnd={event => {
+                  setComposing(false);
+                  updateSearch(event.currentTarget);
+                }}
+                onChange={event => {
+                  if (!composing) updateSearch(event.currentTarget);
+                }}
+                placeholder="生词、原句或出处"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setHidden(!hidden);
+                setExpanded({});
+                setDeleting("");
+              }}
+            >
+              {hidden ? "显示原句" : "仅看生词"}
+            </button>
+          </div>
+        </header>
+        {!waiting && list.isPaused && !complete && <p role="status">当前离线，联网后自动重试。</p>}
+        {!waiting && list.error && !list.isFetchNextPageError && (
           <div role="alert">
             {list.error.message}{" "}
             <button type="button" onClick={() => void list.refetch()}>
@@ -159,41 +182,59 @@ export function WordbookDialog({ dismiss }: { dismiss: () => void }) {
             </button>
           </div>
         )}
+        {saved?.added !== undefined && !remove.isSuccess && !search && (
+          <p className="wordbook-hint" role="status">
+            {saved.added ? `已公开收录 ${saved.added} 处语境` : "该语境已收录"}
+          </p>
+        )}
         {remove.error && <p role="alert">{writeError(remove.error)}</p>}
-        {words.length ? (
+        {saving ? (
+          <p className="wordbook-empty">正在提取原句和出处…</p>
+        ) : words.length ? (
           <ul className="wordbook-list">
-            {words.map(item => (
-              <li key={item.id}>
-                <WordDetail item={item} />
-                <div className="wordbook-actions">
-                  <a href={prefix ? prefix + "/s/" + item.code : item.shareUrl} target="_blank" rel="noopener noreferrer">
-                    查看出处
-                  </a>
+            {words.map(item => {
+              const open = expanded[item.id] ?? (!hidden && (Boolean(saved?.wordIds?.includes(item.id)) || (words.length === 1 && !list.hasNextPage)));
+              return (
+                <WordDetail
+                  key={item.id}
+                  item={item}
+                  speech={speech}
+                  expanded={open}
+                  hidden={hidden}
+                  toggle={() => {
+                    setExpanded({ ...expanded, [item.id]: !open });
+                    setDeleting("");
+                  }}
+                >
                   {signedIn &&
                     (deleting === item.id ? (
                       <div className="wordbook-delete">
+                        <span>移除全部语境？</span>
                         <button type="button" disabled={remove.isPending} onClick={() => setDeleting("")}>
                           取消
                         </button>
                         <button type="button" disabled={remove.isPending} onClick={() => remove.mutate(item)}>
-                          确认移除
+                          {remove.isPending ? "移除中…" : "确认移除"}
                         </button>
                       </div>
                     ) : (
-                      <button className="wordbook-remove" type="button" disabled={remove.isPending} aria-label={`从单词本移除 ${item.head}`} onClick={() => setDeleting(item.id)}>
+                      <button className="wordbook-remove" type="button" disabled={remove.isPending} aria-label={`从生词本移除 ${item.head}`} onClick={() => setDeleting(item.id)}>
                         移除
                       </button>
                     ))}
-                </div>
-              </li>
-            ))}
+                </WordDetail>
+              );
+            })}
           </ul>
         ) : (
-          list.isSuccess && <p className="wordbook-empty">{query ? "没有找到匹配的词。" : signedIn ? "选中正文，点「学习」，再从词条中选择「加入单词本」。" : "还没有公开的词条。"}</p>
+          !waiting && list.isSuccess && <p className="wordbook-empty">{search ? "没有找到匹配的词。" : signedIn ? "在正文选中词语，点「生词」即可收录。" : "还没有公开的词条。"}</p>
         )}
-        {list.hasNextPage && (
-          <button type="button" disabled={list.isFetching} onClick={() => void list.fetchNextPage()}>
-            加载更多
+        <div className="wordbook-notice" role="status">
+          {speech.notice && <span>{speech.notice}</span>}
+        </div>
+        {!saving && !waiting && list.hasNextPage && (
+          <button className="wordbook-more" type="button" disabled={list.isFetching || list.isPaused} onClick={() => void list.fetchNextPage()}>
+            {list.isFetchingNextPage ? "加载中…" : list.isFetchNextPageError ? "加载失败，重试" : "加载更多"}
           </button>
         )}
       </div>

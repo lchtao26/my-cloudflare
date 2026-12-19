@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { editionPrefix } from "../reader/edition.ts";
 import { KINDLE_BOOT_SCRIPT } from "../reader/kindle-boot.ts";
 import { readerHref } from "../reader/paths.ts";
-import { publicWordbookPath } from "../reader/wordbook.ts";
+import { publicCollections } from "../reader/public-collections.ts";
 import { EINK_STYLE } from "../reader/style.ts";
 
 export const Route = createRootRoute({
@@ -18,7 +18,7 @@ export const Route = createRootRoute({
       { title: "Reader" },
     ],
     links: [
-      { rel: "alternate", type: "application/json", title: "公开单词本", href: publicWordbookPath },
+      ...publicCollections.map(item => ({ rel: "alternate", type: "application/json", title: "公开" + item.label, href: item.path })),
       { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon.png" },
       { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
       { rel: "manifest", href: "/manifest.webmanifest" },

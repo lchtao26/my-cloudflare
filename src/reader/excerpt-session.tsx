@@ -1,10 +1,9 @@
 import { useState } from "react";
 import { copyText } from "./clipboard.ts";
-import type { ReaderAiAction } from "./explanation-stream.ts";
 import type { MarkdownNode } from "./explanation-markdown.ts";
 import type { ReaderAction } from "./submit-action.ts";
 
-export type ExcerptAiAction = ReaderAction & { type: ReaderAiAction; quote: string };
+export type ExcerptAiAction = ReaderAction & { type: "explain"; quote: string };
 
 export function createExcerptSession(action: ExcerptAiAction) {
   let text = "";

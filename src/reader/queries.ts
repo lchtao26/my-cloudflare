@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
-import { categoryTab, readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderSearchResult } from "./data.ts";
+import { categoryTab, readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderList, type ReaderSearchResult, type PublicCursorPage } from "./data.ts";
+import type { SavedWord } from "./wordbook.ts";
 import { requestJson } from "./request.ts";
 import { articleKey, listKey, cacheRequest } from "./reader-cache.ts";
 
@@ -78,6 +79,6 @@ export function articleQuery(code: string, shared: boolean, category: ReadCatego
   });
 }
 
-export function readWordbook<T>(body: URLSearchParams, signal: AbortSignal) {
-  return requestJson<T>("/api/wordbook", { method: "POST", body, signal, cache: "no-store" }, "单词本读取失败，请重试。");
+export function readWordbook(body: URLSearchParams, signal: AbortSignal) {
+  return requestJson<PublicCursorPage<SavedWord>>("/api/wordbook", { method: "POST", body, signal, cache: "no-store" }, "生词本读取失败，请重试。");
 }
