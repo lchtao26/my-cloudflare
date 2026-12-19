@@ -13,7 +13,7 @@ Readers browse article categories, page through lists, and return to the same it
 
 ## How to get to it (user POV)
 
-Open `/reader`, `/reader?tab=reading`, `/reader?tab=likes` or `/reader?page=2`. Legacy `tab=weekly` and `tab=novel` open 书刊. Select 阅读分类 in the bottom dock. After login open 账户 → 划线 at `/settings?view=highlights`; `/reader?tab=highlights&page=2` redirects there with the page preserved. Use 返回设置 and 首页. Search has its own [journey](search.md).
+Open `/reader`, `/reader?tab=reading`, `/reader?tab=likes` or `/reader?page=2`. Legacy `tab=weekly` and `tab=novel` open 书刊. Repeat on `/e-reader` with the same query. Follow the [paired edition checks](../references/device-matrix.md#compare-reader-editions) for **阅读分类** in the bottom dock. After login open 账户 → 划线 at `/settings?view=highlights`; `/reader?tab=highlights&page=2` redirects there with the page preserved. Use 返回设置 and 首页. Search has its own [journey](search.md).
 
 ## Driving it with Orca
 
