@@ -156,7 +156,7 @@ function form(code: string, query: string, token: string, nonce: string, authent
   ].join("\n");
 }
 
-async function readForm(request: Request, maxBytes = 4096): Promise<URLSearchParams | null> {
+export async function readForm(request: Request, maxBytes = 4096): Promise<URLSearchParams | null> {
   if (!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/x-www-form-urlencoded")) return null;
   if (!request.body) return null;
   const reader = request.body.getReader();

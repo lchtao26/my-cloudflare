@@ -1,5 +1,6 @@
 import { PIN_DARK_STYLE, PIN_STYLE } from "./favorite.ts";
 import { SETTINGS_STYLE } from "./settings-style.ts";
+import { wordbookStyle } from "./wordbook-style.ts";
 import { studyStyle } from "./study-style.ts";
 import { ZEN_STYLE } from "./zen-style.ts";
 
@@ -779,6 +780,7 @@ html:not(.kindle-scribe) .article-sheet[open][data-sheet-dragging] { animation: 
 
   ZEN_STYLE,
   studyStyle,
+  wordbookStyle,
   SETTINGS_STYLE,
 
   "#explanation-text ul{list-style:disc}#explanation-text ol{list-style:decimal}#explanation-text ul,#explanation-text ol{padding-left:1.5em}#explanation-text li,#explanation-text li:last-child{border:0;padding:0;margin:0}#explanation-text h1,#explanation-text h2,#explanation-text h3,#explanation-text h4,#explanation-text h5,#explanation-text h6{font-size:1em;line-height:1.6;margin:0.85em 0;font-weight:700}#explanation-text blockquote{border-left:2px solid var(--rule);margin:0.85em 0;padding-left:0.75em}#explanation-text pre{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}#explanation-text pre,#explanation-text code{font-family:monospace;font-size:0.95em}",

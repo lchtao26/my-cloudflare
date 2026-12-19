@@ -57,6 +57,7 @@ export const studyStyle = `
 }
 .study-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   min-height: 44px;
   margin-bottom: 14px;

@@ -48,6 +48,11 @@ export default Sentry.withSentry(sentryOptions, {
     if (progressMatch) return readProgress(request, env.HIGHLIGHTS_DB, progressMatch[1]!);
     const isPrivatePage = /^\/(?:reader|settings|r\/[A-Za-z0-9]{6})\/?$/.test(url.pathname);
     if (!isPrivatePage && !/^\/s\/[A-Za-z0-9]{6}\/?$/.test(url.pathname)) {
+      if (import.meta.env.DEV && url.pathname.startsWith("/api/public/") && request.headers.get("X-Forwarded-Host") === url.host) {
+        const headers = new Headers(request.headers);
+        headers.delete("X-Forwarded-Host");
+        return worker.fetch(new Request(request, { headers }), env, ctx);
+      }
       return worker.fetch(request, env, ctx);
     }
     if (request.method !== "GET" && request.method !== "HEAD") {

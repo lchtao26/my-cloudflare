@@ -6,6 +6,7 @@ import { readAiProvider, rememberAiProvider } from "../src/reader/ai-provider.ts
 import { performAction, reconcileArticleOnError, articleQuery, ReaderError } from "../src/reader/queries.ts";
 import type { ReaderArticle, ReaderParagraph } from "../src/reader/data.ts";
 import { canonicalText } from "../src/reader/highlight-anchor.ts";
+import { parseStudyDetail } from "../src/reader/study-detail.ts";
 
 function paragraph(quote: string, start = 0): ReaderParagraph {
   return { quote, start, end: start + canonicalText(quote).length, parts: [{ text: quote }] };
@@ -350,6 +351,54 @@ test("study times out after 150 seconds and rejects a malformed completed lesson
   fetch.mock.mockImplementation(async () => output("仅一段普通解释"));
   await assert.rejects(runDirectAi(config, article, request), error => error instanceof DirectError && error.status === 502);
   assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("direct study detail posts only the chosen sentence and focus and returns validated JSON", async t => {
+  const detail = '["Second thoughts are normal.","改变想法很正常。","这里的 Second 指什么？","它表示最初想法之后产生的想法。"]';
+  const request = { type: "study", data: { field: "original", start: "0", end: "29", quote: "First sentence. Second sentence.", focus: "Second", sentence: "1", context: "paragraph", provider: "openai" } } as const;
+  let responseText = detail;
+  const fetch = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (input === "/read/highlight/abcdef") {
+      if (!init?.method) return Response.json({ csrf: "csrf", authenticated: true });
+      const form = init.body as URLSearchParams;
+      for (const key of ["quote", "focus", "sentence"] as const) assert.equal(form.get(key), request.data[key]);
+      assert.equal(form.get("action"), "study");
+      assert.equal(form.get("direct"), "1");
+      assert.equal(form.get("stream"), null);
+      return Response.json({ direct: config });
+    }
+    assert.equal(input, "https://api.openai.com/v1/responses");
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, "gpt-5.4");
+    assert.equal(body.store, false);
+    assert.equal(body.stream, undefined);
+    assert.equal(body.max_output_tokens, 800);
+    assert.deepEqual(JSON.parse(body.input.split("\n").at(-1).slice("数据：".length)), { 原句: "Second sentence.", 目标: "Second" });
+    assert.doesNotMatch(body.input, /First sentence|译文标题/);
+    return output(responseText);
+  });
+  assert.deepEqual(await performAction("abcdef", request, undefined, undefined, article), { explanation: detail });
+  assert.equal(fetch.mock.callCount(), 3);
+
+  for (const changes of [{ focus: "First" }, { focus: "" }, { focus: " Second" }, { sentence: "" }, { sentence: "2" }, { sentence: "-1" }, { sentence: "01" }]) {
+    await assert.rejects(runDirectAi(config, article, { ...request.data, action: "study", ...changes }), error => error instanceof DirectError && error.status === 400);
+  }
+  await assert.rejects(runDirectAi(config, article, { ...request.data, action: "study", quote: "First sentence. Second fragment." }), error => error instanceof DirectError && error.status === 409);
+  assert.equal(fetch.mock.callCount(), 3);
+
+  responseText = '["One example only"]';
+  await assert.rejects(
+    runDirectAi(config, article, { ...request.data, action: "study" }, undefined, () => assert.fail("unexpected detail stream")),
+    error => error instanceof DirectError && error.status === 502,
+  );
+  assert.equal(fetch.mock.callCount(), 4);
+});
+
+test("study detail requires four nonempty strings in a JSON array", () => {
+  assert.deepEqual(parseStudyDetail('  [" Example. ","例句。","问题？","答案。"]  '), { example: "Example.", translation: "例句。", question: "问题？", answer: "答案。" });
+  for (const invalid of ['["", "译文", "问题", "答案"]', '["词", "译文", "问题", "   "]', '["词", "译文", null, "答案"]', '["词", "译文", "问题"]', '["词", "译文", "问题", "答案", "多余"]', '{"example":"词","translation":"译文","question":"问题","answer":"答案"}', '```json\n["词","译文","问题","答案"]\n```']) {
+    assert.equal(parseStudyDetail(invalid), undefined);
+  }
 });
 
 test("a blocked OpenAI request makes no 302 call until the reader switches providers", async t => {

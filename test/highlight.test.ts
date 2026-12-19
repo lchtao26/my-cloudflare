@@ -1395,6 +1395,66 @@ test("study reuses authenticated selection and streaming without saving a highli
   assert.equal((sql.prepare("SELECT count(*) AS n FROM highlights").get() as { n: number }).n, 0);
 });
 
+test("proxy study detail validates the selection and sends only the focused sentence and word", async t => {
+  const { db, sql } = database();
+  t.after(() => sql.close());
+  const env = { ...sessionEnv, HIGHLIGHTS_DB: db, AI302_API_KEY: "proxy-key", OPENAI_API_KEY: "official-key" };
+  const { csrf, cookie } = await highlightSession(env);
+  const excerpt = structuredClone(page);
+  excerpt.properties.正文.rich_text[0]!.plain_text = "First sentence. Skip. Second sentence.";
+  const ranges = [
+    { start: 0, end: 14, quote: "First sentence." },
+    { start: 19, end: 34, quote: "Second sentence." },
+  ];
+  const detail = '["My second try was better.","我第二次做得更好。","Second 指哪个顺序？","它指第一个之后的位置。"]';
+  let upstream = 0;
+  let malformed = false;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/data_sources/source/query")) return Response.json({ results: [excerpt] });
+    assert.equal(input, "https://api.302ai.cn/v1/responses");
+    assert.equal(init?.redirect, "manual");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("Authorization"), "Bearer proxy-key");
+    assert.equal(headers.get("Accept"), "application/json");
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, "gpt-5.4");
+    assert.equal(body.store, false);
+    assert.equal(body.stream, undefined);
+    assert.deepEqual(JSON.parse(body.input.split("\n").at(-1).slice("数据：".length)), { 原句: "Second sentence.", 目标: "Second" });
+    assert.doesNotMatch(body.input, /First sentence|Skip\.|测试/);
+    upstream++;
+    return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: malformed ? '["one field"]' : detail }] }] });
+  });
+  const post = (changes: Record<string, string> = {}, append?: [string, string]) => {
+    const body = new URLSearchParams({ csrf, action: "study", field: "original", ranges: JSON.stringify(ranges), focus: "Second", sentence: "1", save: "1", stream: "1", context: "paragraph", provider: "ai302", ...changes });
+    if (append) body.append(...append);
+    return worker.fetch(new Request(url, { method: "POST", headers: { Origin: origin, Cookie: cookie, Accept: "application/json" }, body }), env);
+  };
+
+  const invalidTargets: Record<string, string>[] = [{ focus: "First" }, { focus: "" }, { sentence: "" }, { sentence: "2" }];
+  for (const changes of invalidTargets) assert.equal((await post(changes)).status, 400);
+  assert.equal((await post({}, ["focus", "First"])).status, 400);
+  assert.equal((await post({}, ["sentence", "0"])).status, 400);
+  assert.equal((await post({ ranges: JSON.stringify([ranges[0], { start: 19, end: 34, quote: "Second fragment." }]) })).status, 409);
+  assert.equal(upstream, 0);
+
+  const direct = await post({ provider: "openai", direct: "1" });
+  assert.equal(direct.status, 200);
+  assert.deepEqual(await direct.json(), { ok: true, favorite: true, direct: { kind: "openai", apiKey: "official-key" } });
+  assert.equal((await post({ provider: "openai", direct: "1", focus: "First" })).status, 400);
+  assert.equal(upstream, 0);
+
+  const response = await post();
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, favorite: true, explanation: detail });
+  malformed = true;
+  const invalidResponse = await post();
+  assert.equal(invalidResponse.status, 502);
+  assert.deepEqual(await invalidResponse.json(), { error: "未能生成完整单词详解，请稍后再试。" });
+  assert.equal(upstream, 2);
+  assert.equal((sql.prepare("SELECT count(*) AS n FROM highlights").get() as { n: number }).n, 0);
+});
+
 test("proxy explanation delivers text before completion and returns saved highlights", { timeout: 3000 }, async t => {
   const { db, sql } = database();
   t.after(() => sql.close());

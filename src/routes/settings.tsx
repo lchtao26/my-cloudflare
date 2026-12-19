@@ -7,6 +7,7 @@ import { CategoryList } from "../reader/category-list.tsx";
 import { readPage } from "../reader/data.ts";
 import { ReaderIcon } from "../reader/icons.tsx";
 import { listQuery, readerSearch, readSessionQuery } from "../reader/queries.ts";
+import { WordbookDialog } from "../reader/wordbook-dialog.tsx";
 
 export const Route = createFileRoute("/settings")({
   ssr: false,
@@ -22,6 +23,7 @@ function AccountSettings() {
   const { view, page = 1 } = Route.useSearch();
   const { readerListCategory, readerListPage, fromReaderSettings } = useLocation({ select: location => location.state });
   const title = useRef<HTMLHeadingElement>(null);
+  const [wordbookOpen, setWordbookOpen] = useState(false);
   const inHighlights = view === "highlights";
   useLayoutEffect(() => {
     if (title.current) title.current.focus({ preventScroll: true });
@@ -55,14 +57,17 @@ function AccountSettings() {
       </>
     );
   return (
-    <main className="reader-surface settings-page">
-      {header}
-      <AccountOptions />
-    </main>
+    <>
+      <main className="reader-surface settings-page">
+        {header}
+        <AccountOptions openWordbook={() => setWordbookOpen(true)} />
+      </main>
+      {wordbookOpen && <WordbookDialog dismiss={() => setWordbookOpen(false)} />}
+    </>
   );
 }
 
-function AccountOptions() {
+function AccountOptions({ openWordbook }: { openWordbook: () => void }) {
   const session = useQuery(readSessionQuery());
   const { data } = useQuery(listQuery("highlights", 1));
   const latest = data?.kind === "highlights" ? data.items[0] : undefined;
@@ -87,6 +92,13 @@ function AccountOptions() {
         </span>
         <ReaderIcon name="next" size={16} />
       </Link>
+      <button type="button" className="settings-row settings-section" aria-label="单词本" aria-haspopup="dialog" onClick={openWordbook}>
+        <span className="settings-label">
+          单词本
+          <span className="settings-detail">浏览和搜索公开词条</span>
+        </span>
+        <ReaderIcon name="next" size={16} />
+      </button>
       {session.data?.authenticated && <ProviderSettings openaiAvailable={session.data.openaiAvailable} />}
     </>
   );

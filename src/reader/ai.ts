@@ -2,7 +2,8 @@ import type { ReaderArticle, ReaderParagraph } from "./data.ts";
 import { canonicalText } from "./highlight-anchor.ts";
 import { explanationMarkdown, type MarkdownNode } from "./explanation-markdown.ts";
 import { checkAbort, InvalidExplanationStream, isReaderAiAction, readStreamLines, type ReaderAiAction } from "./explanation-stream.ts";
-import { completeStudy, studyBody } from "./study.ts";
+import { parseStudyDetail, studyDetailBody, type StudyDetailTarget } from "./study-detail.ts";
+import { completeStudy, studyBody, studySentences } from "./study.ts";
 
 export type ReaderDirectConfig = { kind: "openai"; apiKey: string };
 type Range = { start: number; end: number; quote: string };
@@ -84,7 +85,8 @@ async function readAiText(response: Response, signal?: AbortSignal, onDelta?: (d
   return explanation;
 }
 
-export function readerAiRequest(type: ReaderAiAction, title: string, context: string, quote: string) {
+export function readerAiRequest(type: ReaderAiAction, title: string, context: string, quote: string, detail?: StudyDetailTarget) {
+  if (type === "study" && detail) return { type: "study-detail" as const, body: studyDetailBody(detail), label: "单词详解", resultLabel: "单词详解", timeout: 60_000 };
   return type === "study" ? { type, quote, body: studyBody(title, context, quote), label: "学习", resultLabel: "学习内容", timeout: 150_000 } : { type, body: explainBody(title, context, quote), label: "解释", resultLabel: "解释", timeout: 60_000 };
 }
 
@@ -93,7 +95,8 @@ export type ReaderAiRequest = ReturnType<typeof readerAiRequest>;
 export async function readAiResult(response: Response, request: ReaderAiRequest, signal?: AbortSignal, onDelta?: (delta: string) => void): Promise<{ explanation: string; markdown?: MarkdownNode[] }> {
   const explanation = await readAiText(response, signal, onDelta);
   if (request.type === "explain") return { explanation, markdown: explanationMarkdown(explanation) };
-  if (!completeStudy(request.quote, explanation)) throw new InvalidExplanationStream();
+  const complete = request.type === "study-detail" ? parseStudyDetail(explanation) : completeStudy(request.quote, explanation);
+  if (!complete) throw new InvalidExplanationStream();
   return { explanation };
 }
 
@@ -103,6 +106,16 @@ export class DirectError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+export function studyDetailTarget(quote: string, data: URLSearchParams): StudyDetailTarget | undefined {
+  const focus = data.get("focus");
+  const index = data.get("sentence");
+  if (focus === null && index === null) return;
+  if (!focus || focus !== focus.trim() || index === null || !/^(0|[1-9]\d{0,3})$/.test(index) || data.getAll("focus").length !== 1 || data.getAll("sentence").length !== 1) throw new DirectError("学习词条无效。", 400);
+  const sentence = studySentences(quote)[Number(index)];
+  if (!sentence || !sentence.includes(focus)) throw new DirectError("学习词条无效。", 400);
+  return { sentence, focus };
 }
 
 async function directAi(config: ReaderDirectConfig, request: ReaderAiRequest, signal?: AbortSignal, onText?: (text: string) => void) {
@@ -203,11 +216,12 @@ export async function runDirectAi(config: unknown, article: ReaderArticle, data:
   if (direct?.kind !== "openai" || typeof direct.apiKey !== "string" || !direct.apiKey.trim()) throw new DirectError("OpenAI 直连配置不可用，请联系管理员。", 503);
   if (!isReaderAiAction(data.action)) throw new DirectError("操作无效。", 400);
   const paragraphs = data.field === article.field ? article.body : data.field === "original" ? article.original : data.field === "terms" ? article.terms : [];
-  const ranges = selectionRanges(new URLSearchParams(data));
+  const params = new URLSearchParams(data);
+  const ranges = selectionRanges(params);
   const text = canonicalText(paragraphs.map(paragraph => paragraph.quote).join(""));
   if (ranges.some(range => text.slice(range.start, range.end) !== canonicalText(range.quote))) throw new DirectError("正文已更新，请刷新后重试。", 409);
-  const start = ranges[0]!.start;
   const selectedQuote = ranges.map(range => range.quote).join("\n");
-  const context = explainParagraphContext(paragraphs, start, data.context || "");
-  return directAi({ kind: direct.kind, apiKey: direct.apiKey.trim() }, readerAiRequest(data.action, article.item.title, context, selectedQuote), signal, onText);
+  const detail = data.action === "study" ? studyDetailTarget(selectedQuote, params) : undefined;
+  const context = detail ? "" : explainParagraphContext(paragraphs, ranges[0]!.start, data.context || "");
+  return directAi({ kind: direct.kind, apiKey: direct.apiKey.trim() }, readerAiRequest(data.action, article.item.title, context, selectedQuote, detail), signal, detail ? undefined : onText);
 }

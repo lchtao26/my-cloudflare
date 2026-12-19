@@ -86,7 +86,7 @@ RSS 条目只输出标题、指向水墨屏详情页 `/r/{6 位短码}` 的链�
 
 分类栏显示「全部、阅读、收藏」。阅读在 RSS 视图内筛选，匹配文春电子版（原文链接或备注包含 `bunshun.jp/denshiban/articles/`）或「提取来源」为 epub 的电子书。「收藏」读取 `NOTION_EXCERPTS_FAVORITES_VIEW_ID` 配置的「已收藏」视图，沿用该视图的筛选，并按最后修改时间倒序排列。每个分类每次加载 10 条。
 
-访客可浏览列表、正文和公开划线。分享页 `/s/{短码}` 只展示文章，不展示划线。登录后可同步进度、修改收藏和划线、使用解释和学习。点列表右上角的「登录」并输入六位密码。浏览器会记住登录状态 30 天。
+访客可浏览列表、正文、公开划线和单词本。分享页 `/s/{短码}` 只展示文章，不展示划线。登录后可同步进度、修改收藏和划线、使用解释和学习。点列表右上角的「登录」并输入六位密码。浏览器会记住登录状态 30 天。
 
 点首页右上角的账户图标进入账户设置页 `/settings`。页面顶部显示登录状态，「划线」入口预览最近的摘录。点开可查看全部划线。登录后点「AI 服务」可切换服务，点「退出登录」后需再次确认。从列表进入设置后，返回时会保留原来的分类和阅读位置。
 
@@ -109,8 +109,14 @@ RSS 条目只输出标题、指向水墨屏详情页 `/r/{6 位短码}` 的链�
 登录后，用浏览器选中文字或进入 Zen，点「解释」可查看当前范围的解释。顶部用引号标出摘录，长摘录可以展开。解释随生成逐步显示，连接中断时保留已收到的文字，可手动重试。服务未配置时，可点「复制摘录」复制当前引文。关闭解释会中止当前请求。从 Zen 进入时会保留选区，从划线工具栏进入时会回到正文。分享页没有此操作。
 
 - 「解释」使用 `gpt-6-luna`。选区最多 1500 个非空白 UTF-16 代码单元。主动选中文字再解释会先保存划线。没有选中文字时，解释整段或当前句都不会自动保存划线。从划线工具栏解释已有划线时不会重复保存。阅读器只渲染允许的 Markdown 元素。
-- 点「学习」先读选文的中文释义和语法提示，再按原文顺序查看词条、读音和双语例句。点原文中的词可跳到词条，点「看原文」可回到对应位置。基础词默认折叠。长段落按句选取重点词和搭配。点「深入了解」可查看这次生成的追问和回答。
-- 「学习」使用相同的选区上限和上下文范围，调用 `gpt-5.4`，不会自动保存划线。英语用音标，日语用假名。日语音调由模型提供，仅供参考。朗读只用浏览器提供的本机语音，设备没有相应语音时仍可看注音。关闭学习页会中止生成和朗读。
+- 点「学习」先读句意和用法提示，再看重点词和搭配。短选文每句至少一条，长选文逐句翻译、全段精选，提示模型最多给出 8 条。点原文中的词可跳到词条，点「看原文」可回到对应位置。想专门学某个词，可以单独选中它。
+- 点「深入了解」才会额外请求当前词的例句、译文和问答，模型只收到目标词和所在句。关闭学习页会中止生成和朗读。同一页面内，同一服务、文章和选区的完整结果可复用 30 分钟，刷新页面后失效。失败后可手动重试。
+- 「学习」使用 `gpt-5.4`，按选文长度调整输出上限，截取邻近上下文帮助消歧。不会自动保存划线。英语用音标，日语用假名。日语音调由模型提供，仅供参考。朗读只用浏览器提供的本机语音。
+
+#### 公开单词本
+
+- 点「加入单词本」会公开词头、原文词形、读音、词性、释义、选区中的原句、译文和出处。只选一个词时，原句只包含这个词。单词本和划线共用 D1，按语言和词头去重，保留首次保存的语境。仅点「学习」不会发布词条。以前保存在本机的词条不会自动上传。
+- 从「账户设置」或学习页打开「单词本」。访客可以搜索和查看出处。登录后可以添加词条，移除时需确认。点「公开 JSON」可获取外部应用使用的地址。
 
 #### 配置两种服务
 
@@ -150,15 +156,16 @@ npm run dev -- --host 0.0.0.0
 
 ## 开放 JSON API
 
-提供两个无需密钥的只读开放 JSON 接口，支持游标分页、`GET` / `HEAD` / `OPTIONS` 与跨域访问（`Access-Control-Allow-Origin: *`、`Access-Control-Expose-Headers: ETag`、预检允许 `If-None-Match`）：
+提供三个无需密钥的只读开放 JSON 接口，支持游标分页、`GET` / `HEAD` / `OPTIONS` 与跨域访问（`Access-Control-Allow-Origin: *`、`Access-Control-Expose-Headers: ETag`、预检允许 `If-None-Match`）：
 
 - `GET /api/public/favorites`：读取 Notion「已收藏」视图（`NOTION_EXCERPTS_FAVORITES_VIEW_ID`）并强制兜底 `已收藏 = true` 筛选，按最后编辑时间倒序返回收藏文章元信息（`code`、`title`、`titleLang`、`originalTitle`、`originalLang`、`source`、`author`、`publisher`、`chapter`、`publishedDate`、`originalUrl`、`shareUrl`、`updatedAt`）。
 - `GET /api/public/highlights`：读取 D1 `highlights` 表，按保存时间与 ID 倒序（`(created_at DESC, id DESC)` keyset 分页）返回划线列表（`id`、`code`、`field`、`quote`、`createdAt`、`shareUrl`、`article`）。
+- `GET /api/public/wordbook` 从 D1 `wordbook` 表按保存时间和 ID 倒序返回公开词条。每条包含 `id`、`lang`、`head`、`word`、`reading`、`headReading`、`pos`、`gloss`、`text`（所在句）、`meaning`（句译）、`code`、`field`、`shareUrl` 和 `createdAt`。外部程序也可从阅读器 HTML 中的 `link[rel="alternate"][type="application/json"]` 发现该接口。上线前需应用 `0005_wordbook.sql`。
 
 查询参数仅允许 `limit`（可选，默认 `20`，范围 `1`–`50`）和 `cursor`（可选，由上一页响应的 `nextCursor` 提供），响应格式统一为 `{ items, hasMore, nextCursor }`。规范查询串顺序为 `cursor` 在前、非默认 `limit` 在后；显式传默认 `limit=20` 或参数顺序颠倒会在访问上游前返回 `308` 规范化重定向以合并边缘缓存键。
 
 安全与缓存设计：
 
-- **最小暴露与域名无关输出**：只输出基于 `PUBLIC_ORIGIN` 构造的公开分享页 `/s/{code}` 链接和公开元信息（避免无域名隔离的 Workers Cache 跨主机投毒），不暴露 Notion 页面 ID、Notion 内部链接、私有阅读页 `/r/` 路径、文章正文、术语或 D1 锚点字段。
+- **最小暴露与域名无关输出**：除主动保存的划线片段和单词本词条外，只输出基于 `PUBLIC_ORIGIN` 构造的公开分享页 `/s/{code}` 链接和公开元信息（避免无域名隔离的 Workers Cache 跨主机投毒），不暴露 Notion 页面 ID、Notion 内部链接、私有阅读页 `/r/` 路径、文章正文、术语或 D1 锚点字段。
 - **防伪造与防缓存穿透**：`cursor` 使用基于 `FAVORITE_SESSION_SECRET` 派生的确定性 HMAC-SHA256 + AES-CTR（SIV）封装并绑定接口作用域；严格校验原始查询串（拒绝空 `?` / 重复 `&` / 百分号编码变体 / 未知或重复参数 / 非法 `limit` / 篡改或伪造 `cursor`）并拒绝 `Authorization` 及 Cloudflare Workers Cache 默认分键的 10 个代理/覆写请求头，全部在访问 Notion/D1 前直接返回 `400`。
-- **Cloudflare Workers Cache 协同**：响应区分浏览器 `Cache-Control: public, max-age=60` 与边缘 `Cloudflare-CDN-Cache-Control`（收藏 `public, max-age=300, stale-while-revalidate=3600, stale-if-error=86400`，划线 `max-age=600`，避免 `s-maxage` 禁用 stale 能力），配合 RFC 9110 弱 `ETag`（支持 `If-None-Match` 返回 `304 Not Modified`）与 `Cache-Tag`（`open-api:favorites` / `open-api:highlights`）。通过阅读器执行收藏/取消收藏或新增/重新定位/删除划线后，Worker 会在 D1/Notion 提交成功后立即通过 `ctx.cache.purge` 主动清理对应标签的边缘缓存。
+- **Cloudflare Workers Cache 协同**：响应区分浏览器 `Cache-Control: public, max-age=60` 与边缘 `Cloudflare-CDN-Cache-Control`（收藏 `public, max-age=300, stale-while-revalidate=3600, stale-if-error=86400`，划线和单词本 `max-age=600`，避免 `s-maxage` 禁用 stale 能力），配合 RFC 9110 弱 `ETag`（支持 `If-None-Match` 返回 `304 Not Modified`）与 `Cache-Tag`（`open-api:favorites` / `open-api:highlights` / `open-api:wordbook`）。通过阅读器执行收藏/取消收藏、新增/重新定位/删除划线或增删词条后，Worker 会在 D1/Notion 提交成功后立即通过 `ctx.cache.purge` 主动清理对应标签的边缘缓存。

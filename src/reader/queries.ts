@@ -284,7 +284,7 @@ async function readExplanationAction(response: Response, signal: AbortSignal | u
 }
 
 export type ReaderAction = {
-  type: "favorite" | "add-later" | "highlight" | "relocate" | "delete" | ReaderAiAction;
+  type: "favorite" | "add-later" | "save-word" | "delete-word" | "highlight" | "relocate" | "delete" | ReaderAiAction;
   data: Record<string, string> & { provider?: ReaderAiProvider };
 };
 
@@ -330,4 +330,8 @@ export async function performAction(code: string, action: ReaderAction, pin?: st
     if (isAbort(error) || error instanceof DirectError) throw error;
     throw new ReaderError("AI 请求失败，请重试。", 502);
   }
+}
+
+export function readWordbook<T>(body: URLSearchParams, signal: AbortSignal) {
+  return requestJson<T>("/api/wordbook", { method: "POST", body, signal, cache: "no-store" }, "单词本读取失败，请重试。");
 }

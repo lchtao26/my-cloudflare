@@ -746,3 +746,84 @@ test("open APIs return uncached 502 when upstream fails and omit body on HEAD", 
   assert.equal(headFail.status, 502);
   assert.equal(await headFail.text(), "");
 });
+
+test("public wordbook publishes only an explicitly saved sentence and supports anonymous paging, search and removal", async t => {
+  const { db, sql } = highlightsDatabase();
+  t.after(() => sql.close());
+  sql.exec(readFileSync("migrations/0005_wordbook.sql", "utf8"));
+  const code = shareCode(42);
+  const quote = "First sentence. Rain fell.";
+  const page = excerptPage(42);
+  page.properties!["正文"] = { type: "rich_text", rich_text: [{ plain_text: quote + " Hidden text." }] };
+  const fetch = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    assert.match(String(input), /data_sources\/source\/query/);
+    return Response.json({ results: [page] });
+  });
+  const env = { HIGHLIGHTS_DB: db, NOTION_TOKEN: "token", NOTION_EXCERPTS_DATA_SOURCE_ID: "source", FAVORITE_PIN: "012345", FAVORITE_SESSION_SECRET: secret, FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => true }) }, PUBLIC_ORIGIN: "https://public.example" };
+  const spy = cacheSpy();
+  const path = origin + "/read/highlight/" + code;
+  const get = await worker.fetch(new Request(path, { headers: { Accept: "application/json" } }), env);
+  const { csrf } = await get.json<{ csrf: string }>();
+  const cookie = get.headers.get("set-cookie")!.split(";")[0]!;
+  const save = { csrf, action: "save-word", field: "original", ranges: JSON.stringify([{ start: 0, end: quote.replace(/\s/g, "").length, quote }]), sentence: "1", word: "Rain", head: "rain", lang: "en", pos: "名词", reading: "/reɪn/", gloss: "雨水", meaning: "下雨了。" };
+  const post = (changes: Record<string, string> = {}, session = "", site = origin) => worker.fetch(new Request(path, { method: "POST", headers: { Origin: site, Cookie: cookie + "; " + session, Accept: "application/json" }, body: new URLSearchParams({ ...save, ...changes }) }), env, spy.ctx);
+  assert.equal((await post()).status, 401);
+  assert.equal((await post({ pin: "012345", csrf: "bad" })).status, 403);
+  assert.equal((await post({ pin: "012345" }, "", "https://other.test")).status, 403);
+  const ok = await post({ pin: "012345" });
+  assert.equal(ok.status, 200);
+  const session = ok.headers.get("set-cookie")!.split(";")[0]!;
+  assert.equal((await post({ head: "RAIN", gloss: "重复" }, session)).status, 200);
+  assert.equal((await post({ word: "First" }, session)).status, 400);
+  assert.equal((await post({ ranges: save.ranges.replace("Rain", "Snow") }, session)).status, 409);
+  assert.equal((await post({ head: "" }, session)).status, 400);
+  await spy.flush();
+  assert.deepEqual(spy.purgedTags, [["open-api:wordbook"]]);
+  assert.equal(sql.prepare("SELECT id FROM highlights").get(), undefined);
+  const base = origin + "/api/public/wordbook";
+  const read = (suffix = "", init?: RequestInit) => worker.fetch(new Request(base + suffix, init), { HIGHLIGHTS_DB: db, FAVORITE_SESSION_SECRET: secret, PUBLIC_ORIGIN: env.PUBLIC_ORIGIN });
+  const list = await read();
+  assert.equal(list.status, 200);
+  assert.equal(list.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.equal(list.headers.get("Cache-Tag"), "open-api:wordbook");
+  const result = await list.json<PublicCursorPage<import("../src/reader/wordbook.ts").SavedWord>>();
+  assert.equal(result.items.length, 1);
+  const item = result.items[0];
+  assert.deepEqual(item, { id: item.id, createdAt: item.createdAt, code, field: "original", lang: "en", head: "rain", word: "Rain", reading: "/reɪn/", headReading: "", pos: "名词", gloss: "雨水", text: "Rain fell.", meaning: "下雨了。", shareUrl: "https://public.example/s/" + code });
+  assert.equal((await read("", { headers: { "If-None-Match": list.headers.get("ETag")! } })).status, 304);
+  assert.equal((await read("", { method: "HEAD" })).body, null);
+  assert.equal((await read("", { method: "OPTIONS" })).status, 204);
+  assert.equal((await read("", { method: "POST" })).status, 405);
+  assert.equal((await read("?limit=20")).status, 308);
+  assert.equal((await read("?q=rain")).status, 400);
+  assert.equal((await post({ word: "fell", head: "fall", reading: "/fel/", pos: "动词", gloss: "落下" }, session)).status, 200);
+  const calls = fetch.mock.callCount();
+  sql.exec("UPDATE wordbook SET created_at='2026-12-01T00:00:00.000Z'");
+  const first = await (await read("?limit=1")).json<typeof result>();
+  assert.ok(first.hasMore && first.nextCursor);
+  const next = await (await read("?cursor=" + first.nextCursor + "&limit=1")).json<typeof result>();
+  assert.ok(first.items[0].id > next.items[0].id);
+  assert.equal(next.nextCursor, null);
+  const cursor = await encodeOpenApiCursor(secret, "highlights", { t: item.createdAt, i: item.id });
+  assert.equal((await read("?cursor=" + cursor)).status, 400);
+  const lookup = (data: Record<string, string>) => worker.fetch(new Request(origin + "/api/wordbook", { method: "POST", headers: { Origin: origin }, body: new URLSearchParams(data) }), env);
+  const search = await lookup({ q: "FaLL" });
+  assert.equal(search.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(
+    (await search.json<typeof result>()).items.map(w => w.head),
+    ["fall"],
+  );
+  const key = JSON.stringify(["en", "rain"]);
+  assert.deepEqual(await (await lookup({ key })).json(), [key]);
+  const remove = { action: "delete-word", id: item.id };
+  assert.equal((await post(remove)).status, 401);
+  assert.equal((await post(remove, session)).status, 200);
+  assert.deepEqual(
+    (await (await read()).json<typeof result>()).items.map(w => w.head),
+    ["fall"],
+  );
+  assert.deepEqual(await (await lookup({ key })).json(), []);
+  assert.equal(fetch.mock.callCount(), calls);
+  await spy.flush();
+  assert.deepEqual(spy.purgedTags, Array(3).fill(["open-api:wordbook"]));
+});

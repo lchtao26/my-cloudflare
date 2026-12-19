@@ -1,13 +1,15 @@
-import { DirectError, explainParagraphContext, readAiResult, readProviderError, readerAiRequest, selectionRanges, type ReaderAiRequest, type ReaderDirectConfig } from "./reader/ai.ts";
+import { DirectError, explainParagraphContext, readAiResult, readProviderError, readerAiRequest, selectionRanges, studyDetailTarget, type ReaderAiRequest, type ReaderDirectConfig } from "./reader/ai.ts";
 import { isReaderAiProvider, type ReaderAiProvider } from "./reader/ai-provider.ts";
 import { captureException, logger } from "@sentry/core";
 import { generateRssFeed, type RssFeed } from "feedsmith";
 import { canonicalText, hashText, resolveAnchor } from "./reader/highlight-anchor.ts";
 import { formatText } from "./format-text.ts";
 import { addInstapaper, instapaperFeed } from "./reader/instapaper.ts";
-import { favoriteRequest, isReadAuthorized, type FavoriteBindings } from "./reader/favorite.ts";
+import { favoriteRequest, isReadAuthorized, readForm, type FavoriteBindings } from "./reader/favorite.ts";
 import { explanationMarkdown, type MarkdownNode } from "./reader/explanation-markdown.ts";
 import { checkAbort, EXPLANATION_STREAM_TYPE, InvalidExplanationStream, isReaderAiAction, type ExplanationFrame } from "./reader/explanation-stream.ts";
+import { studySentences } from "./reader/study.ts";
+import { publicWordbookPath, wordKey, type SavedWord } from "./reader/wordbook.ts";
 import { EINK_STYLE } from "./reader/style.ts";
 import { readCategory, readPage, type ReadCategory, type ReaderArticle, type ReaderItem, type ReaderList, type ReaderParagraph, type ReaderSearchResult, type ResolvedHighlight, type UnlocatedHighlight } from "./reader/data.ts";
 import {
@@ -18,6 +20,7 @@ import {
   OPEN_API_FAVORITES_TAG,
   OPEN_API_HIGHLIGHTS_PATH,
   OPEN_API_HIGHLIGHTS_TAG,
+  OPEN_API_WORDBOOK_TAG,
   openApiCanonicalRedirect,
   openApiError,
   openApiJsonResponse,
@@ -1189,6 +1192,86 @@ async function fetchPublicHighlights(db: D1Database, env: ConfiguredBindings, or
   };
 }
 
+type WordRow = Omit<SavedWord, "code" | "shareUrl"> & { excerpt_number: number };
+
+async function wordbookPage(db: D1Database, origin: string, secret: string, limit: number, cursor: HighlightsCursorPayload | null, search = "") {
+  const filters: string[] = [];
+  const values: string[] = [];
+  if (cursor) {
+    filters.push("(created_at, id) < (?, ?)");
+    values.push(cursor.t, cursor.i);
+  }
+  if (search) {
+    filters.push("instr(lower(head || char(10) || word || char(10) || reading || char(10) || head_reading || char(10) || gloss || char(10) || sentence || char(10) || meaning), lower(?)) > 0");
+    values.push(search);
+  }
+  const where = filters.length ? "WHERE " + filters.join(" AND ") : "";
+  const { results } = await db
+    .prepare(`SELECT id, excerpt_number, field, lang, head, word, reading, head_reading AS headReading, pos, gloss, sentence AS text, meaning, created_at AS createdAt
+    FROM wordbook ${where} ORDER BY created_at DESC, id DESC LIMIT ?`)
+    .bind(...values, limit + 1)
+    .all<WordRow>();
+  const items = results.slice(0, limit).map(({ excerpt_number, ...row }) => {
+    const code = shareCode(excerpt_number);
+    return { ...row, code, shareUrl: new URL(`${SHORT_SHARE_PREFIX}/${code}`, origin).toString() };
+  });
+  const last = results.length > limit ? items[limit - 1] : undefined;
+  const nextCursor = last ? await encodeOpenApiCursor(secret, "wordbook", { t: last.createdAt, i: last.id }) : null;
+  return { items, hasMore: !!nextCursor, nextCursor };
+}
+
+async function readWordbook(request: Request, env: WorkerBindings) {
+  if (request.method !== "POST") return highlightError("请求方式无效。", 405);
+  if (request.headers.get("Origin") !== new URL(request.url).origin) return highlightError("请求无效。", 403);
+  const db = env.HIGHLIGHTS_DB;
+  const secret = env.FAVORITE_SESSION_SECRET;
+  const origin = resolvePublicOrigin(env.PUBLIC_ORIGIN);
+  if (!db || !secret || secret.length < 32 || !origin) return highlightError("单词本暂不可用。", 503);
+  const data = await readForm(request, 32768);
+  if (!data) return highlightError("查询无效。", 400);
+  const keys = data.getAll("key");
+  const headers = { "Cache-Control": "no-store" };
+  try {
+    if (keys.length) {
+      if (keys.length > 50) return highlightError("查询无效。", 400);
+      const { results } = await db.prepare("SELECT word_key FROM wordbook WHERE word_key IN (SELECT value FROM json_each(?))").bind(JSON.stringify(keys)).all<{ word_key: string }>();
+      return Response.json(
+        results.map(row => row.word_key),
+        { headers },
+      );
+    }
+    const search = (data.get("q") || "").trim();
+    const token = data.get("cursor");
+    const cursor = token ? await decodeOpenApiCursor(secret, "wordbook", token) : null;
+    if (search.length > 200 || (token && !cursor)) return highlightError("查询无效。", 400);
+    return Response.json(await wordbookPage(db, origin, secret, 20, cursor, search), { headers });
+  } catch (error) {
+    captureException(error);
+    return highlightError("单词本读取失败，请重试。", 502);
+  }
+}
+
+async function saveWord(db: D1Database, id: number, field: string, data: URLSearchParams, quote: string, ctx?: OpenApiCacheContext) {
+  const value = (name: string, max: number, optional = false) => {
+    const text = (data.get(name) || "").trim();
+    if ((!text && !optional) || text.length > max || data.getAll(name).length > 1 || text.includes("\0")) throw highlightError("词条无效。", 400);
+    return text;
+  };
+  const lang = value("lang", 3);
+  const head = value("head", 512);
+  const word = value("word", 512);
+  const sentence = value("sentence", 4);
+  const text = studySentences(quote)[Number(sentence)];
+  if (!/^[a-z]{2,3}$/.test(lang) || !/^(0|[1-9]\d*)$/.test(sentence) || !text || !text.includes(word)) throw highlightError("词条与原句不匹配。", 400);
+  const result = await db
+    .prepare(`INSERT INTO wordbook (id,word_key,excerpt_number,field,lang,head,word,reading,head_reading,pos,gloss,sentence,meaning,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(word_key) DO NOTHING`)
+    .bind(crypto.randomUUID(), wordKey(lang, head), id, field, lang, head, word, value("reading", 1024), value("headReading", 1024, true), value("pos", 80), value("gloss", 1000), text, value("meaning", 4000), new Date().toISOString())
+    .run();
+  if (result.meta.changes) purgeOpenApiCache(ctx, [OPEN_API_WORDBOOK_TAG]);
+  return { saved: true };
+}
+
 function readerResponse(data: ReaderList | ReaderArticle | ReaderSearchResult, method: string, cacheable: boolean): Response {
   return new Response(method === "HEAD" ? null : JSON.stringify(data), {
     headers: {
@@ -1248,13 +1331,27 @@ async function saveHighlights(db: D1Database, excerptNumber: number, pageId: str
 const worker = {
   async fetch(request: Request, env: WorkerBindings, ctx?: OpenApiCacheContext): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === OPEN_API_FAVORITES_PATH || url.pathname === OPEN_API_HIGHLIGHTS_PATH) {
+    if (url.pathname === "/api/wordbook") return readWordbook(request, env);
+    if (url.pathname === OPEN_API_FAVORITES_PATH || url.pathname === OPEN_API_HIGHLIGHTS_PATH || url.pathname === publicWordbookPath) {
       const parsed = parseOpenApiRequest(request);
       if (!parsed.ok) return parsed.response;
-      const scope = url.pathname === OPEN_API_FAVORITES_PATH ? "favorites" : "highlights";
+      const scope = url.pathname === OPEN_API_FAVORITES_PATH ? "favorites" : url.pathname === publicWordbookPath ? "wordbook" : "highlights";
       const secret = env.FAVORITE_SESSION_SECRET;
       const publicOrigin = resolvePublicOrigin(env.PUBLIC_ORIGIN);
-      if (!secret || secret.length < 32 || !publicOrigin || !env.NOTION_TOKEN || !env.NOTION_EXCERPTS_DATA_SOURCE_ID) {
+      if (!secret || secret.length < 32 || !publicOrigin) return openApiError(request, "Public API is not configured.", 503);
+      if (scope === "wordbook") {
+        if (!env.HIGHLIGHTS_DB) return openApiError(request, "Wordbook API is not configured.", 503);
+        try {
+          const decoded = parsed.cursor ? await decodeOpenApiCursor(secret, "wordbook", parsed.cursor) : null;
+          if (parsed.cursor && !decoded) return openApiError(request, "Invalid cursor.", 400);
+          if (parsed.canonicalLocation) return openApiCanonicalRedirect(parsed.canonicalLocation);
+          return await openApiJsonResponse(request, "wordbook", await wordbookPage(env.HIGHLIGHTS_DB, publicOrigin, secret, parsed.limit, decoded));
+        } catch (error) {
+          captureException(error);
+          return openApiError(request, "Temporarily unavailable, please try again later.", 502);
+        }
+      }
+      if (!env.NOTION_TOKEN || !env.NOTION_EXCERPTS_DATA_SOURCE_ID) {
         return openApiError(request, "Public API is not configured.", 503);
       }
       if (scope === "favorites" && !env.NOTION_EXCERPTS_FAVORITES_VIEW_ID) {
@@ -1302,6 +1399,13 @@ const worker = {
         async (desired, data) => {
           const action = data.get("action") || "";
           if (action === "verify") return { verified: true };
+          if (action === "delete-word") {
+            const wordId = data.get("id") || "";
+            if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(wordId)) throw highlightError("词条无效。", 400);
+            const result = await db.prepare("DELETE FROM wordbook WHERE id=? AND excerpt_number=?").bind(wordId, id).run();
+            if (result.meta.changes) purgeOpenApiCache(ctx, [OPEN_API_WORDBOOK_TAG]);
+            return { deleted: !!result.meta.changes };
+          }
           if (action === "delete") {
             const highlightId = data.get("id") || "";
             if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(highlightId)) throw highlightError("划线无效。", 400);
@@ -1316,7 +1420,7 @@ const worker = {
             }
           }
           const usesAi = isReaderAiAction(action);
-          if (action && action !== "highlight" && action !== "relocate" && !usesAi) throw highlightError("操作无效。", 400);
+          if (action && action !== "highlight" && action !== "relocate" && action !== "save-word" && !usesAi) throw highlightError("操作无效。", 400);
           const relocating = action === "relocate";
           const save = action === "explain" && data.get("save") === "1";
           const relocateId = relocating ? data.get("id") || "" : "";
@@ -1332,6 +1436,16 @@ const worker = {
             if (!wantsDirect) throw highlightError("OpenAI 需要直连，请刷新页面后重试。", 409);
             if (!request.headers.get("Accept")?.includes("application/json") || !(await isReadAuthorized(request, env))) throw highlightError("请先登录。", 401);
           }
+          const quote = usesAi || action === "save-word" ? ranges.map(range => range.quote).join("\n") : "";
+          let detail: ReturnType<typeof studyDetailTarget>;
+          if (action === "study") {
+            try {
+              detail = studyDetailTarget(quote, data);
+            } catch (error) {
+              if (error instanceof DirectError) throw highlightError(error.message, error.status);
+              throw error;
+            }
+          }
           const aiRoute = usesAi ? readerAiRoute(env, provider, wantsDirect) : undefined;
           if (aiRoute?.kind === "direct") {
             checkAbort(request.signal);
@@ -1344,6 +1458,7 @@ const worker = {
           const text = bodyText(excerpt, field);
           if (text === null) throw highlightError("划线内容不存在。", 400);
           if (ranges.some(range => text.slice(range.start, range.end) !== canonicalText(range.quote))) throw highlightError("正文已更新，请刷新后重试。", 409);
+          if (action === "save-word") return saveWord(db, id, field, data, quote, ctx);
           if (relocating) {
             const range = ranges[0]!;
             const hash = await hashText(text);
@@ -1376,9 +1491,9 @@ const worker = {
               return { direct: aiRoute.config, ...saved };
             }
             const contextMode = data.get("context") === "paragraph" ? "paragraph" : data.get("context") === "around" ? "around" : "";
-            const context = contextMode ? explainContext(excerpt, field, ranges, contextMode) : "";
-            const aiRequest = readerAiRequest(action, excerpt.title, context, ranges.map(range => range.quote).join("\n"));
-            if (data.get("stream") === "1" && request.headers.get("Accept")?.includes("application/json")) {
+            const context = !detail && contextMode ? explainContext(excerpt, field, ranges, contextMode) : "";
+            const aiRequest = readerAiRequest(action, excerpt.title, context, quote, detail);
+            if (!detail && data.get("stream") === "1" && request.headers.get("Accept")?.includes("application/json")) {
               return streamExplanation(request.signal, async (signal, onDelta) => ({ ok: true, favorite: desired, ...(await proxyAi(aiRoute.config, aiRequest, signal, onDelta)), ...saved }));
             }
             return { ...(await proxyAi(aiRoute.config, aiRequest, request.signal)), ...saved };

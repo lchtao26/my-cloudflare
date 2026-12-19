@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEv
 import { readAiProvider } from "./ai-provider.ts";
 import { createExcerptSession, ExplanationDialog, type ExcerptAiAction } from "./explanation-dialog.tsx";
 import { StudyDialog } from "./study-dialog.tsx";
+import { requestStudy } from "./study-request.ts";
 import { readerByline, type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
 import { HighlightTools, ParagraphChooser, SelectionTools, type ParagraphAction } from "./body-actions.tsx";
@@ -154,7 +155,10 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
 
   const mutation = useMutation({
     retry: false,
-    mutationFn: ({ action, pin, session }: { action: ArticleAction; pin?: string; session: ReturnType<typeof createExcerptSession> | null }) => performAction(item.code, action, pin, session?.controller.signal, data, session?.onText),
+    mutationFn: ({ action, pin, session }: { action: ArticleAction; pin?: string; session: ReturnType<typeof createExcerptSession> | null }) => {
+      if (action.type === "study" && session && !pin) return requestStudy(queryClient, data, session);
+      return performAction(item.code, action, pin, session?.controller.signal, data, session?.onText);
+    },
     onSuccess: async (result, { action }) => {
       if (action.type === "favorite") {
         await updateArticleCache(queryClient, item.code, "favorites", current => (current.actions ? { ...current, actions: { ...current.actions, favorite: Boolean(result.favorite) } } : current));
@@ -617,6 +621,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       )}
       {excerptSession && (
         <ModelDialog
+          article={data}
           session={excerptSession}
           lang={excerptSession.action.data.field === "original" ? data.originalLang : data.lang}
           pending={mutation.isPending}

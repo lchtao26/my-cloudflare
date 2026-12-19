@@ -75,7 +75,7 @@ export const SETTINGS_STYLE = `
 }
 .settings-label { flex: 1; min-width: 0; font: 500 16px/1.4 var(--ui); }
 .settings-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-highlights > svg { flex: none; margin-left: 12px; color: var(--muted); }
+.settings-row > svg { flex: none; margin-left: 12px; color: var(--muted); }
 .settings-section { border-top: 1px solid var(--rule); }
 .settings-value {
   position: relative;
@@ -121,6 +121,7 @@ export const SETTINGS_STYLE = `
 .settings-page a, .settings-page button { position: relative; outline: none; }
 .settings-option input:focus { outline: none; }
 html:not([data-reader-pointer]) .settings-page a:focus::after,
+html:not([data-reader-pointer]) .settings-row[aria-haspopup]:focus::after,
 html:not([data-reader-pointer]) .settings-page .settings-button:focus::after,
 html:not([data-reader-pointer]) .settings-row:focus .settings-value::after,
 html:not([data-reader-pointer]) .settings-option input:focus + span::after {
@@ -132,11 +133,11 @@ html:not([data-reader-pointer]) .settings-option input:focus + span::after {
   margin-left: -8px;
   border-bottom: 2px solid currentColor;
 }
-html:not([data-reader-pointer]) .settings-page .settings-highlights:focus::after { left: 8px; bottom: 10px; }
+html:not([data-reader-pointer]) .settings-page .settings-row:focus::after { left: 8px; bottom: 10px; }
 .kindle-scribe .settings-button, .kindle-scribe .settings-value, .kindle-scribe #provider-options [role=radiogroup] { border: 1px solid var(--rule); }
 .kindle-scribe .settings-option input:checked + span { color: var(--paper); background: var(--ink); box-shadow: none; }
 @media (hover:hover) and (pointer:fine) {
-  .settings-highlights:hover { color: var(--muted); }
+  .settings-row:not([aria-expanded]):hover { color: var(--muted); }
   .settings-section button:hover .settings-value { background: var(--rule); }
   .settings-header .settings-back:hover { background: var(--wash); }
 }
