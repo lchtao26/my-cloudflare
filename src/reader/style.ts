@@ -9,13 +9,13 @@ export const EINK_STYLE = [
   "html{-webkit-text-size-adjust:100%;color-scheme:light dark;}",
   // Keep touch, wheel and keyboard scrolling. Silk uses the WebKit fallback.
   `html, body, dialog, .search-body, #share-dialog .article-sheet-scroll, .highlight-delete-quote,
-.excerpt-body table, .excerpt-body pre, #explanation-text table, #explanation-text pre {
+.excerpt-body table, .excerpt-body pre, #explanation-text pre {
   scrollbar-width: none;
 }
 html::-webkit-scrollbar, body::-webkit-scrollbar, dialog::-webkit-scrollbar,
 .search-body::-webkit-scrollbar, #share-dialog .article-sheet-scroll::-webkit-scrollbar, .highlight-delete-quote::-webkit-scrollbar,
 .excerpt-body table::-webkit-scrollbar, .excerpt-body pre::-webkit-scrollbar,
-#explanation-text table::-webkit-scrollbar, #explanation-text pre::-webkit-scrollbar { display: none; width: 0; height: 0; }`,
+#explanation-text pre::-webkit-scrollbar { display: none; width: 0; height: 0; }`,
   // Fixed rem gutters + main max-width (no vw); Kindles often ignore CSS min()/max().
   ":root{--reader-width:365px;--reader-gutter:1.625rem;}",
   "@media (min-width:440px){:root{--reader-gutter:1.25rem;}}",
@@ -769,7 +769,7 @@ html:not(.kindle-scribe) #share-dialog .article-sheet-scroll {
   wordbookStyle,
   SETTINGS_STYLE,
 
-  "#explanation-text ul{list-style:disc}#explanation-text ol{list-style:decimal}#explanation-text ul,#explanation-text ol{padding-left:1.5em}#explanation-text li,#explanation-text li:last-child{border:0;padding:0;margin:0}#explanation-text h1,#explanation-text h2,#explanation-text h3,#explanation-text h4,#explanation-text h5,#explanation-text h6{font-size:1em;line-height:1.6;margin:0.85em 0;font-weight:700}#explanation-text blockquote{border-left:2px solid var(--rule);margin:0.85em 0;padding-left:0.75em}#explanation-text pre{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}#explanation-text pre,#explanation-text code{font-family:monospace;font-size:0.95em}",
+  "#explanation-text ul{list-style:disc}#explanation-text ol{list-style:decimal}#explanation-text ul,#explanation-text ol{padding-left:1.5em}#explanation-text li,#explanation-text li:last-child{border:0;padding:0;margin:0}#explanation-text h1,#explanation-text h2,#explanation-text h3,#explanation-text h4,#explanation-text h5,#explanation-text h6{font:700 1.1em/1.5 var(--ui);margin:1.4em 0 .5em}#explanation-text blockquote{border-left:2px solid var(--rule);margin:0.85em 0;padding-left:0.75em}#explanation-text pre{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}#explanation-text pre,#explanation-text code{font-family:monospace;font-size:0.95em}",
   ".reader-surface{display:flow-root;min-height:100vh;padding:1.25rem var(--reader-gutter) 2.5rem}html.reader-list{scroll-padding-top:var(--list-header-height);scroll-padding-bottom:calc(76px + env(safe-area-inset-bottom,0px));overscroll-behavior-y:contain}body.reader-list{padding:0}.reader-surface.reader-list{padding-top:var(--list-header-height);padding-bottom:calc(8rem + env(safe-area-inset-bottom,0px));}",
   ".reader-scroll{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior-y:contain;padding-bottom:2.5rem;scrollbar-width:none;-ms-overflow-style:none;}.reader-scroll::-webkit-scrollbar{display:none;width:0;height:0;}",
   ".reader-scroll[data-dock]{--progress-scroll-compensation:calc(var(--progress-sync-height) + var(--progress-sync-gap));padding-bottom:calc(100px + var(--progress-scroll-compensation));padding-bottom:calc(100px + var(--progress-scroll-compensation) + env(safe-area-inset-bottom,0px))}",

@@ -635,6 +635,26 @@ test("explanations use only the Worker and ignore a legacy device preference", {
   assert.deepEqual(external, []);
 });
 
+test("wide explanation tables keep row labels visible and a long excerpt can be collapsed in place", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.route("https://reader.test/read/highlight/abc123", route => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ json: { explanation: "## 词语对照\n\n| 原文 | 画面 | 节奏 | English |\n|---|---|---|---|\n| 渡口 | 清晨 | 舒缓 | ferry |" } })));
+  await page.goto("https://reader.test/r/abc123");
+  await page.locator("#body-body[data-hold] [data-paragraph]").press("Enter");
+  await page.getByRole("button", { name: "解释", exact: true }).click();
+  const table = page.getByRole("table");
+  const label = table.getByText("渡口");
+  const before = await edges(label);
+  await table.evaluate(node => (node.scrollLeft = node.scrollWidth));
+  assert.ok((await table.evaluate(node => node.scrollLeft)) > 0);
+  assert.deepEqual(await edges(label), before);
+  await page.getByRole("button", { name: "展开摘录" }).click();
+  const collapse = page.getByRole("button", { name: "收起", exact: true });
+  assert.ok(await collapse.evaluate(node => node.getBoundingClientRect().bottom <= window.innerHeight));
+  await collapse.click();
+  assert.ok(await label.evaluate(node => node.getBoundingClientRect().top > 0 && node.getBoundingClientRect().bottom <= window.innerHeight));
+});
+
 test("AI errors offer a retry of the same excerpt without asking for a service", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const quote = "雨だった。";
   const page = await openReader(t, { ...article, lang: "ja", body: [{ quote, parts: [{ text: quote }], start: 0, end: quote.length }] });
@@ -654,8 +674,11 @@ test("AI errors offer a retry of the same excerpt without asking for a service",
   await page.getByRole("alert").filter({ hasText: "AI 服务暂时无法响应。" }).waitFor();
   assert.equal(requests.length, 1);
   assert.equal(await page.getByRole("button", { name: /本次用/ }).count(), 0);
-  await page.getByRole("button", { name: "复制摘录" }).waitFor();
-  await page.getByRole("button", { name: "重试", exact: true }).click();
+  const copy = await page.getByRole("button", { name: "复制摘录" }).boundingBox();
+  const retry = page.getByRole("button", { name: "重试", exact: true });
+  const retryBox = await retry.boundingBox();
+  assert.ok(copy && retryBox && retryBox.y <= copy.y, "Keep retry next to the error, before copying the excerpt");
+  await retry.click();
   await page.locator("#explanation-text").getByText("当时在下雨。").waitFor();
   assert.equal(requests.length, 2);
   for (const body of requests) {
