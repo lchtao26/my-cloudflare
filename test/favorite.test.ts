@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { pinFormScript } from "../src/reader/favorite.ts";
 import worker, { excerptFromPage, shareCode } from "../src/index.ts";
 
 const origin = "https://example.com";
@@ -28,8 +29,10 @@ async function open(env: ReturnType<typeof configuration>, session = "") {
   const token = html.match(/name="csrf" value="([a-f0-9]+)"/)?.[1];
   assert.ok(token);
   const nonce = html.match(/<script nonce="([a-f0-9]+)">/)?.[1];
-  assert.ok(nonce);
-  assert.notEqual(nonce, token);
+  if (html.includes('id="pin"')) {
+    assert.ok(nonce);
+    assert.notEqual(nonce, token);
+  }
   return { response, html, csrf, token, nonce };
 }
 
@@ -42,6 +45,70 @@ function submit(csrf: string, token: string, pin?: string, session = "", request
     body: data,
   });
 }
+
+test("highlight and add-later URLs never serve or submit a favorite form, even with a session", async () => {
+  const env = { ...configuration(), HIGHLIGHTS_DB: {} as D1Database };
+  const page = await open(env);
+  const verify = await worker.fetch(
+    new Request(`${origin}/read/highlight/${code}`, {
+      method: "POST",
+      headers: { Origin: origin, Cookie: page.csrf, Accept: "application/json" },
+      body: new URLSearchParams({ csrf: page.token, pin: env.FAVORITE_PIN, action: "verify" }),
+    }),
+    env,
+  );
+  assert.equal(verify.status, 200);
+  const session = verify.headers.get("set-cookie")!.split(";")[0]!;
+  for (const endpoint of ["highlight", "add-later"]) {
+    const path = `${origin}/read/${endpoint}/${code}?tab=weekly&page=2&favorite=0`;
+    const bare = await worker.fetch(new Request(`${origin}/read/${endpoint}/${code}`), env);
+    assert.equal(bare.headers.get("location"), `/r/${code}`);
+    for (const authenticated of [false, true]) {
+      const cookie = authenticated ? `${page.csrf}; ${session}` : page.csrf;
+      const headers = { Cookie: cookie, Accept: "text/html" };
+      const get = await worker.fetch(new Request(path, { headers }), env);
+      assert.equal(get.status, 303);
+      assert.equal(get.headers.get("location"), `/r/${code}?tab=reading&page=2`);
+      assert.equal(get.headers.get("cache-control"), "no-store");
+      assert.equal(get.headers.get("set-cookie"), null);
+      assert.doesNotMatch(await get.text(), /<form|<script|\/read\/favorite/);
+      const post = await worker.fetch(new Request(path, { method: "POST", headers: { ...headers, Origin: origin }, body: new URLSearchParams({ csrf: authenticated ? "" : page.token, pin: "999999" }) }), env);
+      assert.equal(post.status, authenticated ? 403 : 401);
+      assert.match(post.headers.get("content-type")!, /application\/json/);
+      assert.doesNotMatch(await post.text(), /<form|<script|\/read\/favorite/);
+      const api = await worker.fetch(new Request(path, { headers: { Cookie: cookie, Accept: "application/json" } }), env);
+      assert.deepEqual(await api.json(), { authenticated, csrf: page.token });
+    }
+  }
+});
+
+test("adding to later reading looks up the article and writes only to Instapaper", async t => {
+  const env = { ...configuration(), INSTAPAPER_CONSUMER_ID: "test", INSTAPAPER_CONSUMER_SECRET: "test", INSTAPAPER_OAUTH_TOKEN: "test", INSTAPAPER_OAUTH_TOKEN_SECRET: "test" };
+  const page = await open(env);
+  const oldFetch = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    calls.push(`${init?.method} ${input}`);
+    if (String(input).endsWith("/data_sources/source/query")) {
+      return Response.json({ results: [{ id: pageId, url: `https://www.notion.so/${pageId}`, properties: { ID: { type: "unique_id", unique_id: { number: 42 } }, 正文翻译: { type: "rich_text", rich_text: [{ plain_text: "正文" }] } } }] });
+    }
+    return Response.json({});
+  };
+  t.after(() => {
+    globalThis.fetch = oldFetch;
+  });
+  const result = await worker.fetch(
+    new Request(`${origin}/read/add-later/${code}`, {
+      method: "POST",
+      headers: { Origin: origin, Cookie: page.csrf, Accept: "application/json" },
+      body: new URLSearchParams({ csrf: page.token, pin: env.FAVORITE_PIN }),
+    }),
+    env,
+  );
+  assert.equal(result.status, 200);
+  assert.equal(((await result.json()) as { added: boolean }).added, true);
+  assert.deepEqual(calls, ["POST https://api.notion.com/v1/data_sources/source/query", "POST https://www.instapaper.com/api/1/bookmarks/add"]);
+});
 
 test("favorites require a valid PIN and CSRF token, then reuse a secure session", async t => {
   const env = configuration();
@@ -72,7 +139,8 @@ test("favorites require a valid PIN and CSRF token, then reuse a secure session"
   assert.match(page.csrf, new RegExp(`^${csrfName}=`));
   assert.match(page.html, /type="password" inputmode="numeric" autocomplete="current-password"/);
   assert.match(page.html, /input#pin\{box-sizing:border-box;display:block;[^}]*width:100%/);
-  assert.doesNotMatch(page.html, /<h1>收藏<\/h1>/);
+  assert.doesNotMatch(page.html, /<h1>收藏<\/h1>|form\.submit\(|<noscript>/);
+  assert.match(page.html, /<button type="submit"[^>]*>确认收藏<\/button>/);
   const slots = page.html.match(/<div class="pin-slots" aria-hidden="true">([\s\S]*?)<\/div>/)?.[1];
   assert.equal((slots?.match(/<span/g) || []).length, 6);
   assert.doesNotMatch(page.html, /返回文章/);
@@ -105,8 +173,14 @@ test("favorites require a valid PIN and CSRF token, then reuse a secure session"
   assert.ok(session.startsWith(`${sessionName}=`));
 
   const again = await open(env, session);
-  assert.match(again.html, /正在收藏/);
-  assert.match(again.response.headers.get("Content-Security-Policy") || "", /script-src 'nonce-/);
+  assert.match(again.html, /<button type="submit"[^>]*>确认收藏<\/button>/);
+  assert.doesNotMatch(again.html, /<script|正在收藏/);
+  const remove = await worker.fetch(new Request(url + "&favorite=0", { headers: { Cookie: session } }), env);
+  const removeHtml = await remove.text();
+  assert.ok(removeHtml.includes(`action="/read/favorite/${code}?tab=reading&amp;page=2&amp;favorite=0"`));
+  assert.match(removeHtml, /<button type="submit"[^>]*>确认取消收藏<\/button>/);
+  assert.doesNotMatch(removeHtml, /<script|正在取消收藏/);
+  assert.equal(calls.length, 2);
   assert.equal((await worker.fetch(submit(again.csrf, again.token, undefined, session), env)).status, 200);
   assert.equal(calls.length, 4);
   const rotated = await open({ ...env, FAVORITE_PIN: "654321" }, session);
@@ -115,7 +189,7 @@ test("favorites require a valid PIN and CSRF token, then reuse a secure session"
   assert.match(forged.html, /请输入 6 位密码/);
 });
 
-test("PIN input submits once after six digits, including pasted values", async () => {
+test("six digits auto-submit login once, but filling a favorite PIN still requires confirmation", async () => {
   const page = await open(configuration());
   const script = page.html.match(/<script nonce="[a-f0-9]+">([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script);
@@ -154,6 +228,15 @@ test("PIN input submits once after six digits, including pasted values", async (
   handlers.get("input")?.({});
   assert.deepEqual(filledSlots, [true, true, false, false, false, false]);
   pin.value = "012345";
+  handlers.get("input")?.({ isComposing: true });
+  assert.equal(submissions, 0);
+  handlers.get("compositionend")?.({});
+  handlers.get("change")?.({});
+  assert.deepEqual(filledSlots, Array(6).fill(true));
+  assert.equal(submissions, 0);
+
+  handlers.clear();
+  runInNewContext(pinFormScript("auth-form"), { document: { getElementById: (id: string) => (id === "pin" ? pin : form) } });
   handlers.get("input")?.({ isComposing: true });
   assert.equal(submissions, 0);
   handlers.get("compositionend")?.({});

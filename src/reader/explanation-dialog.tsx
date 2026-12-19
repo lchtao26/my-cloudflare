@@ -4,7 +4,7 @@ import { copyText } from "./clipboard.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import type { explanationMarkdown, MarkdownNode } from "./explanation-markdown.ts";
 import type { ReaderAiAction } from "./explanation-stream.ts";
-import { SparkIcon } from "./icons.tsx";
+import { ReaderIcon } from "./icons.tsx";
 import { renderMarkdown } from "./markdown-elements.ts";
 import type { ReaderAction } from "./queries.ts";
 
@@ -110,7 +110,7 @@ export function ExplanationDialog({ session, lang, result, pending, error, unava
         <div className="explanation-page reader-column">
           <Excerpt quote={session.action.quote} lang={lang} />
           <div className="explanation-heading">
-            <SparkIcon />
+            <ReaderIcon name="explain" size={18} />
             解释
             <span role="status">{pending ? (partial ? "生成中…" : "正在生成…") : ""}</span>
           </div>

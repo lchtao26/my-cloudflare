@@ -3,7 +3,7 @@ import type { ParagraphSelection } from "./body.tsx";
 import { matchingHighlight, type HighlightToolsAnchor, type NativeSelection } from "./chrome.ts";
 import type { ResolvedHighlight } from "./data.ts";
 import { ReaderDialog } from "./dialog.tsx";
-import { SparkIcon } from "./icons.tsx";
+import { ReaderIcon } from "./icons.tsx";
 import { chooserSubmit, createChooserState, refineLineChoice, refineSentenceChoice, resolveLineSentences, resolveParagraphLines, returnToParentChoice, selectCharRange, toggleCharChoice, toggleLineChoice, toggleSentenceChoice, type ChooserState, type ChooserSubmit } from "./paragraph-lines.ts";
 import { beginPress, installReleaseGuard, MOVE_SLOP_PX, type PressHandle } from "./press-hold.ts";
 import { tokenizeGraphemes, type TokenRange } from "./tokenize.ts";
@@ -29,14 +29,18 @@ export const studyIcon = (
   </svg>
 );
 
-function highlightIcon(marking = false) {
-  return (
-    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M15.2 4.8l4 4L9.5 18.5H5.5v-4l9.7-9.7z" fill={marking ? "currentColor" : "none"} />
-      <path d="M4 21h16" />
-    </svg>
-  );
-}
+const highlightIcon = (
+  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M15.2 4.8l4 4L9.5 18.5H5.5v-4l9.7-9.7z" />
+    <path d="M4 21h16" />
+  </svg>
+);
+
+const eraseIcon = (
+  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m4 16 4.5 4.5h4L21 12a2 2 0 0 0 0-2.8L15.8 4a2 2 0 0 0-2.8 0l-9 9a2 2 0 0 0 0 3ZM8 9l8 8M12 20.5h9" />
+  </svg>
+);
 
 const copyIcon = (
   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -46,26 +50,141 @@ const copyIcon = (
 );
 
 function TextActions({ marked, disabled, onAction }: { marked: boolean; disabled: boolean; onAction: (type: TextAction) => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const confirm = useRef<HTMLButtonElement>(null);
+  const keyboard = useRef(false);
+
+  useLayoutEffect(() => {
+    if (confirming && keyboard.current) confirm.current?.focus({ preventScroll: true });
+  }, [confirming]);
+
+  if (confirming) {
+    return (
+      <button ref={confirm} type="button" className="confirm-unhighlight" aria-disabled={disabled || undefined} onClick={() => !disabled && onAction("highlight")}>
+        {eraseIcon}
+        确认移除
+      </button>
+    );
+  }
+
+  function toggleHighlight(event: MouseEvent<HTMLButtonElement>) {
+    if (disabled) return;
+    if (!marked) return onAction("highlight");
+    keyboard.current = event.detail === 0;
+    setConfirming(true);
+  }
+
   return (
-    <>
+    <div className="text-action-group">
       <button id="body-explain" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("explain")}>
-        <SparkIcon size={19} />
+        <ReaderIcon name="explain" size={19} />
         解释
       </button>
       <button id="body-study" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("study")}>
         {studyIcon}
         学习
       </button>
-      <button id={marked ? "body-unhighlight" : "body-highlight"} type="button" aria-disabled={disabled || undefined} onClick={() => onAction("highlight")}>
-        {highlightIcon(marked)}
-        {marked ? "取消划线" : "划线"}
-      </button>
       <button id="body-copy" type="button" aria-disabled={disabled || undefined} onClick={() => onAction("copy")}>
         {copyIcon}
         复制
       </button>
-    </>
+      <button id={marked ? "body-unhighlight" : "body-highlight"} type="button" aria-disabled={disabled || undefined} onClick={toggleHighlight}>
+        {marked ? eraseIcon : highlightIcon}
+        {marked ? "取消划线" : "划线"}
+      </button>
+    </div>
   );
+}
+
+// Place the same menu next to a saved mark or a live browser range. Never
+// scroll the article to make room, as that moves touch selection handles.
+function useTextPopover(anchor: HighlightToolsAnchor | "selection" | null, dismiss?: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    const surface = menu?.closest(".reader-article");
+    const scroll = surface?.querySelector(".reader-scroll");
+    if (!anchor || !menu || !surface || !scroll) return;
+    const viewport = window.visualViewport;
+    const mark = anchor === "selection" ? null : anchor.element;
+    const index = anchor === "selection" ? -1 : Array.from(anchor.element.getClientRects()).findIndex(box => box.top <= anchor.y && anchor.y <= box.bottom);
+
+    // Keep the confirmation within the first three targets, clear of a repeated tap on the eraser.
+    let menuWidth = menu.offsetWidth;
+    let menuHeight = menu.offsetHeight;
+    let eraseStart = menuWidth;
+    function place() {
+      if (!menu || !surface || !scroll) return;
+      const selection = window.getSelection();
+      const target = mark || (selection && selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null);
+      if (!target || (mark && !mark.isConnected)) {
+        menu.style.visibility = "hidden";
+        dismiss?.();
+        return;
+      }
+      const bounds = target.getBoundingClientRect();
+      const rows = target.getClientRects();
+      const viewTop = viewport?.offsetTop ?? 0;
+      const viewLeft = viewport?.offsetLeft ?? 0;
+      const width = viewport?.width ?? window.innerWidth;
+      const bottom = viewTop + (viewport?.height ?? window.innerHeight);
+      const min = Math.max(viewTop, scroll.getBoundingClientRect().top) + 4;
+      const max = Math.min(bottom, surface.querySelector(".article-dock-wrap")?.getBoundingClientRect().top ?? bottom) - 8;
+      if (bounds.bottom < min || bounds.top > max) {
+        menu.style.visibility = "hidden";
+        dismiss?.();
+        return;
+      }
+      menu.style.maxWidth = Math.max(0, width - 16) + "px";
+      const confirming = !!menu.querySelector(".confirm-unhighlight");
+      if (!confirming) {
+        menuWidth = menu.offsetWidth;
+        menuHeight = menu.offsetHeight;
+        const erase = menu.querySelector("#body-unhighlight");
+        if (erase) eraseStart = erase.getBoundingClientRect().left - menu.getBoundingClientRect().left;
+      }
+      const height = menu.offsetHeight;
+      const gap = mark ? 12 : 18;
+      const line = rows[index] ?? bounds;
+      const below = bounds.bottom + gap;
+      const above = bounds.top - gap - height;
+      const y = below + menuHeight <= max ? below : above >= min ? above : line.bottom + gap + menuHeight <= max ? line.bottom + gap : line.top - gap - height;
+      // A wrapped highlight can end at the opposite edge from the line tapped.
+      const edge = (y === below ? rows[rows.length - 1] : y === above ? rows[0] : line) ?? line;
+      const center = edge.left + edge.width / 2;
+      const span = Math.min(menuWidth, width - 16);
+      const start = Math.max(viewLeft + 8, Math.min(center - span / 2, viewLeft + width - span - 8));
+      const left = confirming ? start + Math.max(0, Math.min((span - menu.offsetWidth) / 2, eraseStart - menu.offsetWidth - 8)) : start;
+      if (!confirming) {
+        const tip = center - left;
+        menu.dataset.side = y >= line.bottom ? "below" : "above";
+        menu.style.setProperty("--anchor-x", Math.round(Math.max(20, Math.min(tip, menu.offsetWidth - 20))) + "px");
+      }
+      menu.style.left = Math.round(left) + "px";
+      menu.style.top = Math.round(Math.max(min, Math.min(y, max - height))) + "px";
+      menu.style.visibility = "visible";
+    }
+    place();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    observer?.observe(scroll);
+    observer?.observe(menu);
+    scroll.addEventListener("scroll", place, { passive: true });
+    scroll.addEventListener("load", place, true);
+    window.addEventListener("resize", place);
+    viewport?.addEventListener("resize", place);
+    viewport?.addEventListener("scroll", place);
+    if (!mark) document.addEventListener("selectionchange", place);
+    return () => {
+      observer?.disconnect();
+      scroll.removeEventListener("scroll", place);
+      scroll.removeEventListener("load", place, true);
+      window.removeEventListener("resize", place);
+      viewport?.removeEventListener("resize", place);
+      viewport?.removeEventListener("scroll", place);
+      if (!mark) document.removeEventListener("selectionchange", place);
+    };
+  }, [anchor, dismiss]);
+  return ref;
 }
 
 type HighlightToolsProps = {
@@ -76,50 +195,22 @@ type HighlightToolsProps = {
 };
 
 export function HighlightTools({ anchor, pending, act, dismiss }: HighlightToolsProps) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useTextPopover(anchor, dismiss);
   useLayoutEffect(() => {
     const toolbar = ref.current;
-    const surface = toolbar?.closest(".reader-article");
-    if (!toolbar || !surface || !anchor.element.isConnected) {
-      dismiss();
-      return;
-    }
-    const viewport = window.visualViewport;
-    const top = viewport?.offsetTop ?? 0;
-    const bottom = top + (viewport?.height ?? window.innerHeight);
-    const min = Math.max(top, surface.querySelector(".reader-scroll")?.getBoundingClientRect().top ?? 0) + 8;
-    const max = Math.min(bottom, surface.querySelector(".article-dock-wrap")?.getBoundingClientRect().top ?? bottom) - toolbar.offsetHeight - 8;
-    const rect = anchor.element.getBoundingClientRect();
-    const below = rect.bottom + 10;
-    const above = rect.top - toolbar.offsetHeight - 10;
-    const line = Array.from(anchor.element.getClientRects()).find(bounds => bounds.top <= anchor.y && anchor.y <= bounds.bottom);
-    const belowLine = (line?.bottom ?? anchor.y) + 10;
-    const aboveLine = (line?.top ?? anchor.y) - toolbar.offsetHeight - 10;
-    const position = below <= max ? below : above >= min ? above : belowLine <= max ? belowLine : aboveLine;
-    toolbar.style.top = Math.max(min, Math.min(position, max)) + "px";
-    toolbar.style.left = (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth) / 2 + "px";
-
+    if (!toolbar) return;
     const outside = (event: Event) => {
       const target = event.target;
       if (target instanceof Element && !toolbar.contains(target) && (!target.closest("mark[data-hl]") || target.closest("a"))) dismiss();
     };
     document.addEventListener("click", outside, true);
-    window.addEventListener("scroll", dismiss, true);
-    window.addEventListener("resize", dismiss);
-    viewport?.addEventListener("resize", dismiss);
-    viewport?.addEventListener("scroll", dismiss);
-    return () => {
-      document.removeEventListener("click", outside, true);
-      window.removeEventListener("scroll", dismiss, true);
-      window.removeEventListener("resize", dismiss);
-      viewport?.removeEventListener("resize", dismiss);
-      viewport?.removeEventListener("scroll", dismiss);
-    };
-  }, [anchor, dismiss]);
+    return () => document.removeEventListener("click", outside, true);
+  }, [dismiss, ref]);
 
   return (
     <div ref={ref} id="body-actions-buttons" className="highlight-tools" role="toolbar" aria-label="划线操作">
       <TextActions
+        key={anchor.element.dataset.hl}
         marked
         disabled={pending}
         onAction={type => {
@@ -147,6 +238,7 @@ export function SelectionTools({ selected, submit, highlights, relocating, pendi
   const native = "range" in selected;
   const mark = submit && !relocating ? matchingHighlight(selected, submit, highlights) : undefined;
   const disabled = pending || !submit || (relocating && submit.kind === "ranges" && submit.ranges.length > 1);
+  const ref = useTextPopover(native ? "selection" : null);
 
   function runSubmit(type: SubmitAction) {
     if (disabled) return;
@@ -155,14 +247,14 @@ export function SelectionTools({ selected, submit, highlights, relocating, pendi
   }
 
   return (
-    <div id="body-actions-buttons" className={native ? "highlight-tools native-tools" : undefined} role="toolbar" aria-label={label ?? "选中文字操作"} onMouseDown={native ? event => event.preventDefault() : undefined}>
+    <div ref={ref} id="body-actions-buttons" className={native ? "highlight-tools" : undefined} role="toolbar" aria-label={label ?? "选中文字操作"} onMouseDown={native ? event => event.preventDefault() : undefined}>
       {relocating ? (
         <button id="body-highlight" type="button" aria-disabled={disabled || undefined} onClick={() => runSubmit("relocate")}>
-          {highlightIcon()}
+          {highlightIcon}
           更新划线
         </button>
       ) : (
-        <TextActions marked={Boolean(mark)} disabled={disabled} onAction={runSubmit} />
+        <TextActions key={mark?.id} marked={Boolean(mark)} disabled={disabled} onAction={runSubmit} />
       )}
     </div>
   );

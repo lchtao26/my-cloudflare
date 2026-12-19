@@ -24,25 +24,32 @@ export function ArticleRoute({ code, category, page, shared, relocateId }: { cod
   if (query.isPending)
     return (
       <main>
-        <LoadingStatus />
+        <LoadingStatus offline={query.isPaused} />
       </main>
     );
   if (!query.data) {
     const error = query.error;
     const missing = error != null && "status" in error && error.status === 404;
     return (
-      <main>
+      <main className="reader-error">
         <p role={missing ? undefined : "alert"}>{error?.message ?? "未找到文章。"}</p>
         {!missing && (
-          <button type="button" className="other-link" onClick={() => void query.refetch()}>
+          <button type="button" className="btn" onClick={() => void query.refetch()}>
             重试
           </button>
         )}
-        <p>
-          <Link to="/reader" search={readerSearch(category, listPage)}>
-            返回
-          </Link>
-        </p>
+        <Link
+          className="btn"
+          to="/reader"
+          search={readerSearch(category, listPage)}
+          onClick={event => {
+            if (window.history.state?.readerListPage == null || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            window.history.back();
+          }}
+        >
+          返回
+        </Link>
       </main>
     );
   }
@@ -62,8 +69,6 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const navigate = useNavigate();
   const login = useQuery({ ...readSessionQuery(), enabled: Boolean(actions) });
   const signedIn = login.data?.authenticated === true;
-  const pathname = useLocation({ select: location => location.pathname });
-  const searchStr = useLocation({ select: location => location.searchStr });
   const hash = useLocation({ select: location => location.hash });
   const [relatedOpen, setRelatedOpen] = useState(false);
   const [relocateDeleteOpen, setRelocateDeleteOpen] = useState(false);
@@ -80,7 +85,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   });
   const highlights = actions?.highlights ?? [];
   const unlocatedHighlights = actions?.unlocatedHighlights ?? [];
-  const relocating = relocateId ? (unlocatedHighlights.find(mark => mark.id === relocateId) ?? null) : null;
+  const relocating = signedIn && relocateId ? (unlocatedHighlights.find(mark => mark.id === relocateId) ?? null) : null;
   const anchoredMark = highlights.find(mark => hash === `hl-${mark.id}`);
   const hasOriginal = Boolean(actions && data.field === "translation" && data.body.length && data.original.length);
   const [view, setView] = useState<ReadingMode>(() => (hasOriginal ? readMode(item.code) : "translation"));
@@ -302,7 +307,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     }
   }
 
-  const canSelect = Boolean(actions?.highlightsEnabled && login.isSuccess);
+  const canSelect = Boolean(actions?.highlightsEnabled && signedIn);
   useEffect(() => {
     const main = scroller.current;
     if (!main || !canSelect || kindle) return;
@@ -340,7 +345,8 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     if (!scrollIntent.current) return;
     scrollIntent.current = false;
     setArrival(undefined);
-    if (actions && chrome.selection?.kind !== "native" && (chrome.dockVisible || chrome.selection)) setChrome(closeChrome());
+    if (actions && chrome.selection?.kind === "highlight") setChrome(current => ({ ...current, dockVisible: false }));
+    else if (actions && chrome.selection?.kind !== "native" && (chrome.dockVisible || chrome.selection)) setChrome(closeChrome());
   }
 
   function chooseMode(next: ReadingMode) {
@@ -385,11 +391,11 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     setChrome(clickSurfaceChrome);
   }
 
-  const canTapHighlight = canSelect && signedIn && !relocating;
+  const canTapHighlight = canSelect && !relocating;
   const selected = canSelect && chrome.selection?.kind !== "highlight" ? chrome.selection : null;
   const tapped = canTapHighlight && chrome.selection?.kind === "highlight" ? chrome.selection : null;
   const highlight = tapped && highlightTarget(data, tapped.id);
-  const chooserOpen = selected?.kind === "paragraph" && signedIn;
+  const chooserOpen = selected?.kind === "paragraph";
   const bodyProps = { kindle, highlights, arrival, holdParagraph: canSelect ? holdParagraph : undefined };
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const unavailable = mutation.error instanceof ReaderError && mutation.error.status === 503;
@@ -401,10 +407,11 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const translated: ParagraphSource = { field: data.field, lang: data.lang, paragraphs: data.body };
   const original: ParagraphSource = { field: "original", lang: data.originalLang, paragraphs: data.original };
   const showOriginalMetadata = Boolean(data.originalUrl || (data.originalTitle && data.originalTitle !== item.title));
+  const percent = Math.floor(progress * 100);
   const syncProgress = chrome.dockVisible && !relocating ? remoteProgress : null;
   return (
     <div
-      className={toast && !chooserOpen ? "reader-surface reader-article has-toast" : "reader-surface reader-article"}
+      className="reader-surface reader-article"
       {...gutter}
       onClickCapture={() => {
         scrollIntent.current = false;
@@ -412,8 +419,13 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
     >
       <title>{item.title}</title>
       <div className="reading-progress reader-column" data-sync={syncProgress !== null ? "" : undefined}>
-        <div className="progress" aria-hidden="true">
-          <span className="progress-bar" style={{ width: `${progress * 100}%` }} />
+        <div className="progress-line">
+          <div className="progress" role="progressbar" aria-label="阅读进度" aria-valuenow={percent} data-start={progress === 0 ? "" : undefined}>
+            <span className="progress-track">
+              <span className="progress-bar" style={{ transform: `scaleX(${progress})` }} />
+            </span>
+          </div>
+          {syncError && <span role="status">阅读进度暂未同步</span>}
         </div>
         {syncProgress !== null && (
           <div className="progress-sync" role="region" aria-label="阅读进度同步">
@@ -447,10 +459,9 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           <div className="relocate-bar-row">
             <div className="relocate-bar-copy">
               <p className="relocate-bar-quote">重新定位：{relocating.quote}</p>
-              <p className="relocate-bar-note">{signedIn ? (kindle ? "长按段落，按需选字后点击「更新划线」" : "选中文字后点击「更新划线」") : login.isSuccess ? "请先登录后再重新定位" : "正在确认登录状态…"}</p>
+              <p className="relocate-bar-note">{kindle ? "长按段落，按需选字后点击「更新划线」" : "选中文字后点击「更新划线」"}</p>
             </div>
             <div className="relocate-bar-actions">
-              {!signedIn && login.isSuccess && <a href={`/auth?next=${encodeURIComponent(pathname + searchStr + hash)}`}>登录</a>}
               <button
                 type="button"
                 disabled={mutation.isPending}
@@ -469,15 +480,14 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         </div>
       )}
       <main className="reader-scroll reader-column" data-dock={actions ? "" : undefined} ref={setMain} onClick={actions ? showReadingActions : undefined} onWheel={watchScroll} onTouchMove={watchScroll} onScroll={hideOnScroll}>
-        {syncError && <p role="status">阅读进度暂未同步，请检查网络后继续阅读。</p>}
         <article>
           <h1 lang={mode === "original" ? origTitleLang : item.titleLang}>{mode === "original" ? originalTitle : item.title}</h1>
-          {(data.date || item.author) && (
+          {(byline.source || byline.author || data.date) && (
             <p className="article-byline">
-              <span className="author-row">
-                {data.date && <span>{data.date}</span>}
-                {item.author && <span>{item.author}</span>}
-              </span>
+              {byline.source && <span className="source">{byline.source}</span>}
+              {byline.source && byline.author && " · "}
+              {byline.author && <span>{byline.author}</span>}
+              {data.date && <span className="article-date">{data.date}</span>}
             </p>
           )}
           <ReadingBody id={mode === "original" ? "original-body" : "body-body"} body={mode === "original" ? original : translated} original={mode === "bilingual" ? original : undefined} {...bodyProps} />
@@ -517,7 +527,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
           {data.terms.length > 0 && (
             <>
               <hr />
-              <p>名词解释</p>
+              <h2 className="terms-heading">名词解释</h2>
               <ReadingBody id="terms-body" body={{ field: "terms", paragraphs: data.terms }} {...bodyProps} />
             </>
           )}
@@ -525,14 +535,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       </main>
       {tapped && highlight && <HighlightTools anchor={tapped.anchor} pending={mutation.isPending} act={highlightAction} dismiss={dismissSelection} />}
       {selected &&
-        (!signedIn ? (
-          <div className="reading-actions login-actions" role="region" aria-label="登录" onMouseDown={event => event.preventDefault()}>
-            <div className="reading-actions-row">
-              <span>请登录</span>
-              <a href={`/auth?next=${encodeURIComponent(pathname + searchStr + hash)}`}>登录</a>
-            </div>
-          </div>
-        ) : selected.kind === "native" ? (
+        (selected.kind === "native" ? (
           <SelectionTools selected={selected} submit={{ kind: "ranges", ranges: [selected.range] }} highlights={highlights} relocating={Boolean(relocating)} pending={mutation.isPending} act={paragraphAction} />
         ) : (
           <ParagraphChooser
@@ -548,7 +551,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
             act={paragraphAction}
           />
         ))}
-      {actions && chrome.dockVisible && !(selected?.kind === "native" && signedIn) && !(relocating && selected && !signedIn) && (
+      {actions && chrome.dockVisible && !selected && (
         <div className="article-dock-wrap">
           <ArticleDock
             back={() => {
@@ -572,7 +575,9 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
       {relocating && relocateDeleteOpen && (
         <ReaderDialog id="highlight-delete-dialog" label="删除划线" dismiss={() => setRelocateDeleteOpen(false)}>
           <p className="highlight-delete-title">删除这条划线？</p>
-          <p className="highlight-delete-quote">{relocating.quote}</p>
+          <p className="highlight-delete-quote" tabIndex={0}>
+            {relocating.quote}
+          </p>
           <div className="dialog-actions">
             <button type="button" disabled={mutation.isPending} onClick={() => setRelocateDeleteOpen(false)}>
               取消
@@ -591,7 +596,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
         </ReaderDialog>
       )}
       {pinPrompt && (
-        <ReaderDialog id="favorite-dialog" label="收藏验证" dismiss={() => setPinPrompt(null)}>
+        <ReaderDialog id="favorite-dialog" label={pinPrompt.type === "favorite" ? "收藏验证" : "身份验证"} dismiss={() => setPinPrompt(null)}>
           <PinForm pending={mutation.isPending} error={mutation.isError && mutation.error instanceof ReaderError && mutation.error.requiresPin ? (mutation.error.message === "请输入 6 位密码。" ? "" : mutation.error.message) : undefined} submit={pin => run(pinPrompt, pin)} cancel={() => setPinPrompt(null)} />
         </ReaderDialog>
       )}

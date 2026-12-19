@@ -2,11 +2,11 @@ export const READ_CATEGORIES = [
   { id: "all", label: "全部" },
   { id: "reading", label: "阅读" },
   { id: "favorites", label: "收藏" },
-  { id: "highlights", label: "划线" },
 ] as const;
-export type ReadCategory = (typeof READ_CATEGORIES)[number]["id"];
+export type ReadCategory = (typeof READ_CATEGORIES)[number]["id"] | "highlights";
 
 export function readCategory(value: unknown): ReadCategory {
+  if (value === "highlights") return "highlights";
   if (value === "likes") return "favorites";
   if (value === "weekly" || value === "novel") return "reading";
   return READ_CATEGORIES.find(category => category.id === value)?.id ?? "all";

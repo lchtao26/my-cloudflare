@@ -4,7 +4,8 @@ export const ZEN_STYLE = `
 #zen-dialog {
   --zen-ink: #111;
   --zen-paper: #fff;
-  --zen-underline: #c8c8c8;
+  --zen-underline: var(--rule);
+  border-radius: 0;
   position: fixed;
   top: 0;
   right: 0;
@@ -53,6 +54,7 @@ export const ZEN_STYLE = `
   border: 0;
 }
 .zen-quote-mark::before {
+  color: var(--accent);
   content: "“";
   display: block;
   height: 28px;
@@ -75,7 +77,7 @@ export const ZEN_STYLE = `
   display: flex;
   align-items: center;
   justify-content: center;
-  font: 14px/1.4 sans-serif;
+  font: 14px/1.4 var(--ui);
   cursor: pointer;
   touch-action: manipulation;
 }
@@ -92,15 +94,15 @@ export const ZEN_STYLE = `
 .explanation-heading {
   display: flex;
   align-items: center;
-  font: 600 15px/1.5 sans-serif;
+  font: 600 15px/1.5 var(--ui);
   border-top: 1px solid var(--zen-underline);
   padding-top: 22px;
   margin-bottom: 14px;
 }
-.explanation-heading svg { margin-right: 6px; }
+.explanation-heading svg { margin-right: 6px; color: var(--accent); }
 .explanation-heading span {
   margin-left: auto;
-  font: 14px/1.5 sans-serif;
+  font: 14px/1.5 var(--ui);
 }
 #explanation-text, .explanation-page [role=alert] {
   font-size: 18px;
@@ -108,7 +110,23 @@ export const ZEN_STYLE = `
   overflow-wrap: break-word;
 }
 #explanation-text > :first-child { margin-top: 0; }
-#explanation-text table { display: block; overflow-x: auto; }
+#explanation-text table {
+  display: block;
+  overflow-x: auto;
+  border-spacing: 0;
+  font: 15px/1.55 var(--ui);
+}
+#explanation-text th, #explanation-text td {
+  min-width: 10em;
+  max-width: 16em;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+#explanation-text th:first-child, #explanation-text td:first-child { min-width: 4.5em; }
+#explanation-text th { background: var(--wash); font-weight: 600; }
 .ai-failure p { margin: 12px 0 0; line-height: 1.65; }
 #study-dialog .ai-failure button, #explanation-dialog .ai-failure button {
   min-height: 44px;
@@ -202,9 +220,9 @@ export const ZEN_STYLE = `
 }
 #zen-dialog .line-item[aria-pressed="true"],
 #zen-dialog button.token[aria-pressed="true"] {
-  background: var(--zen-ink);
-  color: var(--zen-paper);
-  border-bottom-color: var(--zen-ink);
+  background: var(--accent);
+  color: var(--on-accent);
+  border-bottom-color: var(--accent);
   border-bottom-style: solid;
 }
 #zen-dialog .line-item:focus,
@@ -223,7 +241,7 @@ export const ZEN_STYLE = `
   border-radius: 4px;
   background: var(--zen-paper);
   color: var(--zen-ink);
-  font: 400 14px/1.4 sans-serif;
+  font: 400 14px/1.4 var(--ui);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -260,38 +278,21 @@ export const ZEN_STYLE = `
   align-items: center;
   justify-content: center;
   width: calc(100% - 32px);
-  max-width: 344px;
+  max-width: 404px;
   margin: 0 auto;
   pointer-events: none;
 }
 #zen-dialog #body-actions-buttons {
   flex: 1 1 0;
-  margin-right: 12px;
-}
-.highlight-tools {
-  --zen-ink: var(--article-ink);
-  --zen-paper: var(--article-paper);
-  position: fixed;
-  z-index: 3;
-  transform: translateX(-50%);
-  width: 280px;
-  max-width: calc(100% - 24px);
-  box-shadow: 0 0 0 2px var(--article-paper);
-}
-.native-tools {
-  left: 50%;
-  bottom: 16px;
-  bottom: calc(16px + env(safe-area-inset-bottom,0px));
-  -webkit-user-select: none;
-  user-select: none;
+  margin-right: 8px;
 }
 #body-actions-buttons {
   display: flex;
   align-items: center;
   min-width: 0;
-  height: 52px;
+  height: 60px;
   padding: 4px;
-  border-radius: 26px;
+  border-radius: 24px;
   background: var(--zen-ink);
   color: var(--zen-paper);
   pointer-events: auto;
@@ -302,7 +303,7 @@ export const ZEN_STYLE = `
   align-items: center;
   justify-content: center;
   margin: 0;
-  font: 500 14px/1 "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font: 500 14px/1 var(--ui);
   letter-spacing: 0.04em;
   white-space: nowrap;
   cursor: pointer;
@@ -310,25 +311,37 @@ export const ZEN_STYLE = `
   -webkit-tap-highlight-color: transparent;
 }
 #body-actions-buttons button {
-  flex: 1 1 auto;
+  position: relative;
+  flex: 1 1 0;
+  flex-direction: column;
   min-width: 44px;
-  height: 44px;
-  padding: 0 3px;
+  height: 52px;
+  padding: 0;
   border: 0;
-  border-radius: 22px;
+  border-radius: 20px;
   background: transparent;
   color: inherit;
+  font-size: 12px;
+  letter-spacing: 0;
 }
-#body-actions-buttons button + button { margin-left: 4px; }
 #body-actions-buttons button svg {
   flex: none;
-  width: 16px;
-  height: 16px;
-  margin-right: 5px;
+  width: 19px;
+  height: 19px;
+  margin-bottom: 4px;
 }
-#body-actions-buttons button:focus {
-  outline-color: currentColor;
-  outline-offset: -3px;
+#body-actions-buttons button:focus { outline: none; }
+html:not([data-reader-pointer]) #body-actions-buttons button:focus::after {
+  position: absolute;
+  right: 0;
+  bottom: 3px;
+  left: 0;
+  width: 12px;
+  height: 2px;
+  margin: 0 auto;
+  border-radius: 1px;
+  background: currentColor;
+  content: "";
 }
 #body-actions-buttons button[aria-disabled="true"] {
   opacity: 0.6;
@@ -338,6 +351,91 @@ export const ZEN_STYLE = `
   background: var(--zen-paper);
   color: var(--zen-ink);
 }
+#zen-dialog #body-actions-buttons .confirm-unhighlight {
+  flex: none;
+  width: 55%;
+  margin-left: 8%;
+  color: var(--zen-ink);
+  background: var(--zen-paper);
+}
+#body-actions-buttons .text-action-group {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#body-actions-buttons.highlight-tools {
+  --zen-paper: var(--ink);
+  --zen-ink: var(--paper);
+  --tool-bg: var(--paper);
+  position: fixed;
+  z-index: 3;
+  width: max-content;
+  height: auto;
+  padding: 0;
+  background: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+@media (prefers-color-scheme:dark) {
+  html:not(.kindle-scribe) #body-actions-buttons.highlight-tools { --tool-bg: #292929; }
+}
+#body-actions-buttons.highlight-tools .text-action-group {
+  position: relative;
+  padding: 5px;
+  background: var(--tool-bg);
+  border: 1px solid var(--rule);
+  border-radius: 20px;
+  box-shadow: 0 4px 20px rgba(0,0,0,.12), 0 1px 3px rgba(0,0,0,.06);
+}
+.highlight-tools .text-action-group::before {
+  content: "";
+  position: absolute;
+  left: var(--anchor-x);
+  top: -6px;
+  width: 11px;
+  height: 11px;
+  margin-left: -6px;
+  transform: rotate(45deg);
+  border: solid var(--rule);
+  border-width: 1px 0 0 1px;
+  background: var(--tool-bg);
+}
+.highlight-tools[data-side=above] .text-action-group::before {
+  top: auto;
+  bottom: -6px;
+  transform: rotate(225deg);
+}
+#body-actions-buttons.highlight-tools button {
+  flex: 0 1 auto;
+  width: 64px;
+  border-radius: 15px;
+}
+#body-actions-buttons.highlight-tools #body-unhighlight { width: 74px; margin-left: 5px; }
+#body-actions-buttons.highlight-tools #body-unhighlight::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: 12px;
+  height: 28px;
+  border-left: 1px solid var(--rule);
+}
+#body-actions-buttons.highlight-tools > button {
+  flex-direction: row;
+  width: 112px;
+  height: 44px;
+  font-size: 14px;
+  border-radius: 24px;
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: 0 2px 10px rgba(0,0,0,.12);
+}
+#body-actions-buttons.highlight-tools > button svg { margin: 0 7px 0 0; width: 17px; height: 17px; }
+@media (hover:hover) and (pointer:fine) {
+  #body-actions-buttons.highlight-tools .text-action-group button:hover { background: var(--wash); color: var(--ink); }
+  #body-actions-buttons.highlight-tools > button:hover { opacity: .85; }
+}
+.kindle-scribe #body-actions-buttons.highlight-tools .text-action-group,
+.kindle-scribe #body-actions-buttons.highlight-tools > button { box-shadow: none; }
 #explanation-dialog .zen-exit,
 #zen-dialog .zen-exit {
   flex: none;
@@ -372,7 +470,7 @@ export const ZEN_STYLE = `
   display: flex;
   justify-content: center;
   color: var(--zen-ink);
-  font: 500 14px/1.4 sans-serif;
+  font: 500 14px/1.4 var(--ui);
   text-align: center;
   pointer-events: none;
 }
@@ -396,7 +494,6 @@ export const ZEN_STYLE = `
   html:not(.kindle-scribe) #zen-dialog {
     --zen-ink: #eee;
     --zen-paper: #111;
-    --zen-underline: #767676;
   }
 }
 @media (max-width: 375px), (max-height: 700px) {
@@ -406,12 +503,5 @@ export const ZEN_STYLE = `
 @media (max-width: 340px), (max-height: 600px) {
   #zen-dialog #body-preview-scroll { padding-top: 14px; }
   #zen-dialog #body-preview { font-size: 22px; line-height: 1.88; }
-}
-@media (max-width: 390px), (max-height: 600px) {
-  #zen-tools button,
-  .highlight-tools button { font-size: 13px; letter-spacing: 0; }
-  #body-actions-buttons button { padding: 0 1px; }
-  #body-actions-buttons button svg { width: 14px; height: 14px; margin-right: 3px; }
-  #body-actions-buttons button + button { margin-left: 2px; }
 }
 `;

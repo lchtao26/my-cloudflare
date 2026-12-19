@@ -1,131 +1,146 @@
 export const SETTINGS_STYLE = `
 .reader-surface.settings-page {
-  --settings-muted: #555;
-  --settings-rule: #c8c8c8;
-  --settings-paper: #fff;
   min-height: calc(100vh - 2.5rem);
   margin-top: -1.25rem;
-  padding: 0;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding: 0 0 env(safe-area-inset-bottom, 0px);
+  color: var(--ink);
 }
-.settings-header {
+.settings-header, .read-bar.settings-header {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
+  height: var(--list-header-height);
   padding-top: env(safe-area-inset-top, 0px);
-  border-bottom: 1px solid var(--settings-rule);
 }
 .settings-header h1 {
   margin: 0;
   text-align: center;
-  font-size: 1.0625rem;
+  font: 600 18px/1.35 var(--ui);
 }
-.settings-back,
-.settings-page .settings-button {
+.settings-header h1:focus { outline: none; }
+.settings-back, .settings-button {
   display: inline-flex;
   min-height: 44px;
-  align-items: center;
-  color: inherit;
-  font: 14px/1.4 sans-serif;
-  cursor: pointer;
-}
-.settings-back {
-  justify-self: start;
-  padding-right: 10px;
-}
-.settings-back:visited { color: inherit; }
-.settings-back svg { flex: none; margin-right: 3px; }
-.settings-section, .settings-status { margin: 1.5rem 0 0; }
-.settings-section h2 {
-  display: flex;
-  align-items: center;
-  min-height: 32px;
-  margin: 0 0 6px;
-  font: 600 15px/1.5 sans-serif;
-}
-.settings-section h2 svg { flex: none; margin-right: 6px; }
-#settings-provider-unavailable {
-  margin: 10px 0 0;
-  color: var(--settings-muted);
-  font: 14px/1.5 sans-serif;
-}
-.settings-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 56px;
-  border-top: 1px solid var(--settings-rule);
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-}
-.settings-option:last-child { border-bottom: 1px solid var(--settings-rule); }
-.settings-option input {
-  -webkit-appearance: none;
-  appearance: none;
-  order: 1;
-  flex: none;
-  width: 19px;
-  height: 19px;
-  margin: 0 2px 0 12px;
-  padding: 3px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  background-color: transparent;
-  background-clip: content-box;
-  color: inherit;
-  cursor: inherit;
-}
-.settings-option input:checked { background-color: currentColor; }
-.settings-option input:checked + span { font-weight: 700; }
-.settings-option input:disabled { border-style: dashed; }
-.settings-option[data-unavailable] {
-  color: var(--settings-muted);
-  cursor: default;
-}
-.settings-page .settings-button {
-  justify-content: center;
   min-width: 44px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: 22px;
-  background: transparent;
-}
-.settings-page .settings-cancel {
-  border-color: currentColor;
-  background: #111;
-  color: var(--settings-paper);
-}
-.settings-page :focus { outline-color: currentColor; outline-offset: 2px; }
-.settings-page h1:focus { outline: none; }
-.settings-session {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
   align-items: center;
-  padding-top: 4px;
-  border-top: 1px solid var(--settings-rule);
+  justify-content: center;
+  font: 500 14px/1.4 var(--ui);
 }
-.settings-session p { margin: 0; }
-.settings-session-actions { display: flex; margin-left: auto; }
-.settings-session[data-confirming] {
-  flex-direction: column;
-  align-items: stretch;
-  padding-top: 12px;
-}
-.settings-session[data-confirming] .settings-session-actions {
+.settings-header .settings-back { justify-self: start; margin-left: -10px; border-radius: 24px; }
+.settings-session, .settings-status, .settings-page .loading {
+  min-height: 120px;
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  margin: 8px 0 0;
+  padding: 22px 0 32px;
+  border-bottom: 1px solid var(--rule);
 }
-.settings-cancel:focus { outline-color: var(--settings-muted); }
+.settings-profile { display: flex; align-items: center; }
+.settings-avatar { flex: none; border-radius: 50%; overflow: hidden; }
+.settings-identity { margin-left: 14px; }
+.settings-identity strong { font: 600 20px/1.35 var(--ui); }
+.settings-identity span, .settings-detail {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font: 400 13px/1.5 var(--ui);
+}
+.settings-page .loading { position: static; justify-content: center; }
+.settings-page p { margin: 0; font: 15px/1.6 var(--ui); }
+.settings-button {
+  min-width: 80px;
+  padding: 0 15px;
+  border: none;
+  border-radius: 24px;
+  color: var(--ink);
+  background: var(--wash);
+  white-space: nowrap;
+}
+.settings-primary { background: var(--ink); color: var(--paper); }
+.settings-session-actions { display: flex; }
+.settings-session[data-confirming] { display: block; padding-bottom: 20px; }
+.settings-session[data-confirming] p { margin: 22px 0 12px; }
+.settings-session-actions .settings-button { flex: 1; }
+.settings-session-actions button + button { margin-left: 12px; }
+.settings-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 19px 0;
+  margin: 0;
+  border: 0;
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+}
+.settings-label { flex: 1; min-width: 0; font: 500 16px/1.4 var(--ui); }
+.settings-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-highlights > svg { flex: none; margin-left: 12px; color: var(--muted); }
+.settings-section { border-top: 1px solid var(--rule); }
+.settings-value {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-left: 12px;
+  min-width: 90px;
+  min-height: 34px;
+  padding: 0 10px 0 13px;
+  border-radius: 18px;
+  background: var(--wash);
+  color: var(--ink);
+  font: 500 14px/1.4 var(--ui);
+}
+.settings-value svg { margin-left: 6px; color: var(--muted); transform: rotate(90deg); }
+.settings-row[aria-expanded=true] .settings-value svg { transform: rotate(-90deg); }
+@media (max-width: 360px) {
+  .settings-avatar { width: 44px; height: 44px; }
+  .settings-identity { margin-left: 10px; }
+  .settings-identity span { font-size: 12px; }
+  .settings-button { min-width: 68px; padding: 0 11px; }
+}
+#provider-options { padding-bottom: 18px; }
+#provider-options [role=radiogroup] { display: flex; padding: 3px; background: var(--wash); border-radius: 13px; }
+.settings-option { flex: 1; cursor: pointer; position: relative; touch-action: manipulation; }
+.settings-option input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+.settings-option span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  font: 500 14px/1.4 var(--ui);
+  border-radius: 10px;
+}
+.settings-option input:checked + span { background: var(--paper); box-shadow: 0 1px 3px rgba(0,0,0,.12); font-weight: 600; }
 @media (prefers-color-scheme: dark) {
-  html:not(.kindle-scribe) .settings-page {
-    --settings-muted: #aaa;
-    --settings-rule: #767676;
-    --settings-paper: #111;
-  }
-  html:not(.kindle-scribe) .settings-page .settings-cancel {
-    background: #eee;
-  }
+  .settings-option input:checked + span { background: #414141; }
+}
+.settings-option[data-unavailable] { color: var(--muted); cursor: default; }
+#settings-provider-unavailable { margin-top: 8px; color: var(--muted); font-size: 13px; }
+.settings-page a, .settings-page button { position: relative; outline: none; }
+.settings-option input:focus { outline: none; }
+html:not([data-reader-pointer]) .settings-page a:focus::after,
+html:not([data-reader-pointer]) .settings-page .settings-button:focus::after,
+html:not([data-reader-pointer]) .settings-row:focus .settings-value::after,
+html:not([data-reader-pointer]) .settings-option input:focus + span::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 16px;
+  margin-left: -8px;
+  border-bottom: 2px solid currentColor;
+}
+html:not([data-reader-pointer]) .settings-page .settings-highlights:focus::after { left: 8px; bottom: 10px; }
+.kindle-scribe .settings-button, .kindle-scribe .settings-value, .kindle-scribe #provider-options [role=radiogroup] { border: 1px solid var(--rule); }
+.kindle-scribe .settings-option input:checked + span { color: var(--paper); background: var(--ink); box-shadow: none; }
+@media (hover:hover) and (pointer:fine) {
+  .settings-highlights:hover { color: var(--muted); }
+  .settings-section button:hover .settings-value { background: var(--rule); }
+  .settings-header .settings-back:hover { background: var(--wash); }
+}
+@media (forced-colors: active) {
+  .settings-option input:checked + span { border: 2px solid currentColor; }
 }
 `;

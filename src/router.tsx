@@ -28,6 +28,7 @@ export function getRouter() {
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
+    fromReaderSettings?: boolean;
     readerListPage?: number;
     readerListCategory?: import("./reader/data.ts").ReadCategory;
   }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { chromium, type Locator } from "playwright-core";
+import { readLogin } from "../src/reader/auth.ts";
 import type { ReaderArticle } from "../src/reader/data.ts";
 
 const quote = "船靠岸的时候，狗先站了起来。它认得发动机的声音。".repeat(36);
@@ -125,6 +126,62 @@ test("native selection follows adjusted endpoints across marks and paragraphs an
   assert.ok(await page.evaluate(() => window.getSelection()!.toString().includes("甲 A B")));
 });
 
+test("reader navigation restores keyboard focus without a ring around the control", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, { ...article, original: article.body, originalTitle: "Original", originalLang: "en" });
+  await page.goto("https://reader.test/r/abc123");
+  for (const name of ["阅读模式", "分享", "相关文章"]) {
+    const button = page.getByRole("button", { name, exact: true });
+    await button.press("Enter");
+    await page.getByRole("dialog").waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    assert.ok(await button.evaluate(node => node === document.activeElement), name);
+    assert.equal(await button.evaluate(node => getComputedStyle(node).outlineStyle), "none", name);
+    assert.ok(await button.evaluate(node => parseFloat(getComputedStyle(node, "::after").borderBottomWidth) >= 2), name);
+  }
+});
+
+for (const touch of [false, true]) {
+  test(`reader controls keep focus without a lingering outline after ${touch ? "tap" : "click"}`, { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+    const page = await openReader(t, { ...article, original: article.body, originalTitle: "Original", originalLang: "en" }, undefined, touch);
+    await page.setViewportSize({ width: 320, height: 568 });
+    const activate = (control: Locator) => (touch ? control.tap() : control.click());
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await page.goto("https://reader.test/settings");
+    await activate(button("退出登录"));
+    const cancel = button("取消");
+    await cancel.waitFor();
+    assert.ok(await cancel.evaluate(node => node === document.activeElement));
+    assert.equal(await cancel.evaluate(node => getComputedStyle(node).outlineStyle), "none");
+    await page.keyboard.press("Escape");
+    const logout = button("退出登录");
+    assert.ok(await logout.evaluate(node => node === document.activeElement));
+    assert.equal(await logout.evaluate(node => getComputedStyle(node).outlineStyle), "none");
+    assert.equal(await logout.evaluate(node => getComputedStyle(node, "::after").borderBottomWidth), "2px");
+
+    const provider = button("AI 服务");
+    const value = provider.locator(".settings-value");
+    await activate(value);
+    assert.equal(await provider.getAttribute("aria-expanded"), "true");
+    assert.equal(await value.evaluate(node => getComputedStyle(node, "::after").content), "none");
+    await page.getByRole("radio", { name: "302.AI" }).press("Escape");
+    assert.equal(await provider.getAttribute("aria-expanded"), "false");
+    assert.ok(await provider.evaluate(node => node === document.activeElement));
+    assert.equal(await value.evaluate(node => getComputedStyle(node, "::after").borderBottomWidth), "2px");
+
+    await page.goto("https://reader.test/r/abc123");
+    const mode = button("阅读模式");
+    await activate(mode);
+    await activate(button("原文"));
+    await page.getByRole("heading", { name: "Original" }).waitFor();
+    assert.equal(await mode.evaluate(node => getComputedStyle(node).outlineStyle), "none");
+    assert.equal(await mode.evaluate(node => getComputedStyle(node, "::after").borderBottomWidth), "0px");
+    await page.keyboard.press("Tab");
+    assert.ok(await button("收藏").evaluate(node => node === document.activeElement));
+    assert.ok(await button("收藏").evaluate(node => parseFloat(getComputedStyle(node, "::after").borderBottomWidth) >= 2));
+  });
+}
+
 test("article, progress, Zen and explanation keep the same reading column", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
   const page = await openReader(t, article);
   for (const [width, height, column] of [
@@ -140,7 +197,14 @@ test("article, progress, Zen and explanation keep the same reading column", { sk
     await page.goto("https://reader.test/reader");
     const list = await edges(page.locator(".read-list"));
     const header = await edges(page.locator(".read-bar"));
-    const categories = await edges(page.locator(".categories"));
+    const categories = await edges(page.locator(".list-dock"));
+    assert.ok(
+      await page.evaluate(() => {
+        const bar = document.querySelector(".read-bar")!;
+        const list = document.querySelector(".read-list")!;
+        return bar.getBoundingClientRect().bottom === list.getBoundingClientRect().top && parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) === bar.getBoundingClientRect().height;
+      }),
+    );
     await page.goto("https://reader.test/settings");
     await page.getByRole("heading", { name: "账户设置" }).waitFor();
     const settings = await edges(page.getByRole("main"));
@@ -205,6 +269,7 @@ test("the account sets one device provider for explanation and study", { skip: !
   await account.click();
   await page.waitForURL("https://reader.test/settings");
   await page.getByRole("heading", { name: "账户设置" }).waitFor();
+  await page.getByRole("button", { name: "AI 服务" }).click();
   await page.getByRole("radiogroup", { name: "AI 服务" }).waitFor();
   assert.ok(await domestic.isChecked());
   assert.ok(await page.getByRole("button", { name: "退出登录" }).isVisible());
@@ -216,6 +281,7 @@ test("the account sets one device provider for explanation and study", { skip: !
   await page.getByText("OpenAI", { exact: true }).click();
   assert.ok(await official.isChecked());
   await page.reload();
+  await page.getByRole("button", { name: "AI 服务" }).click();
   await official.waitFor();
   assert.ok(await official.isChecked());
   await home.click();
@@ -238,6 +304,7 @@ test("the account sets one device provider for explanation and study", { skip: !
   openaiAvailable = false;
   await page.goto("https://reader.test/reader");
   await account.click();
+  await page.getByRole("button", { name: "AI 服务" }).click();
   assert.ok(await official.isDisabled());
   assert.ok(await official.isChecked());
   await page.getByText(/OpenAI 暂不可用。/).waitFor();
@@ -285,6 +352,7 @@ test("switching after an AI failure reuses the excerpt once, only on request, wi
   ] as const) {
     requests.length = ranges.length = 0;
     await page.goto("https://reader.test/settings");
+    await page.getByRole("button", { name: "AI 服务" }).click();
     const radio = page.getByRole("radio", { name: service, exact: true });
     await radio.check();
     await page.goto("https://reader.test/r/abc123");
@@ -304,6 +372,7 @@ test("switching after an AI failure reuses the excerpt once, only on request, wi
     assert.ok(ranges[0]?.includes(quote));
     assert.equal(ranges[0], ranges[1]);
     await page.goto("https://reader.test/settings");
+    await page.getByRole("button", { name: "AI 服务" }).click();
     assert.ok(await radio.isChecked());
   }
 });
@@ -445,4 +514,531 @@ test("study keeps the Zen selection, shows readings inline, and restores the dic
   assert.equal(await button("上一句").isDisabled(), true);
   await button("关闭学习").click();
   await page.getByRole("dialog", { name: "专注摘录" }).waitFor();
+});
+
+test("global search scrolls freely and keeps visible bylines interactive", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.setViewportSize({ width: 393, height: 844 });
+  const items = Array.from({ length: 20 }, (_, index) => ({ ...article.item, code: `book${index}`, source: "周刊", title: `文章 ${index}` }));
+  await page.route("https://reader.test/api/read/search?**", route => route.fulfill({ json: { query: "文章", items, hasMore: false, nextCursor: null } }));
+  await page.goto("https://reader.test/reader");
+  await page.getByRole("button", { name: "搜索文章", exact: true }).click();
+  const field = page.getByRole("searchbox");
+  await field.fill("文章");
+  await field.press("Enter");
+  const pane = page.locator(".search-body");
+  const byline = pane.locator(".meta").first();
+  await byline.waitFor();
+  assert.equal(await pane.evaluate(node => node.scrollTop), 0);
+  const offset = await pane.evaluate(node => {
+    const top = Math.round(node.querySelector(".meta")!.getBoundingClientRect().top - node.getBoundingClientRect().top) - 2;
+    node.scrollTop = top;
+    return top;
+  });
+  await pane.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await pane.evaluate(node => node.scrollTop), offset);
+  assert.equal(await byline.evaluate(node => getComputedStyle(node).opacity), "1");
+  const cancel = page.getByRole("button", { name: "取消搜索" });
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await cancel.hover();
+    assert.equal(await cancel.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
+    assert.equal(await pane.evaluate(node => node.scrollTop), offset);
+  }
+  await byline.click({ trial: true });
+});
+
+test("sharing a long article title shows only the link and actions without scrolling", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, { ...article, item: { ...article.item, title: "一篇很长的文章标题".repeat(40) } });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.goto("https://reader.test/r/abc123");
+  await page.getByRole("button", { name: "分享", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "分享文章" });
+  const body = sheet.locator(".article-sheet-scroll");
+  const buttons = sheet.locator(".article-sheet-actions");
+  const start = await buttons.boundingBox();
+  assert.ok(start && start.y + start.height <= 320);
+  assert.equal(await sheet.getByRole("heading").count(), 0);
+  assert.equal(await body.evaluate(node => node.scrollHeight - node.clientHeight), 0);
+  assert.equal(await body.evaluate(node => getComputedStyle(node, "::-webkit-scrollbar").display), "none");
+  const link = sheet.getByRole("group", { name: "分享链接" });
+  assert.equal(await link.textContent(), "https://reader.test/s/abc123");
+  const box = await link.boundingBox();
+  assert.ok(box && box.y + box.height <= start.y + 1);
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text: string) => {
+          document.title = text;
+        },
+      },
+    }),
+  );
+  await sheet.getByRole("button", { name: "复制链接" }).click();
+  await sheet.getByRole("button", { name: "已复制" }).waitFor();
+  assert.equal(await page.title(), "https://reader.test/s/abc123");
+  assert.deepEqual(await buttons.boundingBox(), start);
+});
+
+test("login keypad supports touch, deletion, hardware input and retry without moving the keys", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article, undefined, true);
+  const env = { FAVORITE_PIN: "012345", FAVORITE_SESSION_SECRET: "1234567890abcdef1234567890abcdef", FAVORITE_LOGIN_LIMIT: { getByName: () => ({ attempt: async () => true }) } };
+  const attempts: string[] = [];
+  await page.route("https://reader.test/auth**", async route => {
+    const req = route.request();
+    if (req.method() === "POST") attempts.push(new URLSearchParams(req.postData()!).get("pin")!);
+    const response = await readLogin(new Request(req.url(), { method: req.method(), headers: await req.allHeaders(), body: req.postData() }), env);
+    // A redirected navigation would leave the intercepted reader.test fixture.
+    if (response.status === 303) return route.fulfill({ contentType: "text/plain", body: response.headers.get("Location")! });
+    await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
+  });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("https://reader.test/auth?next=%2Freader");
+  const key = (name: string) => page.getByRole("button", { name, exact: true });
+  const erase = key("删除一位");
+  const box = await erase.boundingBox();
+  assert.ok(box && box.y + box.height <= 568 && box.height >= 44);
+  await key("5").tap();
+  assert.equal(await page.locator(".pin-slots .filled").count(), 1);
+  await erase.tap();
+  assert.equal(await erase.isDisabled(), true);
+  await page.keyboard.type("11111");
+  assert.deepEqual(attempts, []);
+  await key("1").tap();
+  await page.locator("#auth-error").waitFor();
+  assert.deepEqual(attempts, ["111111"]);
+  assert.deepEqual(await erase.boundingBox(), box);
+  await page.setViewportSize({ width: 568, height: 320 });
+  const landscape = await erase.boundingBox();
+  assert.ok(landscape && landscape.y + landscape.height <= 320);
+  await key("0").tap();
+  assert.equal(await page.locator("#auth-error").textContent(), "");
+  await page.keyboard.type("12345");
+  await page.getByText("/reader", { exact: true }).waitFor();
+  assert.deepEqual(attempts, ["111111", "012345"]);
+});
+
+test("global search restores paginated results, focus and scroll on browser and dock Back", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const readerUrl = "https://reader.test/reader?tab=likes&page=3";
+  const articleUrl = "https://reader.test/r/abc123?page=3";
+  const keyword = "private search phrase";
+  const replacement = "new search phrase";
+  const requests: Array<[string, string | null]> = [];
+  await page.route("https://reader.test/api/read/search?**", route => {
+    const params = new URL(route.request().url()).searchParams;
+    const query = params.get("q") || "";
+    const cursor = params.get("cursor");
+    requests.push([query, cursor]);
+    const items = Array.from({ length: 18 }, (_, index) => ({ ...article.item, code: `${cursor ? "second" : "first"}${index}`, title: `${query} ${index + (cursor ? 19 : 1)}` }));
+    if (cursor) items.splice(6, 0, article.item);
+    const hasMore = query === keyword && !cursor;
+    return route.fulfill({ json: { query, items, hasMore, nextCursor: hasMore ? "next" : null } });
+  });
+
+  await page.goto(readerUrl);
+  await page.getByRole("link", { name: "归途", exact: true }).waitFor();
+  const historyLength = await page.evaluate(() => history.length);
+  const toolbarSearch = page.getByRole("button", { name: "搜索文章", exact: true });
+  const dialog = page.getByRole("dialog", { name: "搜索文章" });
+  const input = dialog.getByRole("searchbox", { name: "搜索全局文章" });
+  const results = dialog.getByRole("region", { name: "搜索结果" });
+  const result = results.getByRole("link", { name: "归途", exact: true });
+  const trigger = await toolbarSearch.boundingBox();
+  const tabs = await page.getByRole("navigation", { name: "阅读分类" }).boundingBox();
+  assert.ok(trigger && tabs && trigger.x > tabs.x + tabs.width && trigger.y > 480);
+  assert.equal(trigger.y + trigger.height / 2, tabs.y + tabs.height / 2);
+  await page.keyboard.press("/");
+  await input.waitFor();
+  assert.ok(await input.evaluate(node => node === document.activeElement));
+  const bar = await dialog.getByRole("search").boundingBox();
+  assert.ok(bar && bar.width >= 220 && bar.height >= 44 && bar.y > 480);
+  await input.fill(keyword);
+  const acceptedImeEnter = await input.evaluate(node => {
+    node.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const enter = node.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+    node.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    return enter;
+  });
+  assert.equal(acceptedImeEnter, false);
+  assert.deepEqual(requests, []);
+  await input.press("Enter");
+  await results.getByRole("link").first().waitFor();
+  const first = await results.getByRole("link").first().boundingBox();
+  assert.ok(first && first.y < 20, "Results should start without a summary header");
+  assert.equal(await results.locator(".search-summary").count(), 0);
+  await results.getByRole("button", { name: "加载更多" }).click();
+  await result.waitFor();
+  assert.deepEqual(requests, [
+    [keyword, null],
+    [keyword, "next"],
+  ]);
+  const draft = `${keyword} draft`;
+  await input.fill(draft);
+  await result.evaluate(node => node.scrollIntoView({ block: "center" }));
+  const scrollTop = await results.evaluate(node => node.scrollTop);
+  assert.ok(scrollTop > 100);
+  assert.equal(await results.evaluate(node => getComputedStyle(node, "::-webkit-scrollbar").display), "none");
+  assert.equal(await page.evaluate(() => history.length), historyLength);
+
+  for (const viaDock of [false, true]) {
+    if (viaDock) await result.press("Enter");
+    else await result.click();
+    await page.waitForURL(articleUrl);
+    const back = page.getByRole("button", { name: "返回", exact: true });
+    await back.waitFor();
+    assert.equal(await page.evaluate(() => history.length), historyLength + 1);
+    assert.ok(!(await page.evaluate(() => JSON.stringify([location.href, history.state, sessionStorage, localStorage]))).includes(keyword));
+    if (viaDock) await back.click();
+    else await page.goBack();
+    await page.waitForURL(readerUrl);
+    await result.waitFor();
+    assert.equal(await input.inputValue(), draft);
+    assert.equal(await results.evaluate(node => node.scrollTop), scrollTop);
+    assert.ok(await result.evaluate(node => node === document.activeElement));
+  }
+  assert.equal(requests.length, 2);
+
+  await input.fill(replacement);
+  await dialog.getByRole("button", { name: "搜索", exact: true }).click();
+  await results.getByRole("link", { name: `${replacement} 18`, exact: true }).waitFor();
+  assert.equal(await results.evaluate(node => node.scrollTop), 0);
+  assert.ok(await results.evaluate(node => node === document.activeElement));
+  await dialog.getByRole("button", { name: "清除搜索词" }).click();
+  assert.ok(await input.evaluate(node => node === document.activeElement));
+  await results.getByText("可搜标题、作者或正文").waitFor();
+  assert.equal(await results.getByRole("link").count(), 0);
+
+  await dialog.getByRole("button", { name: "取消搜索", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  // Native dialog close events run after the open attribute disappears.
+  await page.waitForFunction(() => document.activeElement === document.querySelector(".search-trigger"));
+  await toolbarSearch.click();
+  assert.ok(await input.evaluate(node => node === document.activeElement));
+  assert.equal(await input.inputValue(), "");
+  await input.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.evaluate(() => history.forward());
+  await page.waitForURL(articleUrl);
+  await page.goBack();
+  await page.waitForURL(readerUrl);
+  await toolbarSearch.waitFor();
+  assert.equal(await dialog.count(), 0);
+});
+
+test("related search uses the article keyword and clears results when the keyword is removed", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const item = { ...article.item, author: "作者" };
+  const page = await openReader(t, { ...article, item });
+  const requests: string[] = [];
+  await page.route("https://reader.test/api/read/search?**", route => {
+    const query = new URL(route.request().url()).searchParams.get("q") || "";
+    requests.push(query);
+    return route.fulfill({ json: { query, items: [item, { ...item, code: "abc124", title: query === item.author ? "作者的另一篇" : "新结果" }], hasMore: false, nextCursor: null } });
+  });
+  await page.goto("https://reader.test/r/abc123");
+  await page.getByRole("button", { name: "相关文章" }).click();
+  const dialog = page.getByRole("dialog", { name: "相关文章" });
+  const input = dialog.getByRole("searchbox", { name: "相关文章关键词" });
+  await dialog.getByRole("link", { name: /作者的另一篇/ }).waitFor();
+  assert.equal(await input.inputValue(), item.author);
+  assert.ok(await dialog.getByRole("button", { name: "关闭", exact: true }).evaluate(node => node === document.activeElement));
+  const field = await input.boundingBox();
+  const result = await dialog.getByRole("region", { name: "搜索结果" }).boundingBox();
+  assert.ok(field && result && field.y >= result.y + result.height);
+  assert.ok(await dialog.getByRole("button", { name: "清除搜索词" }).isVisible());
+  assert.equal(await dialog.getByText(item.title, { exact: true }).count(), 0);
+  await dialog.getByRole("button", { name: "清除搜索词" }).click();
+  assert.ok(await input.evaluate(node => node === document.activeElement));
+  await dialog.getByText("按回车或点按放大镜搜索").waitFor();
+  assert.equal(await dialog.getByRole("link").count(), 0);
+  await input.fill("其他关键词");
+  await dialog.getByRole("button", { name: "搜索", exact: true }).click();
+  await dialog.getByRole("link", { name: /新结果/ }).waitFor();
+  assert.ok(await dialog.getByRole("region", { name: "搜索结果" }).evaluate(node => node === document.activeElement));
+  assert.equal(await dialog.getByRole("listitem").count(), 1);
+  assert.equal(await dialog.getByText(item.title, { exact: true }).count(), 0);
+  assert.deepEqual(requests, [item.author, "其他关键词"]);
+});
+
+test("narrow reader navigation stays usable and reports local progress on return", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, { ...article, original: article.body, originalTitle: "Original", originalLang: "en" });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: false } }));
+  await page.goto("https://reader.test/reader");
+  const link = page.locator(".read-list .item-link");
+  await link.waitFor();
+  await page.getByRole("link", { name: "登录" }).waitFor();
+  const checkControls = async (selector: string, count: number) => {
+    const controls = await page.locator(selector).evaluateAll(nodes =>
+      nodes.map(node => {
+        const rect = node.getBoundingClientRect();
+        // The dock translates in by fractional pixels, so measure its untransformed hit area.
+        return node.clientWidth >= 44 && node.clientHeight >= 44 && rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight && node.scrollWidth <= node.clientWidth + 1;
+      }),
+    );
+    assert.deepEqual(controls, Array(count).fill(true));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  };
+  await checkControls(".read-bar a, .search-trigger, .categories a", 6);
+  const categories = page.getByRole("navigation", { name: "阅读分类" });
+  assert.equal(await page.getByRole("link", { name: "划线" }).count(), 0);
+  for (const name of ["全部", "阅读", "收藏"]) {
+    const tab = categories.getByRole("link", { name, exact: true });
+    assert.ok(await tab.locator("svg").isVisible(), name);
+    assert.equal(await tab.innerText(), name);
+  }
+  assert.equal(await page.locator(".item-progress").count(), 0);
+  await link.click();
+  await page.locator(".article-dock").waitFor();
+  await checkControls(".article-dock button", 5);
+  await page.getByRole("button", { name: "阅读模式" }).click();
+  await page.getByRole("button", { name: "原文", exact: true }).click();
+  await page.getByRole("heading", { name: "Original" }).waitFor();
+  const dock = page.getByRole("navigation", { name: "文章导航" });
+  assert.equal(await dock.innerText(), "");
+  assert.equal(await dock.locator("button > svg").count(), 5);
+  await dock.getByRole("button", { name: "阅读模式" }).click();
+  await page.getByRole("button", { name: "原文", pressed: true, exact: true }).waitFor();
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  const progress = page.getByRole("progressbar", { name: "阅读进度" });
+  assert.equal(await progress.getAttribute("aria-valuenow"), "0");
+  assert.equal(await progress.evaluate(node => getComputedStyle(node).opacity), "0");
+  await page.mouse.move(150, 280);
+  await page.mouse.wheel(0, 480);
+  await page.locator(".progress:not([data-start])").waitFor();
+  assert.equal(await progress.innerText(), "");
+  assert.ok(Number(await progress.getAttribute("aria-valuenow")) > 0);
+  assert.deepEqual(await edges(progress.locator(".progress-track")), await edges(progress));
+  await page.locator(".article-dock").waitFor({ state: "hidden" });
+  await page.goBack();
+  await link.waitFor();
+  await page.locator(".item-progress").waitFor();
+  assert.match(await link.innerText(), /已读 [1-9]\d?%/);
+  await link.click();
+  await page.waitForFunction(() => Math.abs((document.querySelector(".reader-scroll")?.scrollTop || 0) - 480) < 2);
+});
+
+test("settings own highlights, preserve deep links and return to the previous list", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, { ...article, actions: { ...article.actions!, highlights: [{ ...mark, start: 0, end: 4 }] } });
+  const data = { kind: "highlights", items: [{ ...mark, article: article.item, code: article.item.code, located: true }], hasMore: false, available: true };
+  await page.route("https://reader.test/api/read?tab=highlights**", route => route.fulfill({ json: data }));
+  await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: false } }));
+  const link = (name: string) => page.getByRole("link", { name, exact: true });
+  await page.goto("https://reader.test/reader?tab=likes");
+  await link("账户").click();
+  await link("划线").click();
+  await page.waitForURL("https://reader.test/settings?view=highlights");
+  await page.locator(".list-quote").click();
+  await page.waitForURL(url => url.hash === "#hl-" + mark.id);
+  await page.getByRole("button", { name: "返回", exact: true }).click();
+  await page.locator(".list-quote").waitFor();
+  await link("返回设置").click();
+  await link("首页").click();
+  await page.waitForURL("https://reader.test/reader?tab=likes");
+  await page.goto("https://reader.test/reader?tab=highlights&page=2");
+  await page.waitForURL("https://reader.test/settings?view=highlights&page=2");
+  await page.locator(".list-quote").waitFor();
+  assert.equal(await page.locator(".categories").count(), 0);
+  await link("返回设置").click();
+  await page.waitForURL("https://reader.test/settings");
+});
+
+for (const device of ["iPhone", "Kindle Silk/80.0"]) {
+  test(`guest selection uses only browser behavior on ${device}`, { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+    const page = await openReader(t, { ...article, actions: { ...article.actions!, highlights: [{ ...mark, start: 0, end: 4 }] } }, undefined, true, device);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated: false } }));
+    await page.goto("https://reader.test/r/abc123");
+    const paragraph = page.locator("#body-body [data-paragraph]");
+    await paragraph.waitFor();
+    assert.equal(await paragraph.getAttribute("tabindex"), null);
+    assert.notEqual(await paragraph.evaluate(node => getComputedStyle(node).userSelect), "none");
+    assert.equal(await page.locator("[data-hold]").count(), 0);
+    const saved = paragraph.locator("mark").first();
+    await saved.click({ delay: 800 });
+    assert.equal(await page.locator("dialog[open], [role=toolbar]").count(), 0);
+    await saved.selectText();
+    await page.waitForFunction(() => !window.getSelection()?.isCollapsed);
+    assert.equal(await page.evaluate(() => String(window.getSelection())), quote.slice(0, 4));
+    assert.equal(await page.locator("dialog[open], [role=toolbar]").count(), 0);
+  });
+}
+
+test("mark actions have separate touch targets and require confirmation before deletion", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, { ...article, actions: { ...article.actions!, highlights: [{ ...mark, start: 0, end: 4 }] } }, undefined, true);
+  await page.setViewportSize({ width: 320, height: 568 });
+  let writes = 0;
+  page.on("request", req => {
+    if (req.method() === "POST" && req.url().endsWith("/read/highlight/abc123")) writes++;
+  });
+  await page.goto("https://reader.test/r/abc123");
+  await page.locator("#body-body mark").first().tap();
+  const tools = page.getByRole("toolbar", { name: "划线操作" });
+  await tools.waitFor();
+  assert.deepEqual(await tools.getByRole("button").evaluateAll(nodes => nodes.map(node => node.clientWidth >= 54 && node.clientHeight >= 44)), [true, true, true, true]);
+  const location = await tools.boundingBox();
+  const anchor = await page.locator("#body-body mark").first().boundingBox();
+  assert.ok(location && anchor && location.y > anchor.y + anchor.height && location.y < anchor.y + anchor.height + 24);
+  assert.ok(location.x >= 8 && location.x + location.width <= 312);
+  await page.locator(".article-dock").waitFor();
+  const remove = tools.getByRole("button", { name: "取消划线", exact: true });
+  assert.deepEqual(await tools.getByRole("button").allTextContents(), ["解释", "学习", "复制", "取消划线"]);
+  assert.equal(await tools.locator("button svg:visible").count(), 4);
+  const initial = await remove.boundingBox();
+  await remove.tap();
+  const confirm = await tools.boundingBox();
+  assert.equal(await tools.getByRole("button").count(), 1);
+  assert.ok(confirm && initial && confirm.x >= location.x && confirm.y === location.y && confirm.height >= 44 && confirm.x + confirm.width <= initial.x);
+  await page.touchscreen.tap(initial.x + initial.width / 2, initial.y + initial.height / 2);
+  await tools.waitFor({ state: "hidden" });
+  await page.locator("#body-body mark").first().tap();
+  await remove.press("Enter");
+  assert.ok(await tools.getByRole("button", { name: "确认移除" }).evaluate(node => node === document.activeElement));
+  await page.keyboard.press("Escape");
+  await tools.waitFor({ state: "hidden" });
+  await page.locator("#body-body mark").first().tap();
+  await remove.tap();
+  await tools.getByRole("button", { name: "确认移除" }).waitFor();
+  assert.equal(writes, 0);
+  const post = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/read/highlight/abc123"));
+  await tools.getByRole("button", { name: "确认移除" }).tap();
+  assert.equal(new URLSearchParams((await post).postData()!).get("action"), "delete");
+  assert.equal(writes, 1);
+});
+
+test("sheets close from the bottom or by dragging, with short drags cancelled", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, { ...article, original: article.body, originalTitle: "Original", originalLang: "en" }, undefined, true);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("https://reader.test/r/abc123");
+  const input = await page.context().newCDPSession(page);
+  const sheet = page.getByRole("dialog");
+  const dock = await page.locator(".article-dock").boundingBox();
+  await page.getByRole("button", { name: "阅读模式", exact: true }).tap();
+  const mode = await sheet.boundingBox();
+  assert.ok(dock && mode && mode.y + mode.height < dock.y && mode.x > 0 && mode.x + mode.width < 320);
+  await sheet.getByRole("button", { name: "关闭" }).tap();
+  await sheet.waitFor({ state: "hidden" });
+  for (const name of ["分享", "相关文章"]) {
+    const trigger = page.getByRole("button", { name, exact: true });
+    await trigger.tap();
+    const grip = sheet.locator(".article-sheet-grip");
+    await grip.waitFor();
+    const close = await sheet.getByRole("button", { name: "关闭", exact: true }).boundingBox();
+    assert.ok(close && close.height >= 44 && close.y > 480 && close.y + close.height <= 568);
+    for (const distance of [28, 92]) {
+      const box = await grip.boundingBox();
+      assert.ok(box);
+      const y = box.y + box.height / 2;
+      await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 150, y }] });
+      for (const offset of [14, distance]) await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 150, y: y + offset }] });
+      await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      if (distance === 28) assert.ok(await sheet.isVisible());
+    }
+    await sheet.waitFor({ state: "hidden" });
+    await page.waitForFunction(node => node === document.activeElement, await trigger.elementHandle());
+  }
+});
+
+test("desktop hover cues the article title without painting a row or shifting the list", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.goto("https://reader.test/reader");
+  const link = page.locator(".read-list .item-link");
+  await link.waitFor();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.mouse.move(0, 0);
+    const title = link.locator(".item-title");
+    const before = await link.boundingBox();
+    assert.equal(await title.evaluate(node => getComputedStyle(node).borderBottomWidth), "0px");
+    await link.hover();
+    assert.equal(await title.evaluate(node => getComputedStyle(node).borderBottomWidth), "1px");
+    assert.equal(await link.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
+    assert.deepEqual(await link.boundingBox(), before);
+  }
+});
+
+test("account previews the latest quote and only signed-in readers can manage unlocated quotes", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const items = [
+    { ...mark, article: article.item, code: article.item.code, located: false },
+    { ...mark, id: mark.id.slice(0, -1) + "d", article: article.item, code: article.item.code, located: true, quote: "第二条" },
+  ];
+  await page.route("https://reader.test/api/read?tab=highlights", route => route.fulfill({ json: { kind: "highlights", items, hasMore: false, available: true } }));
+  for (const authenticated of [true, false]) {
+    await page.route("https://reader.test/api/session", route => route.fulfill({ json: { authenticated } }));
+    await page.goto("https://reader.test/settings");
+    await page.locator(".settings-highlights").getByText(mark.quote).waitFor();
+    await page.getByText(authenticated ? "已登录" : "访客", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    await page.getByRole("link", { name: "划线" }).click();
+    await page.locator(".list-quote").first().waitFor();
+    assert.equal(await page.locator(".highlight-source h2").count(), 1);
+    assert.equal(await page.locator(".list-quote").count(), 2);
+    const manage = page.getByRole("button", { name: /旧摘录/ });
+    const remove = page.getByRole("button", { name: "删除", exact: true });
+    assert.equal(await remove.count(), 0);
+    if (authenticated) {
+      await manage.click();
+      await remove.waitFor();
+      await page.getByRole("link", { name: "重新定位" }).waitFor();
+      await manage.click();
+      assert.equal(await remove.count(), 0);
+    } else {
+      assert.equal(await manage.count(), 0);
+      await page.getByRole("link", { name: /旧摘录/ }).waitFor();
+    }
+  }
+});
+
+test("long excerpts scroll inside the delete dialog while the actions remain visible", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  const items = [{ ...mark, quote, article: article.item, code: article.item.code, located: false }];
+  await page.route("https://reader.test/api/read?tab=highlights**", route => route.fulfill({ json: { kind: "highlights", items, hasMore: false, available: true } }));
+  await page.goto("https://reader.test/settings?view=highlights");
+  await page.locator(".quote-row").click();
+  await page.getByRole("button", { name: "删除", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "删除划线" });
+  const excerpt = dialog.locator(".highlight-delete-quote");
+  const confirm = dialog.getByRole("button", { name: "确认删除" });
+  for (const [width, height] of [
+    [320, 568],
+    [568, 180],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const initial = await confirm.boundingBox();
+    assert.ok(initial && initial.y + initial.height <= height);
+    assert.ok(
+      await excerpt.evaluate(node => {
+        node.scrollTop = node.scrollHeight;
+        return getComputedStyle(node).overflowY === "auto" && node.scrollTop > 0 && node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+      }),
+    );
+    assert.deepEqual(await confirm.boundingBox(), initial);
+    assert.ok(await dialog.evaluate(node => node.scrollHeight <= node.clientHeight));
+  }
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await dialog.waitFor({ state: "hidden" });
+});
+
+test("failed progress sync stays visible without changing the article layout", { skip: !process.env.REQUIRE_DIST_CLIENT }, async t => {
+  const page = await openReader(t, article);
+  await page.setViewportSize({ width: 320, height: 568 });
+  let fail = true;
+  await page.route("https://reader.test/api/progress/abc123", route => (route.request().method() === "POST" && fail ? route.fulfill({ status: 503 }) : route.fulfill({ json: { progress: 0 } })));
+  await page.goto("https://reader.test/r/abc123");
+  const main = page.locator(".reader-scroll");
+  await main.waitFor();
+  const height = await main.evaluate(node => node.scrollHeight);
+  await main.evaluate(node => (node.scrollTop = 450));
+  const warning = page.getByText("阅读进度暂未同步");
+  await warning.waitFor();
+  assert.ok(await warning.evaluate(node => node.getBoundingClientRect().top >= 0 && node.getBoundingClientRect().bottom < 60));
+  assert.equal(await main.evaluate(node => node.scrollHeight), height);
+  fail = false;
+  await main.evaluate(node => (node.scrollTop = 680));
+  await warning.waitFor({ state: "hidden" });
 });

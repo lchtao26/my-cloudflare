@@ -5,6 +5,20 @@ export function shouldOfferRemoteSync(current: number, remote: number | null, ma
   return remote !== null && remote - current >= 0.02 && (remote - current) * maxScrollPx >= 40;
 }
 
+export function localReadingProgress(code?: string): number | null {
+  if (!code) return null;
+  try {
+    const local = localStorage.getItem(`eink-progress:${code}`);
+    if (local !== null && /^\d/.test(local)) {
+      const value = Number(local);
+      if (Number.isFinite(value) && value >= 0 && value <= 1) return value;
+    }
+  } catch {
+    /* Storage can be disabled. */
+  }
+  return null;
+}
+
 export function useReaderScroll(code?: string, enabled = true, hasAnchor = false, authorized = false, onGutterTap?: () => boolean) {
   const main = useRef<HTMLElement | null>(null);
   const [progress, setProgress] = useState(0);
@@ -57,19 +71,6 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
       const progressUrl = code ? `/api/progress/${encodeURIComponent(code)}` : "";
       let timer: ReturnType<typeof setTimeout> | undefined;
 
-      function readLocal(): number | null {
-        if (!key) return null;
-        try {
-          const local = localStorage.getItem(key);
-          if (local !== null && /^\d/.test(local)) {
-            const value = Number(local);
-            if (Number.isFinite(value) && value >= 0 && value <= 1) return value;
-          }
-        } catch {
-          /* Storage can be disabled. */
-        }
-        return null;
-      }
       function writeLocal(value?: number) {
         if (!key || maxScroll() <= 0) return;
         try {
@@ -79,7 +80,7 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
         }
       }
       function position(): number | null {
-        return maxScroll() > 0 ? ratio() : readLocal();
+        return maxScroll() > 0 ? ratio() : localReadingProgress(code);
       }
       function showOffer(current: number) {
         if (!key || hasAnchor || fetchedRemote === null || (dismissedRemote !== null && fetchedRemote <= dismissedRemote)) {
@@ -154,7 +155,7 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
       }
       function restore() {
         if (!key || hasAnchor || moved) return;
-        const local = readLocal();
+        const local = localReadingProgress(code);
         if (local === null || maxScroll() <= 0) return;
         const y = local * maxScroll();
         if (Math.abs(scrollY() - y) < 2) {
@@ -166,7 +167,7 @@ export function useReaderScroll(code?: string, enabled = true, hasAnchor = false
       }
 
       function update() {
-        setProgress(ratio());
+        setProgress(maxScroll() > 0 ? ratio() : 0);
       }
       function onScroll(event: Event) {
         if (event.currentTarget !== (nested() ? column : window)) return;
