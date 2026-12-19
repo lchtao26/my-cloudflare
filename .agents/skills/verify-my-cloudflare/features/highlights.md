@@ -19,7 +19,7 @@ Use local auth and the isolated migrated D1 for edits; viewing needs no login. S
 
 Open the settings list both signed out and signed in. Check consecutive excerpts from one article share a heading. Follow a saved quote and check the underline near the screen center and margin dot; scroll and check the dot disappears while the underline remains. Open `/s/{code}` and check the mark is absent.
 
-Save two separate highlights in one paragraph. With dock visible and hidden, tap each mark and check its toolbar appears without opening Zen, shifting text or toggling the dock. Tap again to dismiss and switch between marks. Tap between wrapped underlined lines, then the last line and 复制; check the full text and immediate dismissal. On Kindle or Silk long-press a mark to enter Zen.
+Save two separate highlights in one paragraph. With dock visible and hidden, tap each mark and check its toolbar appears without opening Zen, shifting text or toggling the dock. Tap again to dismiss and switch between marks. Tap between wrapped underlined lines, then the last line and 复制; check the full text and immediate dismissal. In the `/kindle/` edition long-press a mark to enter Zen.
 
 Choose 取消划线 and require 确认移除 with the mark intact. Cancel with Escape or outside the dialog, then repeat and confirm. A fresh article read and local D1 must show only the chosen row removed. In Zen select an exact saved match and check 取消划线 is offered.
 

@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, redirect, useLocation } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { editionPrefix } from "../reader/edition.ts";
+import { loginHref } from "../reader/paths.ts";
 import { CategoryList } from "../reader/category-list.tsx";
 import { READ_CATEGORIES, readCategory, type ReadCategory } from "../reader/data.ts";
 import { readerSearch, readSessionQuery, validateReaderSearch } from "../reader/queries.ts";
@@ -41,7 +43,7 @@ function ReadBar({ category, page, entryKey }: { entryKey: string | undefined; c
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
   }, []);
-  const next = useLocation({ select: location => location.pathname + location.searchStr });
+  const next = useLocation({ select: location => location.publicHref });
   const { data: session } = useQuery(readSessionQuery());
 
   return (
@@ -49,7 +51,7 @@ function ReadBar({ category, page, entryKey }: { entryKey: string | undefined; c
       <header className="read-bar">
         <h1>{category === "all" ? "全部文章" : READ_CATEGORIES.find(item => item.id === category)?.label}</h1>
         <div className="account-actions">
-          {session?.authenticated === false && <a href={`/auth?next=${encodeURIComponent(next)}`}>登录</a>}
+          {session?.authenticated === false && <a href={loginHref(editionPrefix(), next)}>登录</a>}
           <Link to="/settings" aria-label="账户" title="账户设置" state={{ readerListPage: page, readerListCategory: category }}>
             <ReaderIcon name="user" size={23} />
           </Link>

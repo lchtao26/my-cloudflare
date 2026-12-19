@@ -13,7 +13,7 @@ Readers can request a structured language lesson for the current excerpt without
 
 ## How to get to it (user POV)
 
-Sign in on a normal article. Drag over the text and choose 学习 from the selection. Alternatively, open Zen with Enter on a focused paragraph or a Kindle or Silk long press, select text if desired, and choose 学习. A saved highlight's toolbar also offers 学习. Close to return to the chooser or article.
+Sign in on a normal article. Drag over the text and choose 学习 from the selection. Alternatively, open Zen with Enter on a focused paragraph or a long press in the `/kindle/` edition, select text if desired, and choose 学习. A saved highlight's toolbar also offers 学习. Close to return to the chooser or article.
 
 ## Driving it with Orca
 

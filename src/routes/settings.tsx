@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState } from "react";
+import { editionPrefix } from "../reader/edition.ts";
+import { KINDLE_PREFIX, loginHref } from "../reader/paths.ts";
 import { LoadingStatus } from "../reader/loading.tsx";
 import { CategoryList } from "../reader/category-list.tsx";
 import { readPage } from "../reader/data.ts";
@@ -67,6 +69,7 @@ function AccountSettings() {
 }
 
 function AccountOptions({ openWordbook }: { openWordbook: () => void }) {
+  const kindle = Boolean(editionPrefix());
   const session = useQuery(readSessionQuery());
   const { data } = useQuery(listQuery("highlights", 1));
   const latest = data?.kind === "highlights" ? data.items[0] : undefined;
@@ -98,11 +101,19 @@ function AccountOptions({ openWordbook }: { openWordbook: () => void }) {
         </span>
         <ReaderIcon name="next" size={16} />
       </button>
+      <a className="settings-row settings-section" href={kindle ? "/reader" : KINDLE_PREFIX + "/reader"}>
+        <span className="settings-label">
+          {kindle ? "切换到标准版" : "切换到 Kindle 版"}
+          <span className="settings-detail">{kindle ? "使用系统选字，外观跟随系统" : "长按段落摘录，固定白底黑字"}</span>
+        </span>
+        <ReaderIcon name="next" size={16} />
+      </a>
     </>
   );
 }
 
 function SessionSettings({ signedIn }: { signedIn: boolean }) {
+  const prefix = editionPrefix();
   const [confirming, setConfirming] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
 
@@ -110,7 +121,7 @@ function SessionSettings({ signedIn }: { signedIn: boolean }) {
     <form
       className="settings-session"
       method="post"
-      action="/logout"
+      action={prefix + "/logout"}
       data-confirming={confirming ? "" : undefined}
       onKeyDown={event => {
         if (!confirming || event.key !== "Escape") return;
@@ -154,7 +165,7 @@ function SessionSettings({ signedIn }: { signedIn: boolean }) {
           </button>
         </div>
       ) : (
-        <a href="/auth?next=%2Fsettings" className="settings-button settings-primary settings-login">
+        <a href={loginHref(prefix, prefix + "/settings")} className="settings-button settings-primary settings-login">
           登录
         </a>
       )}

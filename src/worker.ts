@@ -3,6 +3,7 @@ import { wrapFetchWithSentry } from "@sentry/tanstackstart-react";
 import { sentryOptions } from "./sentry.server.ts";
 import { DurableObject } from "cloudflare:workers";
 import start from "@tanstack/react-start/server-entry";
+import { KINDLE_PREFIX, isPrivateReaderPath, readerPath } from "./reader/paths.ts";
 import worker from "./index.ts";
 
 // One shared PIN needs one global counter: per-IP limits can be bypassed with multiple IPs.
@@ -37,8 +38,9 @@ function noStore(response: Response): Response {
 export default Sentry.withSentry(sentryOptions, {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const isPrivatePage = /^\/(?:reader|settings|r\/[A-Za-z0-9]{6})\/?$/.test(url.pathname);
-    if (!isPrivatePage && !/^\/s\/[A-Za-z0-9]{6}\/?$/.test(url.pathname)) {
+    const entry = url.pathname === KINDLE_PREFIX || url.pathname === KINDLE_PREFIX + "/";
+    const isPrivatePage = isPrivateReaderPath(url.pathname);
+    if (!entry && !isPrivatePage && !/^\/s\/[A-Za-z0-9]{6}\/?$/.test(readerPath(url.pathname))) {
       if (import.meta.env.DEV && url.pathname.startsWith("/api/public/") && request.headers.get("X-Forwarded-Host") === url.host) {
         const headers = new Headers(request.headers);
         headers.delete("X-Forwarded-Host");
@@ -50,6 +52,9 @@ export default Sentry.withSentry(sentryOptions, {
       return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
     }
 
+    if (entry) {
+      return new Response(null, { status: 302, headers: { Location: KINDLE_PREFIX + "/reader" + url.search, "Cache-Control": "no-store" } });
+    }
     if (import.meta.env.DEV) {
       const response = await startWithSentry.fetch(request);
       return isPrivatePage ? noStore(response) : response;

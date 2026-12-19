@@ -3,15 +3,22 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { KINDLE_BOOT_SCRIPT } from "../src/reader/kindle-boot.ts";
-import { isKindleBrowser } from "../src/reader/kindle.ts";
+import { isPrivateReaderPath, readerPrefix, readerPath } from "../src/reader/paths.ts";
 import { EINK_STYLE } from "../src/reader/style.ts";
 import { openClientDist } from "./client-runtime-guard.ts";
 
-const SCRIBE_UA = "Mozilla/5.0 (Linux; Android 9; Kindle Build/1.0) AppleWebKit/537.36 (KHTML, like Gecko) Silk/80.4.14 like Chrome/80.0.3987.119 Safari/537.36";
-
-test("Kindle Silk is recognized and desktop Chrome is not", () => {
-  assert.equal(isKindleBrowser(SCRIBE_UA), true);
-  assert.equal(isKindleBrowser("Mozilla/5.0 Chrome/80.0.3987.119"), false);
+test("only a complete Kindle path segment selects the reader edition", () => {
+  assert.equal(readerPrefix("/kindle"), "/kindle");
+  assert.equal(readerPrefix("/kindle/reader"), "/kindle");
+  assert.equal(readerPrefix("/kindler/reader"), "");
+  assert.equal(readerPath("/kindle/r/abc123"), "/r/abc123");
+  for (const path of ["/reader", "/settings/", "/r/abc123"]) {
+    assert.ok(isPrivateReaderPath(path));
+    assert.ok(isPrivateReaderPath("/kindle" + path));
+  }
+  for (const path of ["/kindle/other", "/kindle//reader", "/kindle/../reader", "/kindle/kindle/reader", "/kindle/api/read", "/kindle/s/abc123"]) {
+    assert.equal(isPrivateReaderPath(path), false);
+  }
 });
 
 test("the Kindle boot script is ES5 and names the syntax probes", () => {

@@ -8,7 +8,7 @@ Use CSS pixels. Record viewport, color scheme, real browser or emulated user age
 | 320 × 568 narrow phone, dark            | Search draft and cancel hover, login keypad, wrapped titles, share URL, confirmation targets and scrolling |
 | 568 × 320 landscape and shorter windows | Login, share, long-dialog text and pinned actions. Confirm the action is reachable with limited height     |
 | Desktop, light and dark                 | Mouse hover, keyboard focus restoration, Escape, clipboard, column and dock alignment                      |
-| 540 × 664 Kindle viewport               | Long press, gutter paging, plain and Zen column bounds, Japanese readings, wide tables and pitch charts    |
+| 540 × 664 at `/kindle/reader`           | Long press, gutter paging, plain and Zen column bounds, Japanese readings, wide tables and pitch charts    |
 
 Check vertical lists, nested result panes, article bodies, Zen, AI responses, settings and modal content independently. Pan wide tables, code and pitch diagrams horizontally. Check keyboard activation and pointer taps separately. A pointer action should not leave a focus outline. Keyboard return should keep focus with the short line. Do not clear focus to hide a defect.
 

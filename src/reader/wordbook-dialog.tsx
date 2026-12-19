@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { editionPrefix } from "./edition.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import type { StudyEntry, StudyLesson, StudySentence } from "./study.ts";
 import type { PublicCursorPage } from "./data.ts";
@@ -96,6 +97,7 @@ function WordDetail({ item }: { item: SavedWord }) {
 }
 
 export function WordbookDialog({ dismiss }: { dismiss: () => void }) {
+  const prefix = editionPrefix();
   const client = useQueryClient();
   const session = useQuery(readSessionQuery());
   const signedIn = session.data?.authenticated === true;
@@ -164,7 +166,7 @@ export function WordbookDialog({ dismiss }: { dismiss: () => void }) {
               <li key={item.id}>
                 <WordDetail item={item} />
                 <div className="wordbook-actions">
-                  <a href={item.shareUrl} target="_blank" rel="noopener noreferrer">
+                  <a href={prefix ? prefix + "/s/" + item.code : item.shareUrl} target="_blank" rel="noopener noreferrer">
                     查看出处
                   </a>
                   {signedIn &&

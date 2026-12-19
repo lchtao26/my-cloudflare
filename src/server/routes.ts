@@ -1,3 +1,4 @@
+import { KINDLE_PREFIX, readerPath } from "../reader/paths.ts";
 import { publicWordbookPath } from "../reader/wordbook.ts";
 import type { AssetRoute } from "./assets.ts";
 import { NOTION_PAGE_ID } from "./content.ts";
@@ -10,8 +11,11 @@ type Route = ReadRoute | { kind: "login" | "logout" | "session" } | { kind: "pro
 
 export function matchRoute(path: string): Route {
   switch (path) {
+    case KINDLE_PREFIX + "/auth":
     case "/auth":
       return { kind: "login" };
+    case KINDLE_PREFIX + "/logout":
+    case KINDLE_PREFIX + "/logout/":
     case "/logout":
     case "/logout/":
       return { kind: "logout" };
@@ -52,5 +56,5 @@ export function matchRoute(path: string): Route {
   if (cover && NOTION_PAGE_ID.test(cover[1]!)) return { kind: "cover", pageId: cover[1]! };
   const image = path.match(/^\/read\/p\/([^/]+)\/([^/]+)$/);
   if (image && NOTION_PAGE_ID.test(image[1]!) && NOTION_PAGE_ID.test(image[2]!)) return { kind: "image", pageId: image[1]!, blockId: image[2]! };
-  return { kind: /^\/[rs](?:\/|$)/.test(path) ? "missing-page" : "missing" };
+  return { kind: /^\/[rs](?:\/|$)/.test(readerPath(path)) ? "missing-page" : "missing" };
 }

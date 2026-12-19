@@ -1,6 +1,6 @@
 import { clearedSessionCookie, readerAccess, type AccessBindings } from "./access.ts";
 import { PIN_FIELD, pinFormScript } from "./pin-form.ts";
-import { isKindleBrowser } from "../reader/kindle.ts";
+import { isPrivateReaderPath, loginHref, readerPrefix, readerPath } from "../reader/paths.ts";
 import { EINK_STYLE } from "../reader/style.ts";
 
 const AUTH_STYLE = `
@@ -188,7 +188,7 @@ function isCrossOriginSource(value: string | null, expectedOrigin: string): bool
 
 export function readLogout(request: Request): Response {
   if (request.method !== "GET" && request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, POST", "Cache-Control": "no-store" } });
-  const origin = new URL(request.url).origin;
+  const { origin, pathname } = new URL(request.url);
   if (request.method === "POST") {
     if (request.headers.get("Origin") !== origin) return new Response("请求无效，请重试。", { status: 403, headers: { "Cache-Control": "no-store" } });
   } else {
@@ -201,18 +201,19 @@ export function readLogout(request: Request): Response {
       return new Response("请求无效，请重试。", { status: 403, headers: { "Cache-Control": "no-store" } });
     }
   }
-  return new Response(null, { status: 303, headers: { Location: "/reader", "Cache-Control": "no-store", "Set-Cookie": clearedSessionCookie(request) } });
+  return new Response(null, { status: 303, headers: { Location: readerPrefix(pathname) + "/reader", "Cache-Control": "no-store", "Set-Cookie": clearedSessionCookie(request) } });
 }
 
 function destination(url: URL): string {
+  const prefix = readerPrefix(url.pathname);
   const value = url.searchParams.get("next") || "/reader";
   try {
     const target = new URL(value, url.origin);
-    if (target.origin === url.origin && /^\/(?:reader|settings|r\/[A-Za-z0-9]{6})\/?$/.test(target.pathname)) {
-      return target.pathname + target.search + target.hash;
+    if (target.origin === url.origin && isPrivateReaderPath(target.pathname)) {
+      return (prefix || readerPrefix(target.pathname)) + readerPath(target.pathname) + target.search + target.hash;
     }
   } catch {}
-  return "/reader";
+  return prefix + "/reader";
 }
 
 export async function readLogin(request: Request, env: AccessBindings): Promise<Response> {
@@ -240,12 +241,13 @@ export async function readLogin(request: Request, env: AccessBindings): Promise<
     "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
   });
   const pinField = error ? PIN_FIELD.replace('id="pin"', 'id="pin" aria-invalid="true" aria-describedby="auth-error"') : PIN_FIELD;
-  const kindleClass = isKindleBrowser(request.headers.get("User-Agent") || "") ? ' class="kindle-scribe"' : "";
+  const prefix = readerPrefix(url.pathname);
+  const kindleClass = prefix ? ' class="kindle-scribe"' : "";
   return new Response(
     [
-      `<!doctype html><html lang="zh-CN"${kindleClass}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="application-name" content="Reader"><meta name="apple-mobile-web-app-title" content="Reader"><title>登录 · Reader</title><style>${EINK_STYLE}${AUTH_STYLE}</style></head>`,
+      `<!doctype html><html lang="zh-CN"${kindleClass}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="${prefix ? "light" : "light dark"}"><meta name="application-name" content="Reader"><meta name="apple-mobile-web-app-title" content="Reader"><title>登录 · Reader</title><style>${EINK_STYLE}${AUTH_STYLE}</style></head>`,
       '<body class="auth-page"><main><h1 class="visually-hidden">登录</h1>',
-      `<form id="auth-form" method="post" action="/auth?next=${encodeURIComponent(next)}">`,
+      `<form id="auth-form" method="post" action="${loginHref(prefix, next)}">`,
       '<svg class="auth-lock" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><rect x="4.5" y="10" width="15" height="11" rx="3"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14.5v2"/></svg>',
       `<input type="hidden" name="csrf" value="${escape(csrf)}">${pinField}`,
       `<div class="auth-feedback">${error ? `<p id="auth-error" role="alert">${escape(error)}</p>` : ""}<div id="auth-progress" role="status"></div></div>`,

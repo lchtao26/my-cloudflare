@@ -1,23 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
-import { createIsomorphicFn } from "@tanstack/react-start";
-import { getRequestHeader } from "@tanstack/react-start/server";
 import { useEffect, useState, type ReactNode } from "react";
-import { isKindleBrowser } from "../reader/kindle.ts";
+import { editionPrefix } from "../reader/edition.ts";
 import { KINDLE_BOOT_SCRIPT } from "../reader/kindle-boot.ts";
 import { publicWordbookPath } from "../reader/wordbook.ts";
 import { EINK_STYLE } from "../reader/style.ts";
-
-const readUserAgent = createIsomorphicFn()
-  .server(() => getRequestHeader("user-agent") ?? "")
-  .client(() => navigator.userAgent);
 
 export const Route = createRootRoute({
   head: () => ({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { name: "color-scheme", content: isKindleBrowser(readUserAgent()) ? "light" : "light dark" },
+      { name: "color-scheme", content: editionPrefix() ? "light" : "light dark" },
       { name: "application-name", content: "Reader" },
       { name: "apple-mobile-web-app-title", content: "Reader" },
       { title: "Reader" },
@@ -37,7 +31,7 @@ export const Route = createRootRoute({
       <button type="button" className="btn" onClick={reset}>
         重试
       </button>
-      <a className="btn" href="/reader">
+      <a className="btn" href={editionPrefix() + "/reader"}>
         返回列表
       </a>
     </main>
@@ -45,7 +39,7 @@ export const Route = createRootRoute({
   notFoundComponent: () => (
     <main className="reader-error">
       <p>未找到页面。</p>
-      <a className="btn" href="/reader">
+      <a className="btn" href={editionPrefix() + "/reader"}>
         返回列表
       </a>
     </main>
@@ -59,9 +53,11 @@ function ReaderApp() {
     const pointer = () => root.setAttribute("data-reader-pointer", "");
     const keyboard = () => root.removeAttribute("data-reader-pointer");
     document.addEventListener("pointerdown", pointer, true);
+    document.addEventListener("touchstart", pointer, true);
     document.addEventListener("keydown", keyboard, true);
     return () => {
       document.removeEventListener("pointerdown", pointer, true);
+      document.removeEventListener("touchstart", pointer, true);
       document.removeEventListener("keydown", keyboard, true);
       keyboard();
     };
@@ -81,7 +77,7 @@ function ReaderApp() {
 }
 
 function ReaderDocument({ children }: { children: ReactNode }) {
-  const kindle = isKindleBrowser(readUserAgent());
+  const kindle = editionPrefix();
   return (
     <html lang="zh-CN" className={kindle ? "kindle-scribe" : undefined}>
       <head>

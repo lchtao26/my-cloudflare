@@ -9,7 +9,7 @@ import { readerByline, type ReadCategory, type ReaderArticle } from "./data.ts";
 import { ReadingBody, type ParagraphSelection } from "./body.tsx";
 import { HighlightTools, ParagraphChooser, SelectionTools, type ParagraphAction } from "./body-actions.tsx";
 import { clearSelection, clickHighlightChrome, clickSurfaceChrome, closeChrome, escapeChrome, highlightTarget, holdParagraphChrome, syncNativeSelection, type ReadingChrome } from "./chrome.ts";
-import { selectionMode } from "./kindle.ts";
+import { editionPrefix } from "./edition.ts";
 import { watchNativeSelection } from "./native-selection.ts";
 import { ReaderDialog } from "./dialog.tsx";
 import { PinForm } from "./pin-dialog.tsx";
@@ -70,7 +70,7 @@ function isAbortError(error: unknown) {
 
 function Article({ data, category, page, listPage, relocateId }: { data: ReaderArticle; category: ReadCategory; page: number; listPage: number; relocateId?: string }) {
   const { item, actions } = data;
-  const selectMode = selectionMode(typeof navigator === "undefined" ? "" : navigator.userAgent);
+  const selectMode = editionPrefix() ? "paragraph" : "native";
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const login = useQuery({ ...readSessionQuery(), enabled: Boolean(actions) });
@@ -359,7 +359,7 @@ function Article({ data, category, page, listPage, relocateId }: { data: ReaderA
   const tapped = canTapHighlight && chrome.selection?.kind === "highlight" ? chrome.selection : null;
   const highlight = tapped && highlightTarget(data, tapped.id);
   const chooserOpen = selected?.kind === "paragraph";
-  const bodyProps = { selectMode, highlights, arrival, holdParagraph: canSelect ? holdParagraph : undefined };
+  const bodyProps = { selectMode, highlights, arrival, holdParagraph: canSelect ? holdParagraph : undefined } as const;
   const modelError = mutation.error && !isAbortError(mutation.error) ? mutation.error.message || "操作失败，请稍后重试。" : undefined;
   const unavailable = mutation.error instanceof ReaderError && mutation.error.status === 503;
   const ModelDialog = excerptSession?.action.type === "study" ? StudyDialog : ExplanationDialog;

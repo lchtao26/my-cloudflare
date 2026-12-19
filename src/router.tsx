@@ -1,11 +1,27 @@
 import * as Sentry from "@sentry/tanstackstart-react";
 import { sentryDataCollection, tracesSampleRate } from "./sentry-options.ts";
 import { createRouter } from "@tanstack/react-router";
+import { editionPrefix } from "./reader/edition.ts";
+import { readerPath } from "./reader/paths.ts";
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter() {
+  const prefix = editionPrefix();
   const router = createRouter({
     routeTree,
+    // Keep one route tree and one set of links for both editions.
+    rewrite: prefix
+      ? {
+          input: ({ url }) => {
+            url.pathname = readerPath(url.pathname);
+            return url;
+          },
+          output: ({ url }) => {
+            url.pathname = prefix + url.pathname;
+            return url;
+          },
+        }
+      : undefined,
     scrollRestoration: ({ location }) => /^\/(?:reader|settings)\/?$/.test(location.pathname),
     getScrollRestorationKey: location => (/^\/reader\/?$/.test(location.pathname) ? location.href : location.state.__TSR_key || location.href),
     defaultOnCatch: (error, info) => {

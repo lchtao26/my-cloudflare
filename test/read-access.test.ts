@@ -277,3 +277,38 @@ test("remote sync is offered only for a lead of at least 2% and 40px", () => {
   assert.equal(shouldOfferRemoteSync(0.25, 0.5, 160), true);
   assert.equal(shouldOfferRemoteSync(0.1, 0.8, 4000), true);
 });
+
+test("Kindle login and logout retain the edition, limit return paths and share the standard session", async () => {
+  const env = environment();
+  const next = `/kindle/r/${code}?page=2#hl-test`;
+  const path = "/kindle/auth?next=" + encodeURIComponent(next);
+  const login = await worker.fetch(new Request(origin + path), env);
+  const html = await login.text();
+  assert.equal(login.status, 200);
+  assert.match(html, /<html lang="zh-CN" class="kindle-scribe">/);
+  assert.ok(html.includes(`action="${path}"`));
+  assert.ok(html.includes(`href="${next}"`));
+  const csrf = html.match(/name="csrf" value="([a-f0-9]+)"/)![1]!;
+  const response = await worker.fetch(
+    new Request(origin + path, {
+      method: "POST",
+      headers: { Origin: origin, Cookie: login.headers.get("Set-Cookie")!.split(";")[0]! },
+      body: new URLSearchParams({ csrf, pin: env.FAVORITE_PIN }),
+    }),
+    env,
+  );
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get("Location"), next);
+  const headers = { Cookie: response.headers.get("Set-Cookie")!.split(";")[0]! };
+  assert.deepEqual(await (await worker.fetch(new Request(origin + "/api/session", { headers }), env)).json(), { authenticated: true });
+  for (const target of ["//evil.example/reader", "/kindle//reader", "/kindle/api/session", "/kindle/kindle/reader"]) {
+    const result = await worker.fetch(new Request(origin + "/kindle/auth?next=" + encodeURIComponent(target), { headers }), env);
+    assert.equal(result.headers.get("Location"), origin + "/kindle/reader");
+  }
+  const logout = await worker.fetch(new Request(origin + "/kindle/logout", { method: "POST", headers: { ...headers, Origin: origin } }), env);
+  assert.equal(logout.headers.get("Location"), "/kindle/reader");
+  assert.match(logout.headers.get("Set-Cookie")!, /Max-Age=0/);
+  assert.equal((await worker.fetch(new Request(origin + "/kindle/api/session"), env)).status, 404);
+  const standard = await worker.fetch(new Request(origin + "/auth", { headers: { "User-Agent": "Kindle Silk/80.0" } }), env);
+  assert.doesNotMatch(await standard.text(), /<html [^>]*class="kindle-scribe"/);
+});
